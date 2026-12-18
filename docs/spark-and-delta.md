@@ -72,7 +72,9 @@ because the physical type is what a query will actually return.
 
 Jobs run `spark-submit` in a sibling container from `apache/spark:3.5.3-scala2.12-java17-python3-ubuntu`.
 Through the MCP server, `run_python_script` does the whole cycle in one call; through the
-REST API, create a job with a `spark_python_task` and trigger it.
+REST API, create a job with a `spark_python_task` and trigger it. A `spark_python_task` script
+makes its own `SparkSession`. A `notebook_task` gets a ready `spark`, as on Databricks, and with
+the Delta library below that session can already use Delta.
 
 Anything touching Delta needs the jars, which the base image does not ship. Over MCP that
 is `delta=True`; over the Jobs API it is a `libraries` entry with the Maven coordinate

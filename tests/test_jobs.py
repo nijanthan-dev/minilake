@@ -12,11 +12,12 @@ from uuid import uuid4
 import pytest
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import DatabricksError
-from databricks.sdk.service.compute import ClusterSpec, Library, PythonPyPiLibrary
+from databricks.sdk.service.compute import ClusterSpec, Library, MavenLibrary, PythonPyPiLibrary
 from databricks.sdk.service.jobs import (
     JobEmailNotifications,
     JobSettings,
     NotebookTask,
+    Run,
     RunIf,
     SparkPythonTask,
     SqlTask,
@@ -26,11 +27,13 @@ from databricks.sdk.service.jobs import (
 )
 from databricks.sdk.service.workspace import ImportFormat, Language
 
+from minilake import notebook_source
+
 RUN_TIMEOUT = timedelta(minutes=15)
 
 
-def _import_script(workspace_client: WorkspaceClient, content: bytes) -> str:
-    path = f"/Shared/job_test_{uuid4().hex[:8]}.py"
+def _import_script(workspace_client: WorkspaceClient, content: bytes, extension: str = ".py") -> str:
+    path = f"/Shared/job_test_{uuid4().hex[:8]}{extension}"
     workspace_client.workspace.import_(
         path=path,
         content=base64.b64encode(content).decode("ascii"),
@@ -235,6 +238,163 @@ def test_job_run_notebook_task_succeeds(workspace_client: WorkspaceClient):
     assert "MINILAKE_JOB_OUTPUT: hello from real container execution" in (output.logs or "")
 
     print(f"✓ notebook_task ran for real and succeeded (run_id={run.run_id})")
+
+
+def _run_notebook(workspace_client: WorkspaceClient, notebook_path: str, **task_options) -> tuple[Run, str]:
+    """Run a notebook as a one-task job. Returns the run and its logs."""
+    job = workspace_client.jobs.create(
+        name="notebook-job",
+        tasks=[Task(task_key="main", notebook_task=NotebookTask(notebook_path=notebook_path), **task_options)],
+    )
+    run = workspace_client.jobs.run_now(job_id=job.job_id).result(timeout=RUN_TIMEOUT)
+    return run, workspace_client.jobs.get_run_output(run_id=run.run_id).logs or ""
+
+
+# What `databricks_notebook` in Terraform uploads: a source notebook, at a path with no extension.
+NOTEBOOK = b"""# Databricks notebook source
+# MAGIC %md
+# MAGIC # Count some rows
+
+# COMMAND ----------
+
+rows = spark.range(3)
+display(rows)
+
+# COMMAND ----------
+
+# MAGIC %python
+# MAGIC print("NOTEBOOK_ROWS:", rows.count(), sc is spark.sparkContext)
+"""
+
+
+@pytest.mark.serial
+@pytest.mark.workflow
+@pytest.mark.parametrize("extension", ["", ".py"])
+def test_job_run_notebook_has_spark_with_and_without_extension(workspace_client: WorkspaceClient, extension: str):
+    """End-to-end: a notebook uses `spark` without making it, and its path needs no `.py`."""
+    path = _import_script(workspace_client, NOTEBOOK, extension)
+
+    run, logs = _run_notebook(workspace_client, path)
+
+    assert run.state.result_state.value == "SUCCESS", logs
+    assert "NOTEBOOK_ROWS: 3 True" in logs
+
+    print(f"✓ Notebook {path} ran with a ready spark session (run_id={run.run_id})")
+
+
+@pytest.mark.serial
+@pytest.mark.workflow
+def test_job_run_notebook_found_by_its_path_without_extension(workspace_client: WorkspaceClient):
+    """`databricks bundle` uploads `name.py` and gives the job the path `name`."""
+    path = _import_script(workspace_client, b"print('FOUND_WITHOUT_EXTENSION')\n")
+
+    run, logs = _run_notebook(workspace_client, path.removesuffix(".py"))
+
+    assert run.state.result_state.value == "SUCCESS", logs
+    assert "FOUND_WITHOUT_EXTENSION" in logs
+
+    print(f"✓ Notebook file {path} found without its extension (run_id={run.run_id})")
+
+
+@pytest.mark.serial
+@pytest.mark.workflow
+def test_job_run_notebook_error_names_the_notebook_line(workspace_client: WorkspaceClient):
+    """An exception fails the run, and the traceback points at the notebook, not at the launcher."""
+    path = _import_script(
+        workspace_client, b"# Databricks notebook source\nx = 1\nraise ValueError('broken cell')\n", ""
+    )
+
+    run, logs = _run_notebook(workspace_client, path)
+
+    assert run.state.result_state.value == "FAILED"
+    assert f'{path}", line 3' in logs
+    assert "ValueError: broken cell" in logs
+
+    print(f"✓ Notebook error reported with its own path and line (run_id={run.run_id})")
+
+
+@pytest.mark.serial
+@pytest.mark.workflow
+@pytest.mark.parametrize(
+    "own_session",
+    [
+        b"",
+        b"from pyspark.sql import SparkSession\n"
+        b"spark = (SparkSession.builder\n"
+        b"    .config('spark.sql.extensions', 'io.delta.sql.DeltaSparkSessionExtension')\n"
+        b"    .config('spark.sql.catalog.spark_catalog', 'org.apache.spark.sql.delta.catalog.DeltaCatalog')\n"
+        b"    .getOrCreate())\n",
+    ],
+    ids=["ready-session", "own-session"],
+)
+def test_job_run_notebook_writes_delta_with_the_delta_library(workspace_client: WorkspaceClient, own_session: bytes):
+    """With the Delta library on the task, `spark` can use Delta SQL, also when the notebook builds its own."""
+    path = _import_script(
+        workspace_client,
+        own_session + b"import os, tempfile\n"
+        b"target = os.path.join(tempfile.mkdtemp(), 't')\n"
+        b"spark.range(5).write.format('delta').save(target)\n"
+        b"spark.sql(f'DELETE FROM delta.`{target}` WHERE id > 2')\n"
+        b"print('DELTA_ROWS:', spark.read.format('delta').load(target).count())\n",
+        "",
+    )
+
+    run, logs = _run_notebook(
+        workspace_client,
+        path,
+        libraries=[Library(maven=MavenLibrary(coordinates="io.delta:delta-spark_2.12:3.2.1"))],
+    )
+
+    assert run.state.result_state.value == "SUCCESS", logs
+    assert "DELTA_ROWS: 3" in logs
+
+    print(f"✓ Notebook wrote and changed a Delta table (run_id={run.run_id})")
+
+
+@pytest.mark.workflow
+@pytest.mark.parametrize(
+    "content, message",
+    [
+        (
+            b"x = 1\n\n# COMMAND ----------\n\n# MAGIC %sql\n# MAGIC SELECT 1\n",
+            "Cell 2, line 5: '%sql' is not supported",
+        ),
+        (b"# MAGIC %run ./other\n", "Cell 1, line 1: '%run' is not supported"),
+        (b"-- Databricks notebook source\nSELECT 1\n", "This is a SQL notebook"),
+        (b'{"cells": [], "nbformat": 4}', "Jupyter (.ipynb) notebooks cannot run"),
+    ],
+    ids=["sql-cell", "run", "sql-notebook", "jupyter"],
+)
+def test_job_run_notebook_fails_with_the_reason_when_not_supported(
+    workspace_client: WorkspaceClient, content: bytes, message: str
+):
+    """A cell that cannot run fails the task with a reason. It is never skipped in silence."""
+    run, _ = _run_notebook(workspace_client, _import_script(workspace_client, content, ""))
+
+    assert run.state.result_state.value == "FAILED"
+    assert message in run.tasks[0].state.state_message
+
+    print(f"✓ Unsupported notebook fails with: {run.tasks[0].state.state_message}")
+
+
+@pytest.mark.crud
+def test_notebook_source_keeps_line_numbers():
+    """Text cells stay comments, %python cells become code, and no line moves."""
+    source = notebook_source.to_python(
+        b"# MAGIC %md\r\n# MAGIC %sql is only text here\r\n# COMMAND ----------\r\n"
+        b"# MAGIC %python\r\n# MAGIC if True:\r\n# MAGIC     x = 1\r\n"
+    )
+
+    assert source.split("\n") == [
+        "# MAGIC %md",
+        "# MAGIC %sql is only text here",
+        "# COMMAND ----------",
+        "",
+        "if True:",
+        "    x = 1",
+        "",
+    ]
+    print("✓ Notebook source converted with the same line numbers")
 
 
 @pytest.mark.serial

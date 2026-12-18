@@ -533,8 +533,8 @@ after each item, run via
 
 **Supported task types (execute for real):**
 
-- ✅ `notebook_task` — runs the referenced `.py` workspace file via `spark-submit` (or subprocess)
-- ✅ `spark_python_task` — same, for `python_file`
+- ✅ `notebook_task` — runs a Databricks Python notebook (source format) via `spark-submit` (or subprocess). A small launcher (`minilake/notebook_source.py`) creates `spark`, `sc` and `display`, then runs all cells from top to bottom as one script. The path can be with or without `.py`. `%md` cells are text and `%python` cells are code; any other magic command, a SQL or Scala notebook, or an `.ipynb` file fails the task with the reason, before a container starts. `dbutils` is not supported. In subprocess mode there is no Spark, so `spark` raises an error that says so
+- ✅ `spark_python_task` — runs the plain Python script in `python_file` as it is, with no `spark` variable
 - ✅ `sql_task.file`, `sql_task.query` and `sql_task.alert` — all execute for real via minilake's own SQL engine (no container needed). A `query` resolves the saved query's text through the Queries API; an `alert` re-runs the watched query and evaluates its condition. Only `sql_task.dashboard` is `SKIPPED` (no Dashboards API)
 - ⚠️ Any other task type (`dbt_task`, `pipeline_task`, `sql_task.dashboard`, ...) is accepted but marked `SKIPPED` at run time, not faked
 - ✅ `POST /api/2.2/jobs/runs/submit` — one-shot runs that carry their tasks inline and belong to no job (the path `databricks bundle run` and most CI code take). Reuses the same DAG scheduler as `run-now`, and honours `idempotency_token` so a repeated submit returns the original run

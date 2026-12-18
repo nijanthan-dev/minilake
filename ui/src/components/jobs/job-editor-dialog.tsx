@@ -28,7 +28,7 @@ import type { Job, JobSettings, JobTask, TaskType } from "@/lib/api/types";
  * needs a Queries API minilake does not implement.
  */
 const TASK_TYPES: { value: TaskType; label: string; hint: string }[] = [
-  { value: "notebook_task", label: "Notebook", hint: "A .py notebook in the workspace, run with spark-submit" },
+  { value: "notebook_task", label: "Notebook", hint: "A Python notebook in the workspace, run with spark-submit" },
   { value: "spark_python_task", label: "Python file", hint: "A .py file in the workspace, run with spark-submit" },
   { value: "sql_task", label: "SQL file", hint: "A .sql file in the workspace, run on minilake's own engine" },
 ];

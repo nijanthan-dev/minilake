@@ -29,6 +29,7 @@ from urllib.parse import urlparse
 import docker
 from docker.errors import APIError, DockerException
 
+from minilake import notebook_source
 from minilake.config import ensure_writable_dir, settings
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,16 @@ _IVY_SEED_MARKER = ".minilake-seeded"
 # Where PyPI libraries requested by a task are installed, on the shared data volume. One
 # directory per distinct set of libraries, so an unchanged set is installed once.
 _PIP_LIBS_DIRNAME = ".pip-libs"
+
+# Where the launcher script of a notebook run is kept while it runs, on the shared data volume.
+_NOTEBOOK_RUNS_DIRNAME = ".notebook-runs"
+
+# Delta is built in on Databricks. Here a task adds it as a Maven library, and the session that
+# minilake makes for a notebook must then load it: these settings are fixed once it exists.
+_DELTA_SPARK_CONF = {
+    "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension",
+    "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
+}
 
 # Placeholder handed to jobs as DATABRICKS_TOKEN: minilake has no auth, but the Databricks
 # SDK refuses to build a client without some credential.
@@ -424,6 +435,45 @@ async def run_python_task(
 
     logger.info(f"Running job task in container: image={spark_image} command={command}")
     return await asyncio.to_thread(_run_container_sync, spark_image, command, volumes, timeout_seconds, job_env)
+
+
+async def run_notebook_task(
+    notebook_path: str,
+    args: Optional[List[str]] = None,
+    timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+    env: Optional[Dict[str, str]] = None,
+    packages: Optional[List[str]] = None,
+    pypi_packages: Optional[List[str]] = None,
+    pypi_index_urls: Optional[List[str]] = None,
+) -> ExecutionResult:
+    """Run a Databricks Python notebook as a job task, with `spark` ready to use.
+
+    spark-submit gets a launcher that ends in `.py`, so the notebook itself needs no file
+    extension. Raises `UnsupportedNotebookError` for a notebook that cannot run here. The
+    other arguments are those of `run_python_task`.
+    """
+    has_delta = any(package.startswith("io.delta:") for package in packages or [])
+    launcher = notebook_source.build_launcher(
+        notebook_path,
+        notebook_source.to_python(Path(notebook_path).read_bytes()),
+        with_spark=_executor_mode() != "subprocess",
+        spark_conf=_DELTA_SPARK_CONF if has_delta else None,
+    )
+    launcher_path = settings.data_dir / _NOTEBOOK_RUNS_DIRNAME / f"{uuid.uuid4().hex}.py"
+    ensure_writable_dir(launcher_path.parent)
+    launcher_path.write_text(launcher, encoding="utf-8")
+    try:
+        return await run_python_task(
+            script_path=str(launcher_path),
+            args=args,
+            timeout_seconds=timeout_seconds,
+            env=env,
+            packages=packages,
+            pypi_packages=pypi_packages,
+            pypi_index_urls=pypi_index_urls,
+        )
+    finally:
+        launcher_path.unlink(missing_ok=True)
 
 
 def _prepare_ivy_cache() -> str:

@@ -1,9 +1,10 @@
 """Jobs API endpoints — real execution via sibling Docker containers.
 
 notebook_task and spark_python_task are executed for real: the referenced
-workspace file is run as a Python script inside a fresh container spawned
-from a real Spark image (see `minilake.docker_executor`). Other task types
-are accepted but marked SKIPPED at run time (documented limitation).
+workspace file is run inside a fresh container spawned from a real Spark image
+(see `minilake.docker_executor`), as a Databricks notebook or as a plain Python
+script. Other task types are accepted but marked SKIPPED at run time
+(documented limitation).
 """
 
 import asyncio
@@ -11,6 +12,7 @@ import logging
 import re
 import time
 from collections import defaultdict, deque
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Query, Request
@@ -42,6 +44,7 @@ from minilake.models.jobs import (
     Task,
     UpdateJobRequest,
 )
+from minilake.notebook_source import UnsupportedNotebookError
 from minilake.services import workspace
 
 logger = logging.getLogger(__name__)
@@ -488,6 +491,19 @@ def _pypi_libraries(task: Task) -> Tuple[List[str], List[str]]:
     return packages, index_urls
 
 
+def _find_notebook(notebook_path: str) -> Optional[Path]:
+    """The file of a notebook, or None.
+
+    `databricks bundle` names a notebook without its extension but uploads the file with it.
+    The formats that cannot run are found too, so their error is better than "not found".
+    """
+    for extension in ("", ".py", ".ipynb", ".sql", ".scala"):
+        candidate = workspace.resolve_workspace_path(f"{notebook_path}{extension}")
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
     """Execute a single task for real. Returns its terminal RunTaskInfo."""
     now_ms = int(time.time() * 1000)
@@ -518,7 +534,7 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
         )
 
     try:
-        script_path = workspace.resolve_workspace_path(script_ref)
+        script_path = _find_notebook(script_ref) if task.notebook_task else workspace.resolve_workspace_path(script_ref)
     except DatabricksError:
         script_path = None
 
@@ -552,9 +568,10 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
         )
 
     pypi_packages, pypi_index_urls = _pypi_libraries(task)
+    run_task = docker_executor.run_notebook_task if task.notebook_task else docker_executor.run_python_task
     try:
-        result = await docker_executor.run_python_task(
-            script_path=str(script_path),
+        result = await run_task(
+            str(script_path),
             args=static_args + argv,
             timeout_seconds=task.timeout_seconds or docker_executor.DEFAULT_TIMEOUT_SECONDS,
             env=resolved_env,
@@ -562,7 +579,7 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
             pypi_packages=pypi_packages,
             pypi_index_urls=pypi_index_urls,
         )
-    except docker_executor.InvalidLibraryError as e:
+    except (docker_executor.InvalidLibraryError, UnsupportedNotebookError) as e:
         return RunTaskInfo(
             task_key=task.task_key,
             run_id=task_run_id,

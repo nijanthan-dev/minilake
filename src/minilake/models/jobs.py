@@ -50,7 +50,7 @@ class TaskDependency(BaseModel):
 
 
 class NotebookTask(BaseModel):
-    """Executes a Databricks-source (.py) notebook stored in the workspace."""
+    """Executes a Databricks-source Python notebook stored in the workspace."""
 
     notebook_path: str
     base_parameters: Optional[Dict[str, str]] = None

@@ -10,6 +10,13 @@ this file records what changed between releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A `notebook_task` runs a normal Databricks Python notebook.** The path needs no `.py`, and
+  `spark`, `sc` and `display` are ready to use. With the Delta library on the task, `spark` can
+  use Delta. `%md` and `%python` cells work. Other magic commands, SQL and Scala notebooks, and
+  `.ipynb` files fail the task with the reason.
+
 ## [1.10.0] — 2026-12-18
 
 A release of the `nijanthan-dev/minilake` fork, as a container image only. Adds the account
