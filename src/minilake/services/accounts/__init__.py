@@ -38,13 +38,15 @@ from minilake.services.accounts import (
     recovery,
     serverless,
 )
-from minilake.services.accounts.store import get_state, reset, restore_state, scope
+from minilake.services.accounts.store import ACCOUNT, account, get_state, reset, restore_state
 
 __all__ = ["get_state", "reset", "restore_state", "router"]
 
 router = APIRouter(tags=["accounts"])
 router.include_router(
-    scim.build_router("/api/2.0/accounts/{account_id}/scim/v2", lambda request: scope(request)["scim"], "accounts")
+    scim.build_router(
+        ACCOUNT + "/scim/v2", lambda request: account(request.path_params["account_id"])["scim"], "accounts"
+    )
 )
 for _module in (
     host,

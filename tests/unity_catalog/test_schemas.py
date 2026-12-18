@@ -166,3 +166,9 @@ def test_schema_update_comment(catalog, workspace_client: WorkspaceClient):
     workspace_client.schemas.delete(full_name=schema.full_name)
 
     print("✓ Schema comment updated")
+
+
+@pytest.mark.crud
+def test_no_registered_models(catalog, workspace_client: WorkspaceClient):
+    """The Terraform provider lists them before it deletes a schema with `force_destroy`."""
+    assert list(workspace_client.registered_models.list(catalog_name=catalog.name, schema_name="default")) == []

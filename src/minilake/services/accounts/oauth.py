@@ -26,6 +26,7 @@ from minilake.services.accounts.store import (
     Record,
     account,
     add_read_routes,
+    already_exists,
     as_int,
     clean,
     conflict,
@@ -37,7 +38,7 @@ from minilake.services.accounts.store import (
     not_found,
     now_iso,
     put_record,
-    scope,
+    workspace_secrets,
 )
 
 router = APIRouter()
@@ -50,7 +51,7 @@ _POLICIES = Kind("federation_policies", "name", "Federation policy")
 def _parent(account_id: str, service_principal_id: Optional[str]) -> str:
     if service_principal_id is None:
         return f"accounts/{account_id}"
-    scim._get_or_404(account(account_id)["scim"], "ServicePrincipals", service_principal_id)
+    scim.get_principal(account(account_id)["scim"], "ServicePrincipals", service_principal_id)
     return f"accounts/{account_id}/servicePrincipals/{service_principal_id}"
 
 
@@ -77,7 +78,7 @@ async def _create_policy(
     policy_id = policy_id or uid
     name = f"{_parent(account_id, service_principal_id)}/federationPolicies/{policy_id}"
     if name in acct[_POLICIES.store]:
-        raise conflict(f"Federation policy {policy_id} already exists.", code="RESOURCE_ALREADY_EXISTS")
+        raise already_exists(_POLICIES, policy_id)
     now = now_iso()
     policy |= {"name": name, "policy_id": policy_id, "uid": uid, "create_time": now, "update_time": now}
     if service_principal_id:
@@ -104,10 +105,7 @@ async def _update_policy(
     service_principal_id: Optional[str] = None,
 ) -> Record:
     current = await _get_policy(account_id, policy_id, service_principal_id)
-    allowed = {"description", "oidc_policy"}
-    if not update_mask:
-        body = {k: v for k, v in body.items() if k in allowed}
-    policy = masked(current, body, update_mask, allowed)
+    policy = masked(current, body, update_mask, {"description", "oidc_policy"}, whole_record=True)
     _check_policy(policy, service_principal_id)
     return put_record(account(account_id), _POLICIES, current["name"], policy | {"update_time": now_iso()})
 
@@ -202,8 +200,14 @@ _SECRETS = Kind("service_principal_secrets", "id", "Secret")
 _DEFAULT_LIFETIME = 730 * 24 * 3600
 
 
+def _scope(request: Request) -> Account:
+    """The account that the path names, or the workspace for a path without an account ID."""
+    account_id = request.path_params.get("account_id")
+    return account(account_id) if account_id else workspace_secrets()
+
+
 def _secrets_of(acct: Account, service_principal_id: str) -> List[Record]:
-    scim._get_or_404(acct["scim"], "ServicePrincipals", service_principal_id)
+    scim.get_principal(acct["scim"], "ServicePrincipals", service_principal_id)
     return [s for s in acct[_SECRETS.store].values() if s["service_principal_id"] == service_principal_id]
 
 
@@ -213,7 +217,7 @@ def _secret_view(stored: Record) -> Record:
 
 async def _create_secret(service_principal_id: str, req: CreateSecretRequest, request: Request) -> Record:
     """Create a secret. Only this answer has its value, as on Databricks."""
-    acct = scope(request)
+    acct = _scope(request)
     _secrets_of(acct, service_principal_id)
     match = re.fullmatch(r"(\d+)(\.\d+)?s", req.lifetime or f"{_DEFAULT_LIFETIME}s")
     if not match or not 0 < int(match[1]) <= _DEFAULT_LIFETIME:
@@ -234,11 +238,11 @@ async def _create_secret(service_principal_id: str, req: CreateSecretRequest, re
 
 
 async def _list_secrets(service_principal_id: str, request: Request) -> Dict[str, List[Record]]:
-    return {"secrets": [_secret_view(s) for s in _secrets_of(scope(request), service_principal_id)]}
+    return {"secrets": [_secret_view(s) for s in _secrets_of(_scope(request), service_principal_id)]}
 
 
 async def _delete_secret(service_principal_id: str, secret_id: str, request: Request) -> dict:
-    acct = scope(request)
+    acct = _scope(request)
     if secret_id not in [s["id"] for s in _secrets_of(acct, service_principal_id)]:
         raise not_found(f"Secret {secret_id} does not exist.")
     delete_record(acct, _SECRETS, secret_id)

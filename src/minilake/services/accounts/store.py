@@ -1,7 +1,7 @@
 """The records of every account, and the helpers that all account routes share."""
 
+import base64
 import logging
-import random
 import time
 import uuid
 from collections import defaultdict
@@ -9,11 +9,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 
 from minilake.errors import DatabricksError
-from minilake.services import scim
-from minilake.services.unity_catalog import DEFAULT_CATALOG_NAME, METASTORE_ID, METASTORE_NAME, WORKSPACE_ID
+from minilake.services import scim, unity_catalog
+from minilake.services.unity_catalog import DEFAULT_CATALOG_NAME, METASTORE_ID, WORKSPACE_ID
 
 logger = logging.getLogger(__name__)
 
@@ -39,29 +39,46 @@ class Kind:
 
 WORKSPACES = Kind("workspaces", "workspace_id", "Workspace")
 METASTORES = Kind("metastores", "metastore_id", "Metastore")
+NETWORK_POLICIES = Kind("network_policies", "network_policy_id", "Network policy")
+DEFAULT_NETWORK_POLICY = "default-policy"
 
 
 def account(account_id: str) -> Account:
-    """The state of one account. An account exists as soon as a client names it.
+    """The state of one account. An account exists as soon as a client names it."""
+    accounts = _state["accounts"]
+    if account_id not in accounts:
+        accounts[account_id] = _opened(account_id, {})
+    return accounts[account_id]
+
+
+def _opened(account_id: str, stored: Dict[str, Any]) -> Account:
+    """A new or a restored account, with the records that every account has.
 
     minilake is one workspace with one metastore. Each account has both from the start, so
     that a client can look them up and assign principals to the workspace.
     """
-    acct = _state["accounts"].get(account_id)
-    if not isinstance(acct, defaultdict):
-        acct = _state["accounts"][account_id] = defaultdict(dict, acct or {})
-        if not acct["scim"]:
-            acct["scim"] = scim.new_directory()
-        if "workspaces" not in acct:
-            acct["workspaces"] = {str(WORKSPACE_ID): _built_in_workspace(account_id)}
-            acct["metastores"] = {METASTORE_ID: _built_in_metastore()}
-            acct["metastore_assignments"] = {
-                str(WORKSPACE_ID): {
-                    "workspace_id": WORKSPACE_ID,
-                    "metastore_id": METASTORE_ID,
-                    "default_catalog_name": DEFAULT_CATALOG_NAME,
-                }
+    acct: Account = defaultdict(dict, stored)
+    if not acct["scim"]:
+        acct["scim"] = scim.new_directory()
+    if "workspaces" not in acct:
+        acct["workspaces"] = {str(WORKSPACE_ID): _built_in_workspace(account_id)}
+        metastore = unity_catalog._metastore_info().model_dump(exclude_none=True, exclude={"storage_root"})
+        acct["metastores"] = {METASTORE_ID: metastore}
+        acct["metastore_assignments"] = {
+            str(WORKSPACE_ID): {
+                "workspace_id": WORKSPACE_ID,
+                "metastore_id": METASTORE_ID,
+                "default_catalog_name": DEFAULT_CATALOG_NAME,
             }
+        }
+    acct[NETWORK_POLICIES.store].setdefault(
+        DEFAULT_NETWORK_POLICY,
+        {
+            "account_id": account_id,
+            "network_policy_id": DEFAULT_NETWORK_POLICY,
+            "egress": {"network_access": {"restriction_mode": "FULL_ACCESS"}},
+        },
+    )
     return acct
 
 
@@ -80,33 +97,13 @@ def _built_in_workspace(account_id: str) -> Record:
     }
 
 
-def _built_in_metastore() -> Record:
-    return {
-        "metastore_id": METASTORE_ID,
-        "name": METASTORE_NAME,
-        "region": "local",
-        "cloud": "local",
-        "global_metastore_id": f"local:{METASTORE_ID}",
-        "delta_sharing_scope": "INTERNAL",
-        "privilege_model_version": "1.0",
-    }
+def workspace_secrets() -> Account:
+    """The principals of the workspace and their secrets, in the form of an account.
 
-
-def scope(request: Request) -> Account:
-    """The account that a path names, or the workspace for a path without an account.
-
-    A few account routes have a twin on the workspace host that leaves out the account ID.
-    Those work on the principals of the workspace.
+    The workspace host has the routes for secrets too, without an account ID.
     """
-    account_id = request.path_params.get("account_id")
-    if account_id:
-        return account(account_id)
-    local = _state.get("workspace")
-    if not isinstance(local, defaultdict):
-        local = _state["workspace"] = defaultdict(dict, local or {})
-    return defaultdict(
-        dict, {**local, "scim": scim.get_state(), "service_principal_secrets": local["service_principal_secrets"]}
-    )
+    stored = _state.setdefault("workspace", {}).setdefault("service_principal_secrets", {})
+    return {"scim": scim.get_state(), "service_principal_secrets": stored}
 
 
 # ------------------------------------------------------------------------- IDs and times
@@ -125,11 +122,6 @@ def new_id() -> str:
     return str(uuid.uuid4())
 
 
-def numeric_id() -> str:
-    """A 16-digit ID, as workspaces and principals have. It fits a JavaScript number."""
-    return str(random.randint(10**15, 2**53 - 1))
-
-
 def as_int(value: Any) -> Optional[int]:
     """A numeric ID as an integer. None for the UUIDs that minilake 1.10 gave to principals."""
     return int(value) if str(value).isdecimal() else None
@@ -146,17 +138,29 @@ def not_found(message: str) -> DatabricksError:
     return DatabricksError(error_code="RESOURCE_DOES_NOT_EXIST", message=message, status_code=404)
 
 
-def conflict(message: str, code: str = "RESOURCE_CONFLICT", etag: Optional[str] = None) -> DatabricksError:
-    """A 409. With `etag`, the details carry the current one, so that a client can try again."""
-    details = etag and [
-        {
+def conflict(message: str, code: str = "RESOURCE_CONFLICT", details: Optional[List[Record]] = None) -> DatabricksError:
+    return DatabricksError(error_code=code, message=message, status_code=409, details=details)
+
+
+def already_exists(kind: Kind, name: str) -> DatabricksError:
+    return conflict(f"{kind.label} {name} already exists.", code="RESOURCE_ALREADY_EXISTS")
+
+
+def version_etag(name: str, stored: Record) -> str:
+    return base64.b64encode(f"{name}:{stored['version']}".encode()).decode()
+
+
+def require_version_etag(label: str, name: str, stored: Record, etag: Optional[str]) -> None:
+    """Reject a write with an old etag. The details have the new one, so a client can try again."""
+    current = version_etag(name, stored)
+    if etag != current:
+        info = {
             "@type": "type.googleapis.com/google.rpc.ErrorInfo",
             "reason": "RESOURCE_CONFLICT",
             "domain": "databricks.com",
-            "metadata": {"etag": etag},
+            "metadata": {"etag": current},
         }
-    ]
-    return DatabricksError(error_code=code, message=message, status_code=409, details=details or None)
+        raise conflict(f"The etag of {label} {name} is not the current one. Read it again.", details=[info])
 
 
 def aws_only(body: Record, *fields: str) -> None:
@@ -175,8 +179,9 @@ def aws_only(body: Record, *fields: str) -> None:
 
 def clean(body: Any) -> Record:
     """A request body as a record, without its unset fields, as the real API returns it."""
-    fields = body if isinstance(body, dict) else body.model_dump(mode="json")
-    return {k: v for k, v in fields.items() if v is not None}
+    if isinstance(body, dict):
+        return {k: v for k, v in body.items() if v is not None}
+    return body.model_dump(mode="json", exclude_none=True)
 
 
 def get_record(acct: Account, kind: Kind, record_id: Any) -> Record:
@@ -187,10 +192,17 @@ def get_record(acct: Account, kind: Kind, record_id: Any) -> Record:
 
 
 def put_record(acct: Account, kind: Kind, record_id: str, fields: Record) -> Record:
-    record = {k: v for k, v in fields.items() if v is not None}
+    record = clean(fields)
     acct[kind.store][str(record_id)] = record
     logger.info(f"Stored {kind.label} {record_id}")
     return record
+
+
+def create_record(account_id: str, kind: Kind, body: Any, **fields: Any) -> Record:
+    """Store a new record under an ID of its own."""
+    record_id = new_id()
+    ids = {"account_id": account_id, kind.id_field: record_id}
+    return put_record(account(account_id), kind, record_id, {**clean(body), **fields, **ids})
 
 
 def delete_record(acct: Account, kind: Kind, record_id: Any) -> Record:
@@ -207,29 +219,39 @@ def require_unused(kind: Kind, record_id: str, users: Iterable[Any]) -> None:
         raise conflict(f"{kind.label} {record_id} is in use by {', '.join(users)}.")
 
 
-def masked(record: Record, body: Record, mask: Optional[str], allowed: Optional[Iterable[str]] = None) -> Record:
+def dig(record: Any, path: str) -> Any:
+    """The value at a path with dots, or None."""
+    for part in path.split("."):
+        record = record.get(part) if isinstance(record, dict) else None
+    return record
+
+
+def masked(
+    record: Record, body: Record, mask: Optional[str], allowed: Iterable[str], whole_record: bool = False
+) -> Record:
     """The record after a PATCH.
 
     Only the fields in `mask` change, and one that the body leaves out is cleared. Without
     a mask, or with `*`, the fields of the body change. A dot reaches into an object.
+
+    Only the fields in `allowed` can change. With `whole_record`, a client without a mask
+    sends the whole record back, and the other fields in it are ignored.
     """
+    allowed = set(allowed)
     paths = [p.strip() for p in (mask or "").split(",") if p.strip()]
     if not paths or paths == ["*"]:
-        paths = [k for k, v in body.items() if v is not None]
-    if allowed is not None:
-        refused = sorted({p.split(".")[0] for p in paths} - set(allowed))
-        if refused:
-            raise invalid(f"These fields cannot be updated: {', '.join(refused)}.")
+        paths = [k for k, v in body.items() if v is not None and (k in allowed or not whole_record)]
+    refused = sorted({p.split(".")[0] for p in paths} - allowed)
+    if refused:
+        raise invalid(f"These fields cannot be updated: {', '.join(refused)}.")
     result = dict(record)
     for path in paths:
         *parents, leaf = path.split(".")
-        source: Any = body
         target = result
         for parent in parents:
-            source = source.get(parent) if isinstance(source, dict) else None
             target[parent] = dict(target.get(parent) or {})
             target = target[parent]
-        value = source.get(leaf) if isinstance(source, dict) else None
+        value = dig(body, path)
         if value is None:
             target.pop(leaf, None)
         else:
@@ -253,18 +275,18 @@ def add_read_routes(
     records that use one, which then cannot be deleted.
     """
 
-    async def list_(request: Request) -> Any:
-        acct = scope(request)
+    async def list_(account_id: str) -> Any:
+        acct = account(account_id)
         records: List[Record] = [view(acct, r) for r in acct[kind.store].values()]
         return {list_key: records} if list_key else records
 
-    async def get(request: Request, record_id: str) -> Any:
-        acct = scope(request)
+    async def get(account_id: str, record_id: str) -> Any:
+        acct = account(account_id)
         record = view(acct, get_record(acct, kind, record_id))
         return {item_key: record} if item_key else record
 
-    async def delete_(request: Request, record_id: str) -> Any:
-        acct = scope(request)
+    async def delete_(account_id: str, record_id: str) -> Any:
+        acct = account(account_id)
         record = view(acct, get_record(acct, kind, record_id))
         require_unused(kind, record_id, users(acct, record_id))
         delete_record(acct, kind, record_id)
@@ -289,6 +311,7 @@ def get_state() -> Dict[str, Any]:
 def restore_state(data: Dict[str, Any]) -> None:
     """Restore state from snapshot."""
     _state.update(data)
+    _state["accounts"] = {i: _opened(i, stored) for i, stored in data.get("accounts", {}).items()}
 
 
 async def reset() -> None:

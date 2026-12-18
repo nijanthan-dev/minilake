@@ -175,7 +175,6 @@ class GrantRule(BaseModel):
 
 
 class RuleSet(BaseModel):
-    name: Optional[str] = None
     etag: str = ""
     grant_rules: Optional[List[GrantRule]] = None
 
@@ -262,7 +261,6 @@ class WorkspaceNetworkOptionRequest(BaseModel):
 class UpdateSettingRequest(BaseModel):
     setting: Dict[str, Any]
     field_mask: Optional[str] = None
-    allow_missing: Optional[bool] = None
 
 
 class IpAccessListRequest(BaseModel):
@@ -297,7 +295,6 @@ class BudgetPolicyRequest(BaseModel):
 
 class CreateBudgetPolicyRequest(BaseModel):
     policy: BudgetPolicyRequest
-    request_id: Optional[str] = None
 
 
 class LogDeliveryFields(BaseModel):

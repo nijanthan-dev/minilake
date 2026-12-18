@@ -14,10 +14,6 @@ from minilake.models.accounts import HostMetadata
 router = APIRouter()
 
 
-def _extra_hosts() -> set:
-    return {h.strip().lower() for h in settings.account_hosts.split(",") if h.strip()}
-
-
 def _is_account_host(host: str) -> bool:
     """Match a Host header against the account hosts.
 
@@ -27,7 +23,7 @@ def _is_account_host(host: str) -> bool:
     """
     host = host.lower()
     name = host.rsplit(":", 1)[0]
-    return name.startswith("accounts.") or bool({host, name} & _extra_hosts())
+    return name.startswith("accounts.") or bool({host, name} & settings.account_host_set)
 
 
 def workspace_url(request: Request) -> str:
@@ -42,7 +38,7 @@ def workspace_url(request: Request) -> str:
     if name.startswith("accounts.") and not name.endswith("databricks.com"):
         name = name.removeprefix("accounts.")
     elif _is_account_host(host):
-        name = next((n for n in ("localhost", "127.0.0.1") if n not in _extra_hosts()), name)
+        name = next((n for n in ("localhost", "127.0.0.1") if n not in settings.account_host_set), name)
     return f"{request.url.scheme}://{name}{':' + port if port else ''}"
 
 

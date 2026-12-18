@@ -4,7 +4,6 @@ Databricks has two settings APIs. The first has one route for each setting, with
 The second takes any setting by name. A setting is stored and changes nothing in minilake.
 """
 
-import base64
 import ipaddress
 from typing import Any, Dict, List, Optional
 
@@ -21,7 +20,6 @@ from minilake.services.accounts.store import (
     account,
     add_read_routes,
     clean,
-    conflict,
     get_record,
     invalid,
     masked,
@@ -29,6 +27,8 @@ from minilake.services.accounts.store import (
     not_found,
     now_ms,
     put_record,
+    require_version_etag,
+    version_etag,
 )
 
 router = APIRouter()
@@ -55,19 +55,9 @@ def _setting(acct: Account, setting: str) -> Record:
     return acct["settings"].setdefault(setting, {"version": 0, field: default})
 
 
-def _etag(setting: str, stored: Record) -> str:
-    return base64.b64encode(f"{setting}:{stored['version']}".encode()).decode()
-
-
 def _setting_view(setting: str, stored: Record) -> Record:
     field = _SETTINGS[setting][0]
-    return {field: stored[field], "etag": _etag(setting, stored), "setting_name": "default"}
-
-
-def _require_etag(setting: str, stored: Record, etag: Optional[str]) -> None:
-    current = _etag(setting, stored)
-    if etag != current:
-        raise conflict(f"The etag of setting {setting} is not the current one. Read it again.", etag=current)
+    return {field: stored[field], "etag": version_etag(setting, stored), "setting_name": "default"}
 
 
 @router.get(_SETTING, response_model=None)
@@ -79,7 +69,7 @@ async def get_setting(account_id: str, setting: str) -> Record:
 async def update_setting(account_id: str, setting: str, req: UpdateSettingRequest) -> Record:
     """Change a setting. The body needs the current etag, and a 409 tells which one that is."""
     stored = _setting(account(account_id), setting)
-    _require_etag(setting, stored, req.setting.get("etag"))
+    require_version_etag("setting", setting, stored, req.setting.get("etag"))
     field = _SETTINGS[setting][0]
     value = masked({field: stored[field]}, req.setting, req.field_mask, {field}).get(field)
     if not value:
@@ -95,10 +85,10 @@ async def delete_setting(account_id: str, setting: str, etag: Optional[str] = No
     """Go back to the default value."""
     stored = _setting(account(account_id), setting)
     if etag:
-        _require_etag(setting, stored, etag)
+        require_version_etag("setting", setting, stored, etag)
     field, default = _SETTINGS[setting]
     stored.update({"version": stored["version"] + 1, field: default})
-    return {"etag": _etag(setting, stored)}
+    return {"etag": version_etag(setting, stored)}
 
 
 # ----------------------------------------------------------------------- settings by name
@@ -146,7 +136,7 @@ async def set_named_setting(account_id: str, name: str, body: Dict[str, Any]) ->
 
 def _preferences(account_id: str, user_id: str) -> Dict[str, Record]:
     acct = account(account_id)
-    scim._get_or_404(acct["scim"], "Users", user_id)
+    scim.get_principal(acct["scim"], "Users", user_id)
     return acct["user_preferences"].setdefault(user_id, {})
 
 

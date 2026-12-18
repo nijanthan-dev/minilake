@@ -93,6 +93,10 @@ class Settings(BaseSettings):
     # provider asks the host which kind it is before it uses account-level resources.
     account_hosts: str = os.getenv("MINILAKE_ACCOUNT_HOSTS", "")
 
+    @property
+    def account_host_set(self) -> set[str]:
+        return {h.strip().lower() for h in self.account_hosts.split(",") if h.strip()}
+
     # MCP server — exposes minilake's capabilities to LLM agents over Streamable HTTP at
     # `mcp_path`. Off by default: the tools execute SQL and spawn Docker containers, and
     # minilake has no auth, so enabling it on a published port hands out near-shell access.

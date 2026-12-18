@@ -15,14 +15,7 @@ from databricks.sdk.errors import DatabricksError
 from databricks.sdk.service.iam import ComplexValue, Patch, PatchOp
 from databricks.sdk.service.provisioning import NetworkVpcEndpoints, PrivateAccessLevel, PrivateAccessSettings
 
-ACCOUNT_ID = "11111111-2222-3333-4444-555555555555"
-
 pytestmark = pytest.mark.crud
-
-
-@pytest.fixture
-def account_client(minilake_server: str) -> AccountClient:
-    return AccountClient(host=minilake_server, account_id=ACCOUNT_ID, token="test-token", auth_type="pat")
 
 
 def _metadata(server: str, host: str) -> tuple[int, dict]:
@@ -112,7 +105,7 @@ def test_private_link_network_names_its_relay_endpoint(account_client: AccountCl
         vpc_endpoints=NetworkVpcEndpoints(rest_api=[rest], dataplane_relay=[relay]),
     )
     stored = account_client.networks.get(network.network_id)
-    assert stored.account_id == ACCOUNT_ID
+    assert stored.account_id == account_client.config.account_id
     assert stored.subnet_ids == ["subnet-1", "subnet-2"]
     assert stored.vpc_endpoints.dataplane_relay == [relay]
     assert [n.network_id for n in account_client.networks.list()] == [network.network_id]

@@ -5,7 +5,7 @@ import shutil
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, Query, Request
 
@@ -1294,6 +1294,15 @@ async def create_function(req: CreateFunctionRequest) -> FunctionInfo:
 
     logger.info(f"Created function: {full_name}")
     return FunctionInfo(**function)
+
+
+@router.get("/models")
+async def list_registered_models() -> Dict[str, List[Any]]:
+    """Always empty: minilake has no registered models.
+
+    The Terraform provider asks for them before it deletes a schema with `force_destroy`.
+    """
+    return {"registered_models": []}
 
 
 @router.get("/functions", response_model=ListFunctionsResponse)

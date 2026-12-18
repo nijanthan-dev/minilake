@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Generator
 
 import pytest
-from databricks.sdk import WorkspaceClient
+from databricks.sdk import AccountClient, WorkspaceClient
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 TEST_SERVER_PORT = 8123
 TEST_SERVER_HOST = "127.0.0.1"
 TEST_AUTH_TOKEN = "test-token"
+TEST_ACCOUNT_ID = "11111111-2222-3333-4444-555555555555"
 
 # Detect if running in Docker (docker-compose.test.yml sets MINILAKE_DATA_DIR)
 DOCKER_ENV = os.getenv("MINILAKE_DATA_DIR") is not None and os.getenv("MINILAKE_DATA_DIR") == "/data"
@@ -187,3 +188,8 @@ def reset_state_sync(minilake_server: str):
     yield
 
     # Cleanup after test (optional)
+
+
+@pytest.fixture
+def account_client(minilake_server: str) -> AccountClient:
+    return AccountClient(host=minilake_server, account_id=TEST_ACCOUNT_ID, token=TEST_AUTH_TOKEN, auth_type="pat")

@@ -30,8 +30,9 @@ from minilake.services.accounts.store import (
     Record,
     account,
     add_read_routes,
+    already_exists,
     clean,
-    conflict,
+    create_record,
     get_record,
     invalid,
     new_id,
@@ -129,7 +130,7 @@ def _store_budget_policy(account_id: str, policy_id: str, req: BudgetPolicyReque
     if not name:
         raise invalid("policy_name is required")
     if any(p["policy_name"] == name and i != policy_id for i, p in acct[_BUDGET_POLICIES.store].items()):
-        raise conflict(f"Budget policy {name} already exists.", code="RESOURCE_ALREADY_EXISTS")
+        raise already_exists(_BUDGET_POLICIES, name)
     return put_record(acct, _BUDGET_POLICIES, policy_id, clean(req) | {"policy_id": policy_id})
 
 
@@ -163,20 +164,19 @@ async def create_log_delivery(account_id: str, req: CreateLogDeliveryRequest) ->
     for kind in (CREDENTIALS, STORAGE):
         if config[kind.id_field] not in acct[kind.store]:
             raise invalid(f"{kind.label} {config[kind.id_field]} does not exist in this account.")
-    config_id, now = new_id(), now_ms()
-    record = {
-        "delivery_start_time": datetime.now(timezone.utc).strftime("%Y-%m"),
-        **config,
-        "account_id": account_id,
-        "config_id": config_id,
-        "creation_time": now,
-        "update_time": now,
-        "log_delivery_status": {
+    now = now_ms()
+    record = create_record(
+        account_id,
+        _LOG_DELIVERY,
+        {"delivery_start_time": datetime.now(timezone.utc).strftime("%Y-%m"), **config},
+        creation_time=now,
+        update_time=now,
+        log_delivery_status={
             "status": "CREATED",
             "message": "Log Delivery Configuration is successfully created. minilake delivers no logs.",
         },
-    }
-    return {"log_delivery_configuration": put_record(acct, _LOG_DELIVERY, config_id, record)}
+    )
+    return {"log_delivery_configuration": record}
 
 
 @router.get(_LOG_PATH, response_model=None)
@@ -194,7 +194,7 @@ async def list_log_delivery(
         }
     )
     configs = account(account_id)[_LOG_DELIVERY.store].values()
-    return {"log_delivery_configurations": [c for c in configs if wanted.items() <= {k: c[k] for k in wanted}.items()]}
+    return {"log_delivery_configurations": [c for c in configs if all(c[k] == v for k, v in wanted.items())]}
 
 
 @router.get(_LOG_PATH + "/{config_id}", response_model=None)

@@ -46,6 +46,12 @@ from minilake.services import identity
 
 logger = logging.getLogger(__name__)
 
+
+def numeric_id() -> str:
+    """A 16-digit ID, as principals and workspaces have. It fits a JavaScript number."""
+    return str(random.randint(10**15, 2**53 - 1))
+
+
 # A directory is {"Users": {id: record}, "Groups": {...}, "ServicePrincipals": {...}}.
 Directory = Dict[str, Dict[str, Any]]
 
@@ -54,15 +60,11 @@ def new_directory() -> Directory:
     return {"Users": {}, "Groups": {}, "ServicePrincipals": {}}
 
 
-def _new_store() -> Dict[str, Any]:
-    return new_directory()
-
-
-_state: Dict[str, Any] = _new_store()
+_state: Dict[str, Any] = new_directory()
 
 # Per-resource configuration: the model, its schema URN, the attribute that must be
 # unique, and the human name used in error messages.
-_RESOURCES = {
+RESOURCES = {
     "Users": (User, USER_SCHEMA, "userName", "User"),
     "Groups": (Group, GROUP_SCHEMA, "displayName", "Group"),
     "ServicePrincipals": (ServicePrincipal, SERVICE_PRINCIPAL_SCHEMA, "applicationId", "Service principal"),
@@ -113,10 +115,10 @@ def _project(record: Dict[str, Any], attributes: Optional[str], excluded: Option
 
 
 def _config(resource: str) -> Tuple[Any, str, str, str]:
-    return _RESOURCES[resource]
+    return RESOURCES[resource]
 
 
-def _get_or_404(store: Directory, resource: str, resource_id: str) -> Dict[str, Any]:
+def get_principal(store: Directory, resource: str, resource_id: str) -> Dict[str, Any]:
     stored = store[resource].get(resource_id)
     if stored is None:
         _model, _schema, _unique, label = _config(resource)
@@ -187,7 +189,7 @@ def _dump(model: Any, resource: str) -> Dict[str, Any]:
 _FILTER_RE = re.compile(r'^\s*(?P<attr>[A-Za-z_.]+)\s+(?P<op>eq|co|sw)\s+"?(?P<value>[^"]*)"?\s*$', re.I)
 
 
-def _matches_filter(stored: Dict[str, Any], scim_filter: Optional[str]) -> bool:
+def matches_filter(stored: Dict[str, Any], scim_filter: Optional[str]) -> bool:
     if not scim_filter:
         return True
     match = _FILTER_RE.match(scim_filter)
@@ -221,7 +223,7 @@ def _list(
     attributes: Optional[str] = None,
     excluded: Optional[str] = None,
 ) -> ListResponse:
-    entries = [s for s in store[resource].values() if _matches_filter(s, scim_filter)]
+    entries = [s for s in store[resource].values() if matches_filter(s, scim_filter)]
 
     if sort_by:
         entries.sort(key=lambda s: str(s.get(sort_by, "")))
@@ -247,8 +249,8 @@ def _list(
 _PATH_FILTER_RE = re.compile(r'^(?P<attr>\w+)\[\s*(?P<key>\w+)\s+eq\s+"?(?P<value>[^"\]]*)"?\s*\]$', re.I)
 
 
-def _apply_patch(store: Directory, stored: Dict[str, Any], req: PatchRequest, resource: str) -> Dict[str, Any]:
-    """Build a validated PATCH result without mutating the stored resource.
+def _apply_patch(stored: Dict[str, Any], req: PatchRequest) -> Dict[str, Any]:
+    """Build a PATCH result without mutating the stored resource.
 
     Supports the operations clients actually send: `replace` on a named attribute or
     on a whole object, and `add`/`remove` on a multi-valued attribute (group members,
@@ -310,15 +312,12 @@ def _apply_patch(store: Directory, stored: Dict[str, Any], req: PatchRequest, re
         else:
             candidate[path] = _single_value(path, value)
 
-    _unique_check(store, resource, candidate.get(_config(resource)[2]), exclude_id=stored.get("id"))
-    return _prune_empty(candidate)
+    return candidate
 
 
 def _patch_resource(store: Directory, resource: str, resource_id: str, req: PatchRequest) -> Dict[str, Any]:
     """Commit a PATCH result only after all operations and uniqueness checks pass."""
-    candidate = _apply_patch(store, _get_or_404(store, resource, resource_id), req, resource)
-    store[resource][resource_id] = candidate
-    return candidate
+    return put_principal(store, resource, resource_id, _apply_patch(get_principal(store, resource, resource_id), req))
 
 
 def _single_value(attr: str, value: Any) -> Any:
@@ -351,8 +350,6 @@ def _as_list(value: Any) -> List[Any]:
 
 # ------------------------------------------------------------------------ routes
 
-_LIST_PARAMS = ("filter", "startIndex", "count", "sortBy", "attributes", "excludedAttributes")
-
 
 def build_router(prefix: str, directory: Callable[[Request], Directory], tag: str) -> APIRouter:
     """Make the SCIM routes under `prefix`, working on the store `directory` returns.
@@ -362,7 +359,7 @@ def build_router(prefix: str, directory: Callable[[Request], Directory], tag: st
     """
     router = APIRouter(prefix=prefix, tags=[tag])
 
-    for resource, (model, _schema, _unique, _label) in _RESOURCES.items():
+    for resource, (model, _schema, _unique, _label) in RESOURCES.items():
         _add_routes(router, resource, model, directory)
 
     return router
@@ -370,7 +367,7 @@ def build_router(prefix: str, directory: Callable[[Request], Directory], tag: st
 
 def _add_routes(router: APIRouter, resource: str, model: Any, directory: Callable[[Request], Directory]) -> None:
     async def create(request: Request, body: model) -> Dict[str, Any]:  # type: ignore[valid-type]
-        return _create(directory(request), resource, body)
+        return create_principal(directory(request), resource, body)
 
     async def list_(
         request: Request,
@@ -393,7 +390,7 @@ def _add_routes(router: APIRouter, resource: str, model: Any, directory: Callabl
         excludedAttributes: Optional[str] = QueryParam(None),
     ) -> Dict[str, Any]:
         """Get by ID, honouring SCIM attribute projection."""
-        return _project(_get_or_404(directory(request), resource, resource_id), attributes, excludedAttributes)
+        return _project(get_principal(directory(request), resource, resource_id), attributes, excludedAttributes)
 
     async def replace(request: Request, resource_id: str, body: model) -> Dict[str, Any]:  # type: ignore[valid-type]
         return _replace(directory(request), resource, resource_id, body)
@@ -403,7 +400,7 @@ def _add_routes(router: APIRouter, resource: str, model: Any, directory: Callabl
         return _patch_resource(directory(request), resource, resource_id, req)
 
     async def delete(request: Request, resource_id: str) -> dict:
-        return _delete(directory(request), resource, resource_id)
+        return delete_principal(directory(request), resource, resource_id)
 
     router.add_api_route(f"/{resource}", create, methods=["POST"], response_model=None)
     router.add_api_route(f"/{resource}", list_, methods=["GET"], response_model=None)
@@ -420,7 +417,7 @@ router = build_router("/api/2.0/preview/scim/v2", lambda request: _state, "scim"
 # ------------------------------------------------------------ shared CRUD helpers
 
 
-def _create(store: Directory, resource: str, model: Any) -> Dict[str, Any]:
+def create_principal(store: Directory, resource: str, model: Any) -> Dict[str, Any]:
     payload = _dump(model, resource)
     if resource == "ServicePrincipals":
         # `applicationId` is client-assigned in the real API but optional; when it is
@@ -436,7 +433,7 @@ def _store(store: Directory, resource: str, payload: Dict[str, Any]) -> Dict[str
 
     # A number, as on Databricks. The Terraform provider reads the ID of a principal as an
     # integer, for example in databricks_mws_permission_assignment.
-    resource_id = payload.get("id") or str(random.randint(10**15, 2**53 - 1))
+    resource_id = payload.get("id") or numeric_id()
     payload["id"] = resource_id
     store[resource][resource_id] = payload
 
@@ -444,22 +441,27 @@ def _store(store: Directory, resource: str, payload: Dict[str, Any]) -> Dict[str
     return payload
 
 
-def _replace(store: Directory, resource: str, resource_id: str, model: Any) -> Dict[str, Any]:
-    _get_or_404(store, resource, resource_id)
+def put_principal(store: Directory, resource: str, resource_id: str, record: Dict[str, Any]) -> Dict[str, Any]:
+    """Store the new form of a principal that exists, after the uniqueness check."""
     _model, _schema, unique_attr, _label = _config(resource)
-
-    payload = _dump(model, resource)
-    _unique_check(store, resource, payload.get(unique_attr), exclude_id=resource_id)
-
-    payload["id"] = resource_id
-    store[resource][resource_id] = payload
-    logger.info(f"Replaced {resource[:-1]}: {resource_id}")
-    return payload
+    _unique_check(store, resource, record.get(unique_attr), exclude_id=resource_id)
+    record = _prune_empty(record) | {"id": resource_id}
+    store[resource][resource_id] = record
+    logger.info(f"Updated {resource[:-1]}: {resource_id}")
+    return record
 
 
-def _delete(store: Directory, resource: str, resource_id: str) -> dict:
-    _get_or_404(store, resource, resource_id)
+def _replace(store: Directory, resource: str, resource_id: str, model: Any) -> Dict[str, Any]:
+    get_principal(store, resource, resource_id)
+    return put_principal(store, resource, resource_id, _dump(model, resource))
+
+
+def delete_principal(store: Directory, resource: str, resource_id: str) -> dict:
+    get_principal(store, resource, resource_id)
     del store[resource][resource_id]
+    for group in store["Groups"].values():
+        if any(member.get("value") == resource_id for member in group.get("members") or []):
+            group["members"] = [m for m in group["members"] if m.get("value") != resource_id]
     logger.info(f"Deleted {resource[:-1]}: {resource_id}")
     return {}
 
@@ -483,5 +485,5 @@ def restore_state(data: Dict[str, Any]) -> None:
 async def reset() -> None:
     """Reset SCIM state, re-seeding the current user."""
     global _state
-    _state = _new_store()
+    _state = new_directory()
     _seed_current_user()

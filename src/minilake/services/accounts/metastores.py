@@ -26,6 +26,7 @@ from minilake.services.accounts.store import (
     Kind,
     Record,
     account,
+    add_read_routes,
     aws_only,
     clean,
     conflict,
@@ -57,11 +58,15 @@ def _touched(fields: Record, created: bool = False) -> Record:
 # ---------------------------------------------------------------------------- metastores
 
 
-def _metastore_view(acct: Account, metastore: Record) -> Dict[str, Record]:
+def _metastore_view(acct: Account, metastore: Record) -> Record:
     """Add the name of the root credential, which the record names by ID."""
     root = metastore.get("storage_root_credential_id")
     name = next((c["name"] for c in acct["storage_credentials"].values() if c["id"] == root), None)
-    return {"metastore_info": metastore | ({"storage_root_credential_name": name} if name else {})}
+    return metastore | ({"storage_root_credential_name": name} if name else {})
+
+
+def _store_metastore(acct: Account, metastore_id: str, record: Record) -> Dict[str, Record]:
+    return {"metastore_info": _metastore_view(acct, put_record(acct, METASTORES, metastore_id, record))}
 
 
 def _require_root_credential(acct: Account, metastore_id: str, fields: Record) -> None:
@@ -87,19 +92,18 @@ async def create_metastore(account_id: str, req: CreateMetastoreRequest) -> Dict
         "cloud": "aws",
         "global_metastore_id": f"aws:{region}:{metastore_id}",
     }
-    return _metastore_view(acct, put_record(acct, METASTORES, metastore_id, _touched(record, created=True)))
+    return _store_metastore(acct, metastore_id, _touched(record, created=True))
 
 
-@router.get(ACCOUNT + "/metastores", response_model=None)
-async def list_metastores(account_id: str) -> Dict[str, List[Record]]:
-    acct = account(account_id)
-    return {"metastores": [_metastore_view(acct, m)["metastore_info"] for m in acct["metastores"].values()]}
-
-
-@router.get(ACCOUNT + "/metastores/{metastore_id}", response_model=None)
-async def get_metastore(account_id: str, metastore_id: str) -> Dict[str, Record]:
-    acct = account(account_id)
-    return _metastore_view(acct, get_record(acct, METASTORES, metastore_id))
+add_read_routes(
+    router,
+    ACCOUNT + "/metastores",
+    METASTORES,
+    view=_metastore_view,
+    list_key="metastores",
+    item_key="metastore_info",
+    delete=False,
+)
 
 
 @router.put(ACCOUNT + "/metastores/{metastore_id}", response_model=None)
@@ -109,7 +113,7 @@ async def update_metastore(account_id: str, metastore_id: str, req: UpdateMetast
     metastore = get_record(acct, METASTORES, metastore_id)
     changes = {k: v for k, v in clean(req.metastore_info).items() if k != "metastore_id"}
     _require_root_credential(acct, metastore_id, changes)
-    return _metastore_view(acct, put_record(acct, METASTORES, metastore_id, _touched(metastore | changes)))
+    return _store_metastore(acct, metastore_id, _touched(metastore | changes))
 
 
 @router.delete(ACCOUNT + "/metastores/{metastore_id}")

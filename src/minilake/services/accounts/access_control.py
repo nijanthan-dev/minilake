@@ -7,18 +7,18 @@ The workspace host has the same routes without an account ID. The account is in 
 the rule set then.
 """
 
-import base64
 import re
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter
 
 from minilake.models.accounts import UpdateRuleSetRequest
-from minilake.services.accounts.store import Record, account, clean, conflict, invalid
+from minilake.services.accounts.store import Record, account, clean, invalid, require_version_etag, version_etag
 
 router = APIRouter()
 
-_NAME = re.compile(r"accounts/(?P<account>[^/]+)(/(?!ruleSets/)(?P<type>[^/]+)/(?P<id>[^/]+))?(/ruleSets/default)?")
+_RESOURCE = re.compile(r"accounts/(?P<account>[^/]+)(/(?P<type>[^/]+)/[^/]+)?")
+_SUFFIX = "/ruleSets/default"
 
 _ROLES = {
     None: ["marketplace.admin", "billing.admin", "tagPolicy.creator", "tagPolicy.manager", "tagPolicy.assigner"],
@@ -30,7 +30,7 @@ _ROLES = {
 
 
 def _parse(name: str, account_id: Optional[str]) -> "re.Match[str]":
-    match = _NAME.fullmatch(name)
+    match = _RESOURCE.fullmatch(name)
     if not match or match["type"] not in _ROLES:
         raise invalid(f"{name!r} does not name an account, a service principal, a group, or a policy in an account.")
     if account_id and match["account"] != account_id:
@@ -39,15 +39,14 @@ def _parse(name: str, account_id: Optional[str]) -> "re.Match[str]":
 
 
 def _stored(name: str, account_id: Optional[str]) -> Record:
-    match = _parse(name, account_id)
-    if not name.endswith("/ruleSets/default"):
-        raise invalid(f"{name!r} must end with /ruleSets/default.")
+    if not name.endswith(_SUFFIX):
+        raise invalid(f"{name!r} must end with {_SUFFIX}.")
+    match = _parse(name.removesuffix(_SUFFIX), account_id)
     return account(match["account"])["rule_sets"].setdefault(name, {"version": 0, "grant_rules": []})
 
 
 def _view(name: str, stored: Record) -> Record:
-    etag = base64.b64encode(f"{name}:{stored['version']}".encode()).decode()
-    return {"name": name, "etag": etag, "grant_rules": stored["grant_rules"]}
+    return {"name": name, "etag": version_etag(name, stored), "grant_rules": stored["grant_rules"]}
 
 
 async def _assignable_roles(resource: str, account_id: Optional[str] = None) -> Dict[str, List[Record]]:
@@ -61,10 +60,8 @@ async def _get_rule_set(name: str, etag: str = "", account_id: Optional[str] = N
 
 async def _update_rule_set(req: UpdateRuleSetRequest, account_id: Optional[str] = None) -> Record:
     stored = _stored(req.name, account_id)
-    current = _view(req.name, stored)["etag"]
-    if req.rule_set.etag != current:
-        raise conflict(f"The etag of rule set {req.name} is not the current one. Read it again.", etag=current)
-    rules: List[Dict[str, Any]] = [clean(r) for r in req.rule_set.grant_rules or []]
+    require_version_etag("rule set", req.name, stored, req.rule_set.etag)
+    rules: List[Record] = [clean(r) for r in req.rule_set.grant_rules or []]
     for principal in (p for r in rules for p in r["principals"]):
         if not re.fullmatch(r"(users|groups|servicePrincipals)/.+", principal):
             raise invalid(f"{principal!r} must start with users/, groups/ or servicePrincipals/.")

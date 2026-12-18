@@ -23,15 +23,15 @@ from databricks.sdk.service import (
     settingsv2,
 )
 
-A = "11111111-2222-3333-4444-555555555555"
+A = "11111111-2222-3333-4444-555555555555"  # the account of the `account_client` fixture
 BUILT_IN_WORKSPACE = 1234567890123456
 
 pytestmark = pytest.mark.crud
 
 
 @pytest.fixture
-def acct(minilake_server: str) -> AccountClient:
-    return AccountClient(host=minilake_server, account_id=A, token="test-token", auth_type="pat")
+def acct(account_client: AccountClient) -> AccountClient:
+    return account_client
 
 
 def _credentials(acct: AccountClient) -> str:

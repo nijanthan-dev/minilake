@@ -8,8 +8,9 @@ import logging
 import re
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional
 
 from fastapi import APIRouter, Query, Request, Response
 
@@ -884,6 +885,12 @@ def _ensure_delta_tree_writable(storage_location: str) -> None:
                 pass
 
 
+def _delta_config_lines() -> str:
+    from minilake import docker_executor
+
+    return "".join(f"    .config({k!r}, {v!r})\n" for k, v in docker_executor.DELTA_SPARK_CONF.items())
+
+
 async def _execute_delta_write(
     kind: str,
     storage_location: str,
@@ -993,8 +1000,7 @@ async def _execute_delta_write(
             "from pyspark.sql import SparkSession\n"
             "spark = (\n"
             '    SparkSession.builder.appName("minilake-delta-insert")\n'
-            '    .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")\n'
-            '    .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")\n'
+            f"{_delta_config_lines()}"
             "    .getOrCreate()\n"
             ")\n"
             f"df = spark.read.parquet({str(parquet_path)!r})\n"
@@ -1039,8 +1045,7 @@ async def _execute_delta_write(
         "from pyspark.sql import SparkSession\n"
         "spark = (\n"
         f'    SparkSession.builder.appName("minilake-delta-{kind}")\n'
-        '    .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")\n'
-        '    .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")\n'
+        f"{_delta_config_lines()}"
         "    .getOrCreate()\n"
         ")\n"
         f"dt = DeltaTable.forPath(spark, {storage_location!r})\n"
@@ -1065,6 +1070,31 @@ async def _execute_delta_write(
             status_code=400,
         )
     return [], []
+
+
+@asynccontextmanager
+async def _uc_session(catalog: Optional[str], schema_name: Optional[str]) -> AsyncIterator[Any]:
+    """The shared Unity Catalog connection, locked, with the default namespace of one statement.
+
+    Every warehouse shares this connection. The lock runs one statement at a time, so the
+    namespace can change here and go back afterwards.
+    """
+    pool = get_duckdb_pool()
+    if not pool:
+        raise DatabricksError(error_code="INVALID_STATE", message="DuckDB pool not initialized", status_code=500)
+    try:
+        conn = await pool.get_uc_connection()
+        lock = await pool.get_uc_lock()
+    except Exception as e:
+        raise DatabricksError(
+            error_code="INVALID_REQUEST", message=f"Failed to get UC connection: {e}", status_code=400
+        ) from e
+    async with lock:
+        previous = await _apply_default_namespace(conn, catalog, schema_name)
+        try:
+            yield conn
+        finally:
+            _restore_default_namespace(conn, previous)
 
 
 async def _apply_default_namespace(conn, catalog: Optional[str], schema_name: Optional[str]):
@@ -1154,21 +1184,8 @@ async def _validate_special_statement_namespace(catalog: Optional[str], schema_n
     if catalog is None and schema_name is None:
         return
 
-    pool = get_duckdb_pool()
-    if not pool:
-        raise DatabricksError(error_code="INVALID_STATE", message="DuckDB pool not initialized", status_code=500)
-
-    try:
-        conn = await pool.get_uc_connection()
-        lock = await pool.get_uc_lock()
-    except Exception as e:
-        raise DatabricksError(
-            error_code="INVALID_REQUEST", message=f"Failed to get UC connection: {e}", status_code=400
-        ) from e
-
-    async with lock:
-        previous = await _apply_default_namespace(conn, catalog, schema_name)
-        _restore_default_namespace(conn, previous)
+    async with _uc_session(catalog, schema_name):
+        pass
 
 
 async def _execute_sql_real(
@@ -1201,18 +1218,11 @@ def _translate_databricks_sql(conn, sql: str) -> Optional[List[str]]:
 
 
 async def _translate_insert(sql: str, catalog: Optional[str], schema_name: Optional[str]) -> str:
-    pool = get_duckdb_pool()
-    if not pool:
-        raise DatabricksError(error_code="INVALID_STATE", message="DuckDB pool not initialized", status_code=500)
-    conn = await pool.get_uc_connection()
-    async with await pool.get_uc_lock():
-        previous = await _apply_default_namespace(conn, catalog, schema_name)
+    async with _uc_session(catalog, schema_name) as conn:
         try:
             statements = _translate_databricks_sql(conn, sql)
         except ValueError as e:
             raise DatabricksError(error_code="INVALID_REQUEST", message=str(e), status_code=400)
-        finally:
-            _restore_default_namespace(conn, previous)
     return statements[-1] if statements else sql
 
 
@@ -1250,31 +1260,7 @@ async def _execute_sql_real_typed(
         columns, rows = await _execute_delta_write(kind, storage_location, match, catalog, schema_name)
         return columns, [None] * len(columns), rows, None
 
-    pool = get_duckdb_pool()
-    if not pool:
-        raise DatabricksError(
-            error_code="INVALID_STATE",
-            message="DuckDB pool not initialized",
-            status_code=500,
-        )
-
-    # Use UC connection (all warehouses share the same UC tables)
-    try:
-        conn = await pool.get_uc_connection()
-        lock = await pool.get_uc_lock()
-    except Exception as e:
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"Failed to get UC connection: {e}",
-            status_code=400,
-        )
-
-    async with lock:
-        # Apply the statement's default catalog/schema so unqualified names resolve, the
-        # way `USE` would on a warehouse. The UC connection is shared by every warehouse,
-        # so this must be restored afterwards — it is safe only because the lock we hold
-        # serializes all statement execution.
-        previous = await _apply_default_namespace(conn, catalog, schema_name)
+    async with _uc_session(catalog, schema_name) as conn:
         try:
             statements = _translate_databricks_sql(conn, databricks_sql) if databricks_sql is not None else None
             # Execute the SQL. Only the last statement has the result.
@@ -1319,8 +1305,6 @@ async def _execute_sql_real_typed(
                 message=f"SQL execution failed: {str(e)}",
                 status_code=400,
             )
-        finally:
-            _restore_default_namespace(conn, previous)
 
 
 def _serialize_chunk(columns: List[str], rows: List[List[Any]], fmt: str) -> tuple[bytes, str]:

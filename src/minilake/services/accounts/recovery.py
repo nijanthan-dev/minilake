@@ -15,6 +15,8 @@ from minilake.services.accounts.store import (
     Kind,
     Record,
     account,
+    add_read_routes,
+    already_exists,
     clean,
     conflict,
     delete_record,
@@ -23,10 +25,10 @@ from minilake.services.accounts.store import (
     masked,
     new_id,
     now_iso,
-    numeric_id,
     put_record,
     require_unused,
 )
+from minilake.services.scim import numeric_id
 
 router = APIRouter()
 
@@ -39,7 +41,7 @@ def _require_new(acct: Account, kind: Kind, record_id: Optional[str]) -> str:
     if not record_id:
         raise invalid(f"An ID for the {kind.label.lower()} is required.")
     if record_id in acct[kind.store]:
-        raise conflict(f"{kind.label} {record_id} already exists.", code="RESOURCE_ALREADY_EXISTS")
+        raise already_exists(kind, record_id)
     return record_id
 
 
@@ -79,14 +81,7 @@ async def create_failover_group(
     return group if validate_only else put_record(acct, _GROUPS, group_id, group)
 
 
-@router.get(_PREFIX + "/failover-groups", response_model=None)
-async def list_failover_groups(account_id: str) -> Dict[str, List[Record]]:
-    return {"failover_groups": list(account(account_id)[_GROUPS.store].values())}
-
-
-@router.get(_PREFIX + "/failover-groups/{group_id}", response_model=None)
-async def get_failover_group(account_id: str, group_id: str) -> Record:
-    return get_record(account(account_id), _GROUPS, group_id)
+add_read_routes(router, _PREFIX + "/failover-groups", _GROUPS, list_key="failover_groups", delete=False)
 
 
 def _require_etag(group: Record, etag: Optional[str]) -> None:
@@ -111,16 +106,14 @@ async def update_failover_group(
     etag: Optional[str] = None,
 ) -> Record:
     allowed = {"regions", "workspace_sets", "unity_catalog_assets"}
-    etag = etag or body.get("etag")
-    if not update_mask or update_mask == "*":
-        update_mask, body = None, {k: v for k, v in body.items() if k in allowed}
-    group = masked(await get_failover_group(account_id, group_id), body, update_mask, allowed)
-    return _change_group(account_id, group_id, etag, group)
+    group = get_record(account(account_id), _GROUPS, group_id)
+    changed = masked(group, body, update_mask, allowed, whole_record=True)
+    return _change_group(account_id, group_id, etag or body.get("etag"), changed)
 
 
 @router.post(_PREFIX + "/failover-groups/{group_id}/failover", response_model=None)
 async def fail_over(account_id: str, group_id: str, req: FailoverRequest) -> Record:
-    group = await get_failover_group(account_id, group_id)
+    group = get_record(account(account_id), _GROUPS, group_id)
     region = req.target_primary_region
     if region not in group["regions"] or region == group["effective_primary_region"]:
         raise invalid(f"{region} must be a region of the group, and not the primary one.")
@@ -129,8 +122,9 @@ async def fail_over(account_id: str, group_id: str, req: FailoverRequest) -> Rec
 
 @router.delete(_PREFIX + "/failover-groups/{group_id}")
 async def delete_failover_group(account_id: str, group_id: str, etag: Optional[str] = None) -> dict:
-    _require_etag(await get_failover_group(account_id, group_id), etag)
-    delete_record(account(account_id), _GROUPS, group_id)
+    acct = account(account_id)
+    _require_etag(get_record(acct, _GROUPS, group_id), etag)
+    delete_record(acct, _GROUPS, group_id)
     return {}
 
 

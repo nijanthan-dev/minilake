@@ -61,7 +61,7 @@ _NOTEBOOK_RUNS_DIRNAME = ".notebook-runs"
 
 # Delta is built in on Databricks. Here a task adds it as a Maven library, and the session that
 # minilake makes for a notebook must then load it: these settings are fixed once it exists.
-_DELTA_SPARK_CONF = {
+DELTA_SPARK_CONF = {
     "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension",
     "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
 }
@@ -457,7 +457,7 @@ async def run_notebook_task(
         notebook_path,
         notebook_source.to_python(Path(notebook_path).read_bytes()),
         with_spark=_executor_mode() != "subprocess",
-        spark_conf=_DELTA_SPARK_CONF if has_delta else None,
+        spark_conf=DELTA_SPARK_CONF if has_delta else None,
     )
     launcher_path = settings.data_dir / _NOTEBOOK_RUNS_DIRNAME / f"{uuid.uuid4().hex}.py"
     ensure_writable_dir(launcher_path.parent)

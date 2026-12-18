@@ -91,7 +91,8 @@ def prepare_connection(conn: Any) -> None:
 
 
 def _call(name: str, *args: Any) -> exp.Expression:
-    return exp.Anonymous(this=name, expressions=[exp.convert(arg) for arg in args])
+    """A function call on copies of the arguments, so that no node leaves its old parent."""
+    return exp.Anonymous(this=name, expressions=[exp.convert(arg, copy=True) for arg in args])
 
 
 def _cast(node: exp.Expression, to: str) -> exp.Expression:
@@ -183,12 +184,12 @@ def _rewrite_type(node: exp.DataType) -> Optional[exp.Expression]:
 
 def _rewrite_cast(node: exp.Cast) -> Optional[exp.Expression]:
     if node.to.this in (exp.DataType.Type.TIMESTAMP, *_TIMESTAMPS) and _literal_number(node.this) is not None:
-        return _call("timestamp_seconds", node.this.copy())
-    if node.to.this in _INTEGERS and not isinstance(node.this, (exp.Literal, exp.Null)):
-        node.set("this", _call("spark_trunc", node.this.copy()))
-    elif node.to.this in _INTEGERS and isinstance(node.this, exp.Literal) and "." in node.this.name:
-        if not node.this.is_string:
-            node.set("this", _call("trunc", node.this.copy()))
+        return _call("timestamp_seconds", node.this)
+    if node.to.this in _INTEGERS:
+        if not isinstance(node.this, (exp.Literal, exp.Null)):
+            node.set("this", _call("spark_trunc", node.this))
+        elif node.this.is_number and "." in node.this.name:
+            node.set("this", _call("trunc", node.this))
     return None
 
 
@@ -197,7 +198,7 @@ def _rewrite_division(node: exp.Binary) -> Optional[exp.Expression]:
     if _literal_number(node.expression) and not isinstance(node, exp.IntDiv):
         return None
     name = {exp.Div: "spark_div", exp.IntDiv: "spark_int_div", exp.Mod: "spark_mod"}[type(node)]
-    return _call(name, node.left.copy(), node.right.copy())
+    return _call(name, node.left, node.right)
 
 
 def _rewrite_add(node: exp.Binary, columns: "_Columns") -> Optional[exp.Expression]:
@@ -209,7 +210,7 @@ def _rewrite_add(node: exp.Binary, columns: "_Columns") -> Optional[exp.Expressi
         return _cast(node.copy(), "DATE") if columns.is_date(node.this) else None
     if isinstance(node, exp.Sub):
         interval = exp.Neg(this=interval.copy())
-    return _call("spark_add_days", node.this.copy(), interval.copy())
+    return _call("spark_add_days", node.this, interval)
 
 
 def _rewrite_sequence(node: exp.GenerateSeries, columns: "_Columns") -> exp.Expression:
@@ -225,8 +226,8 @@ def _rewrite_sequence(node: exp.GenerateSeries, columns: "_Columns") -> exp.Expr
 
 def _rewrite_reverse(node: exp.Reverse) -> exp.Expression:
     if node.find(exp.ArrayAgg, exp.ArrayUniqueAgg):
-        return _call("list_reverse", node.this.copy())
-    return _call("spark_reverse", node.this.copy())
+        return _call("list_reverse", node.this)
+    return _call("spark_reverse", node.this)
 
 
 def _rewrite_to_date(node: exp.Expression) -> exp.Expression:
@@ -270,7 +271,7 @@ def _rewrite_values(node: exp.Values) -> None:
 def _rewrite_unix(node: exp.StrToUnix) -> exp.Expression:
     layout = node.args.get("format")
     if layout is None or layout.name.replace("strict", "") == "%Y-%m-%d %H:%M:%S":
-        return _call("spark_unix", node.this.copy())
+        return _call("spark_unix", node.this)
     return _cast(node.copy(), "BIGINT")
 
 
@@ -283,8 +284,8 @@ def _rewrite_bracket(node: exp.Bracket, columns: "_Columns") -> Optional[exp.Exp
         return None
     if node.args.get("source_offset"):  # element_at() and try_element_at()
         number = _literal_number(key) is not None and not node.args.get("safe")
-        return _call("spark_element", node.this.copy(), key.copy()) if number else None
-    return _call("spark_item" if _has_aggregate(key) else "spark_get", node.this.copy(), key.copy())
+        return _call("spark_element", node.this, key) if number else None
+    return _call("spark_item" if _has_aggregate(key) else "spark_get", node.this, key)
 
 
 def _rewrite_json_path(node: exp.JSONExtract) -> Optional[exp.Expression]:
@@ -336,9 +337,7 @@ def _to_number(value: exp.Expression, layout: exp.Expression, kind: type) -> exp
         if re.search(r"[.D]", layout.name)
         else 0
     )
-    digits = _call(
-        "regexp_replace", value.copy(), exp.Literal.string("[$,]"), exp.Literal.string(""), exp.Literal.string("g")
-    )
+    digits = _call("regexp_replace", value, exp.Literal.string("[$,]"), exp.Literal.string(""), exp.Literal.string("g"))
     return kind(this=digits, to=exp.DataType.build(f"DECIMAL(38, {scale})"))
 
 
@@ -375,8 +374,8 @@ def _rewrite_concat_ws(node: exp.ConcatWs) -> Optional[exp.Expression]:
     values = [value for value in values if not isinstance(value, exp.Null)]
     if not values:
         return exp.Literal.string("")
-    words = [_call("spark_words", value.copy()) for value in values]
-    return _call("array_to_string", words[0] if len(words) == 1 else _call("list_concat", *words), separator.copy())
+    words = [_call("spark_words", value) for value in values]
+    return _call("array_to_string", words[0] if len(words) == 1 else _call("list_concat", *words), separator)
 
 
 def _rewrite_transform(node: exp.Expression) -> Optional[exp.Expression]:
@@ -434,8 +433,8 @@ def _rewrite_reduce(node: exp.Reduce) -> Optional[exp.Expression]:
 def _rewrite_zip_with(node: exp.ZipWith) -> exp.Expression:
     names, body = _lambda(node.args["function"], 2)
     pair = exp.to_identifier("__pair")
-    parts = {name: _call("struct_extract_at", pair.copy(), i + 1) for i, name in enumerate(names)}
-    zipped = _call("list_zip", node.this.copy(), node.expression.copy())
+    parts = {name: _call("struct_extract_at", pair, i + 1) for i, name in enumerate(names)}
+    zipped = _call("list_zip", node.this, node.expression)
     return _call("list_transform", zipped, exp.Lambda(this=_replace_names(body, parts), expressions=[pair]))
 
 
@@ -444,9 +443,9 @@ def _map_lambda(name: str, node: exp.Anonymous) -> exp.Expression:
     source, function = node.expressions
     names, body = _lambda(function, 2)
     entry = exp.to_identifier("__entry")
-    key, value = (_call("struct_extract", entry.copy(), exp.Literal.string(part)) for part in ("key", "value"))
+    key, value = (_call("struct_extract", entry, exp.Literal.string(part)) for part in ("key", "value"))
     body = _replace_names(body, {names[0]: key, names[1]: value})
-    entries = _call("map_entries", source.copy())
+    entries = _call("map_entries", source)
     if name == "map_filter":
         changed = _call("list_filter", entries, exp.Lambda(this=body, expressions=[entry]))
     else:
@@ -469,7 +468,7 @@ def _rewrite_function(node: exp.Anonymous) -> Optional[exp.Expression]:
     if name == "isnotnull":
         return exp.Paren(this=exp.Not(this=exp.Is(this=args[0].copy(), expression=exp.Null())))
     if name in ("some", "every"):
-        return _call("bool_or" if name == "some" else "bool_and", args[0].copy())
+        return _call("bool_or" if name == "some" else "bool_and", args[0])
     if name == "weekday":
         return exp.Paren(
             this=exp.Sub(this=_call("isodow", _cast(args[0].copy(), "DATE")), expression=exp.Literal.number(1))
@@ -478,16 +477,14 @@ def _rewrite_function(node: exp.Anonymous) -> Optional[exp.Expression]:
         (item,), body = _lambda(args[1], 1)
         misses = exp.Lambda(this=exp.Not(this=exp.Paren(this=body.copy())), expressions=[exp.to_identifier(item)])
         return exp.Paren(
-            this=exp.EQ(
-                this=_call("len", _call("list_filter", args[0].copy(), misses)), expression=exp.Literal.number(0)
-            )
+            this=exp.EQ(this=_call("len", _call("list_filter", args[0], misses)), expression=exp.Literal.number(0))
         )
     if name == "try_to_timestamp" and len(args) == 1:
         return exp.TryCast(this=args[0].copy(), to=exp.DataType.build("TIMESTAMP", dialect="duckdb"))
     if name == "try_to_number" and len(args) == 2:
         return _to_number(args[0], args[1], exp.TryCast)
     if name == "url_encode":
-        return _call("replace", node.copy(), exp.Literal.string("%20"), exp.Literal.string("+"))
+        return _call("replace", node, exp.Literal.string("%20"), exp.Literal.string("+"))
     if name in ("xxhash64", "input_file_name", "monotonically_increasing_id"):
         raise UnsupportedSQLError(f"The function {name}() is not available")
     return None
@@ -523,10 +520,10 @@ _REWRITES: Dict[type, Callable[[Any], Optional[exp.Expression]]] = {
     exp.ArrayFilter: _rewrite_transform,
     exp.Reduce: _rewrite_reduce,
     exp.ZipWith: _rewrite_zip_with,
-    exp.ArrayDistinct: lambda node: _call("spark_distinct", node.this.copy()),
+    exp.ArrayDistinct: lambda node: _call("spark_distinct", node.this),
     exp.ArrayIntersect: lambda node: _call("spark_intersect", *(arg.copy() for arg in node.expressions)),
     exp.Reverse: _rewrite_reverse,
-    exp.Typeof: lambda node: _call("spark_typeof", node.this.copy()),
+    exp.Typeof: lambda node: _call("spark_typeof", node.this),
     exp.Overlay: lambda node: _call(
         "spark_overlay",
         *(node.args[key].copy() for key in ("this", "expression", "from_", "for_") if node.args.get(key)),
@@ -537,12 +534,12 @@ _REWRITES: Dict[type, Callable[[Any], Optional[exp.Expression]]] = {
     exp.RegexpSplit: _rewrite_split,
     exp.ArraySort: _rewrite_array_sort,
     exp.RegexpSubstr: lambda node: _call(
-        "nullif", _call("regexp_extract", node.this.copy(), node.expression.copy()), exp.Literal.string("")
+        "nullif", _call("regexp_extract", node.this, node.expression), exp.Literal.string("")
     ),
-    exp.ArrayPosition: lambda node: _call("spark_position", node.this.copy(), node.expression.copy()),
+    exp.ArrayPosition: lambda node: _call("spark_position", node.this, node.expression),
     # arg_max() skips a row with a NULL value. max_by() does not.
-    exp.ArgMax: lambda node: _call("arg_max_null", node.this.copy(), node.expression.copy()),
-    exp.ArgMin: lambda node: _call("arg_min_null", node.this.copy(), node.expression.copy()),
+    exp.ArgMax: lambda node: _call("arg_max_null", node.this, node.expression),
+    exp.ArgMin: lambda node: _call("arg_min_null", node.this, node.expression),
     exp.Uuid: lambda node: _cast(node.copy(), "VARCHAR"),
     exp.Table: _rewrite_table,
     exp.TimeToStr: _rewrite_format,
@@ -558,9 +555,9 @@ _REWRITES: Dict[type, Callable[[Any], Optional[exp.Expression]]] = {
     exp.AtTimeZone: lambda node: exp.AtTimeZone(
         this=exp.AtTimeZone(this=node.this.copy(), zone=exp.Literal.string("UTC")), zone=node.args["zone"].copy()
     ),
-    exp.MapContainsKey: lambda node: _call("map_contains", node.this.copy(), node.args["key"].copy()),
-    exp.Monthname: lambda node: _call("left", node.copy(), 3),
-    exp.Dayname: lambda node: _call("left", node.copy(), 3),
+    exp.MapContainsKey: lambda node: _call("map_contains", node.this, node.args["key"]),
+    exp.Monthname: lambda node: _call("left", node, 3),
+    exp.Dayname: lambda node: _call("left", node, 3),
     exp.Elt: lambda node: exp.Bracket(
         this=exp.Array(expressions=[value.copy() for value in node.expressions]),
         expressions=[node.this.copy()],
@@ -592,20 +589,20 @@ def _generator_columns(node: exp.Expression, names: List[str], columns: _Columns
         outer = isinstance(node, exp.ExplodeOuter)
         source = node.this.copy()
         if len(names) == 2 or columns.is_map(source):
-            parts = [_call(part, source.copy()) for part in ("map_keys", "map_values")]
+            parts = [_call(part, source) for part in ("map_keys", "map_values")]
             return named([unnest(_call("spark_or_null", part) if outer else part) for part in parts], ["key", "value"])
         return named([unnest(_call("spark_or_null", source) if outer else source)], ["col"])
     if isinstance(node, exp.Inline):
         if not names:
             # The names are the field names of the struct, which only DuckDB knows.
             depth = exp.PropertyEQ(this=exp.to_identifier("max_depth"), expression=exp.Literal.number(2))
-            return [_call("UNNEST", node.this.copy(), depth)]
+            return [_call("UNNEST", node.this, depth)]
         item = exp.to_identifier("__row")
         fields = [
-            exp.Lambda(this=_call("struct_extract_at", item.copy(), i + 1), expressions=[item.copy()])
+            exp.Lambda(this=_call("struct_extract_at", item, i + 1), expressions=[item.copy()])
             for i in range(len(names))
         ]
-        return named([unnest(_call("list_transform", node.this.copy(), field)) for field in fields], [])
+        return named([unnest(_call("list_transform", node.this, field)) for field in fields], [])
     if isinstance(node, exp.Stack):
         rows = _literal_number(node.this)
         if not rows:
@@ -617,9 +614,7 @@ def _generator_columns(node: exp.Expression, names: List[str], columns: _Columns
         return named(values, [f"col{column}" for column in range(width)])
     if isinstance(node, exp.Anonymous) and node.name.lower() == "json_tuple":
         source, *fields = node.expressions
-        values = [
-            _call("json_extract_string", source.copy(), exp.Literal.string(f"$.{field.name}")) for field in fields
-        ]
+        values = [_call("json_extract_string", source, exp.Literal.string(f"$.{field.name}")) for field in fields]
         return named(values, [f"c{i}" for i in range(len(values))])
     return None
 
@@ -684,6 +679,13 @@ def _name_columns(select: exp.Select) -> None:
     select.set("expressions", projections)
 
 
+def _in_parens(node: exp.Expression) -> bool:
+    """Databricks puts parentheses around an operator in a column name, but not around these."""
+    return isinstance(node, exp.Connector) or (
+        isinstance(node, exp.Binary) and not isinstance(node, (exp.Dot, exp.PropertyEQ, exp.Func, exp.Like, exp.ILike))
+    )
+
+
 def _spark_name(node: exp.Expression) -> str:
     root = exp.Paren(this=node.copy())
     typed_literals = False
@@ -700,21 +702,16 @@ def _spark_name(node: exp.Expression) -> str:
             text = part.this.unnest().this.sql(dialect="databricks", normalize_functions="lower")
             part.replace(exp.var(f"({text} IS NOT NULL)"))
         elif isinstance(part, exp.DPipe):
-            part.replace(_call("concat", part.left.copy(), part.right.copy()))
-        elif isinstance(part, exp.Binary) and not inside:
-            if not isinstance(part, (exp.Dot, exp.PropertyEQ, exp.Func, exp.Like, exp.ILike)) or isinstance(
-                part, exp.Connector
-            ):
-                part.replace(exp.Paren(this=part.copy()))
+            part.replace(_call("concat", part.left, part.right))
+        elif _in_parens(part) and not inside:
+            part.replace(exp.Paren(this=part.copy()))
         elif isinstance(part, exp.Count) and isinstance(part.this, exp.Star):
             part.set("this", exp.Literal.number(1))
         elif isinstance(part, exp.Boolean):
             part.replace(exp.var(str(part.this).lower()))
-    bare = (exp.Func, exp.Like, exp.ILike, exp.Dot)
-    keep = isinstance(root.this, exp.Binary) and (
-        isinstance(root.this, exp.Connector) or not isinstance(root.this, bare)
+    name = (root if _in_parens(root.this) else root.this).sql(
+        dialect="databricks", normalize_functions="lower", comments=False
     )
-    name = (root if keep else root.this).sql(dialect="databricks", normalize_functions="lower", comments=False)
     name = name.replace(" DIV ", " div ").replace("EXTRACT(", "extract(")
     return name if typed_literals or "INTERVAL" in name else name.replace("'", "")
 
@@ -768,7 +765,7 @@ def _translate_expressions(tree: exp.Expression, column_types: Callable[[str], D
         elif isinstance(node, exp.GenerateSeries):
             new = _rewrite_sequence(node, columns)
         elif isinstance(node, (exp.ArraySize, exp.Cardinality)):
-            new = _call("cardinality" if columns.is_map(node.this) else "len", node.this.copy())
+            new = _call("cardinality" if columns.is_map(node.this) else "len", node.this)
         else:
             rewrite = _REWRITES.get(type(node))
             new = rewrite(node) if rewrite else None

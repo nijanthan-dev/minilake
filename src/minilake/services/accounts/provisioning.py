@@ -9,7 +9,7 @@ one workspace, and a second one is a second name for it.
 """
 
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, Request
 
@@ -34,15 +34,15 @@ from minilake.services.accounts.store import (
     add_read_routes,
     aws_only,
     clean,
+    create_record,
     delete_record,
     get_record,
     invalid,
     masked,
-    new_id,
     now_ms,
-    numeric_id,
     put_record,
 )
+from minilake.services.scim import numeric_id
 
 router = APIRouter()
 
@@ -69,49 +69,44 @@ _REFERENCES = {
 _UPDATABLE = {*_REFERENCES, "aws_region", "custom_tags", "expected_workspace_status"}
 
 
-def workspaces_using(*fields: str) -> Any:
-    """A `users` callable for `add_read_routes`: the workspaces that name a record."""
+def _workspaces_using(kind: Kind) -> Callable[[Account, str], List[str]]:
+    """A `users` callable for `add_read_routes`: the workspaces that name a record of this kind."""
+    fields = [field for field, referenced in _REFERENCES.items() if referenced is kind]
 
     def users(acct: Account, record_id: str) -> List[str]:
         return [
             f"workspace {w['workspace_id']}"
             for w in acct["workspaces"].values()
-            for f in fields
-            if w.get(f) == record_id
+            if any(w.get(field) == record_id for field in fields)
         ]
 
     return users
 
 
-def _create(account_id: str, kind: Kind, body: Any, **fields: Any) -> Record:
-    record_id = new_id()
-    return put_record(
-        account(account_id),
-        kind,
-        record_id,
-        {**clean(body), **fields, "account_id": account_id, kind.id_field: record_id},
-    )
-
-
 # ---------------------------------------------------------- credentials, storage and keys
 
 
-def _log_deliveries(acct: Account, field: str, record_id: str) -> List[str]:
-    return [
-        f"log delivery configuration {c['config_id']}"
-        for c in acct["log_delivery"].values()
-        if c.get(field) == record_id and c["status"] == "ENABLED"
-    ]
+def _workspaces_and_logs_using(kind: Kind) -> Callable[[Account, str], List[str]]:
+    workspaces = _workspaces_using(kind)
+
+    def users(acct: Account, record_id: str) -> List[str]:
+        return workspaces(acct, record_id) + [
+            f"log delivery configuration {c['config_id']}"
+            for c in acct["log_delivery"].values()
+            if c[kind.id_field] == record_id and c["status"] == "ENABLED"
+        ]
+
+    return users
 
 
 @router.post(ACCOUNT + "/credentials", response_model=None)
 async def create_credentials(account_id: str, req: CreateCredentialRequest) -> Record:
-    return _create(account_id, CREDENTIALS, req, creation_time=now_ms())
+    return create_record(account_id, CREDENTIALS, req, creation_time=now_ms())
 
 
 @router.post(ACCOUNT + "/storage-configurations", response_model=None)
 async def create_storage_configuration(account_id: str, req: CreateStorageConfigurationRequest) -> Record:
-    return _create(account_id, STORAGE, req, creation_time=now_ms())
+    return create_record(account_id, STORAGE, req, creation_time=now_ms())
 
 
 @router.post(ACCOUNT + "/customer-managed-keys", response_model=None)
@@ -120,35 +115,18 @@ async def create_customer_managed_key(account_id: str, req: CustomerManagedKeyRe
     aws_only(body, "azure_key_info", "gcp_key_info")
     if "aws_key_info" not in body:
         raise invalid("aws_key_info is required")
-    key = body["aws_key_info"] = {k: v for k, v in body["aws_key_info"].items() if v is not None}
+    key = body["aws_key_info"]
     # arn:aws:kms:<region>:<account>:key/<id>
     parts = key["key_arn"].split(":")
     if len(parts) < 6 or parts[2] != "kms":
         raise invalid(f"{key['key_arn']} is not the ARN of a KMS key")
     key.setdefault("key_region", parts[3])
-    return _create(account_id, KEYS, body, creation_time=now_ms())
+    return create_record(account_id, KEYS, body, creation_time=now_ms())
 
 
-add_read_routes(
-    router,
-    ACCOUNT + "/credentials",
-    CREDENTIALS,
-    users=lambda acct, i: workspaces_using("credentials_id")(acct, i) + _log_deliveries(acct, "credentials_id", i),
-)
-add_read_routes(
-    router,
-    ACCOUNT + "/storage-configurations",
-    STORAGE,
-    users=lambda acct, i: (
-        workspaces_using("storage_configuration_id")(acct, i) + _log_deliveries(acct, "storage_configuration_id", i)
-    ),
-)
-add_read_routes(
-    router,
-    ACCOUNT + "/customer-managed-keys",
-    KEYS,
-    users=workspaces_using("managed_services_customer_managed_key_id", "storage_customer_managed_key_id"),
-)
+add_read_routes(router, ACCOUNT + "/credentials", CREDENTIALS, users=_workspaces_and_logs_using(CREDENTIALS))
+add_read_routes(router, ACCOUNT + "/storage-configurations", STORAGE, users=_workspaces_and_logs_using(STORAGE))
+add_read_routes(router, ACCOUNT + "/customer-managed-keys", KEYS, users=_workspaces_using(KEYS))
 
 
 # ------------------------------------------------------------------------------ networks
@@ -191,7 +169,7 @@ async def create_network(account_id: str, req: CreateNetworkRequest) -> Record:
     aws_only(clean(req), "gcp_network_info")
     if req.vpc_endpoints:
         _require_registered(account_id, req.vpc_endpoints.rest_api + req.vpc_endpoints.dataplane_relay)
-    return _network_view(account(account_id), _create(account_id, NETWORKS, req, creation_time=now_ms()))
+    return _network_view(account(account_id), create_record(account_id, NETWORKS, req, creation_time=now_ms()))
 
 
 @router.post(ACCOUNT + "/vpc-endpoints", response_model=None)
@@ -201,13 +179,13 @@ async def create_vpc_endpoint(account_id: str, req: CreateVpcEndpointRequest) ->
         raise invalid("aws_vpc_endpoint_id is required")
     # The real API reads use_case and aws_endpoint_service_id from AWS. minilake does not
     # talk to AWS, so it leaves them out instead of guessing.
-    return _create(account_id, VPC_ENDPOINTS, req, state="available")
+    return create_record(account_id, VPC_ENDPOINTS, req, state="available")
 
 
 @router.post(ACCOUNT + "/private-access-settings", response_model=None)
 async def create_private_access_settings(account_id: str, req: PrivateAccessSettingsRequest) -> Record:
     _require_registered(account_id, req.allowed_vpc_endpoint_ids)
-    return _create(account_id, PRIVATE_ACCESS, req)
+    return create_record(account_id, PRIVATE_ACCESS, req)
 
 
 @router.put(ACCOUNT + "/private-access-settings/{record_id}", response_model=None)
@@ -221,14 +199,9 @@ async def replace_private_access_settings(account_id: str, record_id: str, req: 
     )
 
 
-add_read_routes(router, ACCOUNT + "/networks", NETWORKS, view=_network_view, users=workspaces_using("network_id"))
+add_read_routes(router, ACCOUNT + "/networks", NETWORKS, view=_network_view, users=_workspaces_using(NETWORKS))
 add_read_routes(router, ACCOUNT + "/vpc-endpoints", VPC_ENDPOINTS, users=_endpoint_users)
-add_read_routes(
-    router,
-    ACCOUNT + "/private-access-settings",
-    PRIVATE_ACCESS,
-    users=workspaces_using("private_access_settings_id"),
-)
+add_read_routes(router, ACCOUNT + "/private-access-settings", PRIVATE_ACCESS, users=_workspaces_using(PRIVATE_ACCESS))
 
 
 # ---------------------------------------------------------------------------- workspaces
@@ -248,10 +221,9 @@ def _workspace_view(request: Request, workspace: Record) -> Record:
 def _set_status(workspace: Record) -> Record:
     """Take the status that the client waits for, so that it waits for nothing."""
     status = workspace.pop("expected_workspace_status", None) or "RUNNING"
-    running = status == "RUNNING"
     return workspace | {
         "workspace_status": status,
-        "workspace_status_message": "Workspace is running." if running else f"Workspace is {status.lower()}.",
+        "workspace_status_message": f"Workspace is {status.lower()}.",
     }
 
 
