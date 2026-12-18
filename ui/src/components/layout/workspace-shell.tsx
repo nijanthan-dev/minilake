@@ -9,7 +9,7 @@ import { Separator } from "@/components/ui/separator";
 /**
  * The frame every page renders inside: sidebar, header, and a content area that
  * fills the viewport exactly once (`h-svh` + `min-h-0`), so panes with their own
- * scrollbars — the editor, the result grid — scroll internally instead of
+ * scrollbars (the editor, the result grid) scroll internally instead of
  * growing the page.
  */
 export function WorkspaceShell({ title, children }: { title: string; children: React.ReactNode }) {

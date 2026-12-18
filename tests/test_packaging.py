@@ -29,7 +29,7 @@ def test_readme_has_no_relative_links():
     """PyPI renders the README with no base URL, so a relative path resolves to nothing.
 
     The logo and the whole documentation index were dead on the project page for exactly
-    this reason — the file is correct on GitHub, where relative paths do resolve, which is
+    this reason: the file is correct on GitHub, where relative paths do resolve, which is
     what makes the breakage invisible until it is permanent.
     """
     relative = [t for t in _readme_targets() if not t.startswith(_ABSOLUTE)]

@@ -43,7 +43,7 @@ export interface CatalogTreeActions {
   onSelectTable?: (table: TableModel) => void;
   /**
    * Mutation callbacks. All optional, and each menu entry renders only when its
-   * callback is supplied — that is what keeps the editor page's tree read-only
+   * callback is supplied: that is what keeps the editor page's tree read-only
    * while the catalog page's tree can drop things.
    */
   onCreate?: (target: CreateTarget) => void;
@@ -275,7 +275,7 @@ function SchemaNode({
           )}
 
           {/* Volumes are leaves here: their contents are files, which the Files
-              page browses — this only says which volumes exist and where. */}
+              page browses: this only says which volumes exist and where. */}
           {volumes.map((volume) => (
             <VolumeNode key={volume.name} catalog={catalog} schema={schema} volume={volume} actions={actions} />
           ))}

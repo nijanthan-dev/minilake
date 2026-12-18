@@ -7,11 +7,11 @@ through to the ``catchall`` 501.
 
 Two layers, because neither alone covers the surface:
 
-* **CLI taxonomy** — ``databricks --help`` and ``databricks <group> --help`` give the
+* **CLI taxonomy**: ``databricks --help`` and ``databricks <group> --help`` give the
   canonical list of groups/commands a user actually types, grouped by the CLI's own
   section headers. This is what lets the report say "``databricks pipelines list``
   fails" instead of only naming a path.
-* **Endpoint probe** — ``databricks api <verb> <path>`` is a generic escape hatch that
+* **Endpoint probe**: ``databricks api <verb> <path>`` is a generic escape hatch that
   reaches any endpoint without needing the high-level command to exist or fixtures
   (catalog names, cluster ids) to be set up. The endpoint list is extracted from the
   installed SDK, which is the source of truth the project's own tests use.
@@ -33,6 +33,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import re
@@ -109,7 +110,7 @@ def run_cli(cli: str, args: list[str], env: dict, timeout: int = 30) -> tuple[in
 # ----------------------------------------------------------------- layer A: help
 
 
-# "  group-name    Description of the group." — two-space indent, no leading dash.
+# "  group-name    Description of the group.": two-space indent, no leading dash.
 HELP_ENTRY_RE = re.compile(r"^ {2}([a-z][a-z0-9-]+)\s{2,}(.*)$")
 # Section headers are flush-left and not "Usage:"-style keys.
 HELP_SECTION_RE = re.compile(r"^([A-Z][A-Za-z0-9 &/-]+)$")
@@ -182,7 +183,7 @@ def sdk_service_dir() -> Path:
     return Path(sdk.__file__).parent / "service"
 
 
-# ``self._api.do("GET", f"/api/2.1/unity-catalog/catalogs/{name}", ...)`` — method and
+# ``self._api.do("GET", f"/api/2.1/unity-catalog/catalogs/{name}", ...)``: method and
 # path are adjacent, sometimes split across lines by the formatter.
 API_CALL_RE = re.compile(r'\.do\(\s*"([A-Z]+)"\s*,\s*f?"(/api/[0-9.]+/[^"]+)"', re.S)
 
@@ -220,26 +221,24 @@ def extract_sdk_endpoints(service_dir: Path) -> dict[str, set[tuple[str, str]]]:
 # ------------------------------------------------------------ minilake's own routes
 
 
-ROUTER_PREFIX_RE = re.compile(r'APIRouter\(\s*prefix="([^"]*)"')
-ROUTE_RE = re.compile(r'@router\.(get|post|put|patch|delete)\(\s*"([^"]*)"')
-
-
 def minilake_routes() -> dict[str, set[tuple[str, str]]]:
-    """Read the (method, path) routes minilake registers, per service module."""
+    """The (method, path) routes that each service module registers."""
+    sys.path.insert(0, str(REPO_ROOT / "src"))
+    from fastapi import FastAPI
+
+    from minilake.services import SERVICE_REGISTRY
+
     by_service: dict[str, set[tuple[str, str]]] = {}
-    services = REPO_ROOT / "src" / "minilake" / "services"
-    for path in sorted(services.glob("*.py")):
-        if path.name in {"__init__.py", "catchall.py"}:
+    for name, module in SERVICE_REGISTRY.items():
+        if name == "catchall":
             continue
-        src = path.read_text()
-        prefix_match = ROUTER_PREFIX_RE.search(src)
-        prefix = prefix_match.group(1) if prefix_match else ""
-        found = set()
-        for method, route in ROUTE_RE.findall(src):
-            full = (prefix + route).rstrip("/")
-            found.add((method.upper(), re.sub(r"\{[^}]+\}", PROBE_PLACEHOLDER, full)))
-        if found:
-            by_service[path.stem] = found
+        app = FastAPI()
+        app.include_router(importlib.import_module(module).router)
+        by_service[name] = {
+            (method.upper(), re.sub(r"\{[^}]+\}", PROBE_PLACEHOLDER, path).rstrip("/"))
+            for path, operations in app.openapi()["paths"].items()
+            for method in operations
+        }
     return by_service
 
 
@@ -269,7 +268,7 @@ def probe_endpoint(cli: str, env: dict, method: str, path: str) -> dict:
             "method": method,
             "path": path,
             "status": STATUS_MISSING,
-            "detail": "404 — unrouted (catchall does not cover this method)",
+            "detail": "404: unrouted (catchall does not cover this method)",
         }
     if "unknown command" in combined.lower():
         return {
@@ -280,7 +279,7 @@ def probe_endpoint(cli: str, env: dict, method: str, path: str) -> dict:
         }
     detail = "2xx OK" if rc == 0 else (combined.splitlines() or ["error"])[0][:120]
     # Anything that is not the catchall means the route matched and merely rejected the
-    # probe's synthetic arguments — the endpoint exists.
+    # probe's synthetic arguments: the endpoint exists.
     return {"method": method, "path": path, "status": STATUS_IMPLEMENTED, "detail": detail}
 
 
@@ -307,7 +306,7 @@ SAFE_COMMANDS = (
 )
 
 # The CLI rejects these before it ever issues a request, so they say nothing about
-# minilake's coverage — the command just needs arguments we deliberately do not invent.
+# minilake's coverage: the command just needs arguments we deliberately do not invent.
 USAGE_ERROR_MARKERS = ("accepts ", "required flag", "requires at least", "unknown flag")
 
 
@@ -348,7 +347,7 @@ CLI_STATUS_LABEL = {
     "501": "🚫 501",
     "error": "⚠️ reaches minilake, errors",
     "timeout": "⚠️ timeout",
-    "no argument-free command": "— not probed",
+    "no argument-free command": "not probed",
 }
 
 
@@ -378,7 +377,7 @@ def build_markdown(data: dict) -> str:
     add(
         "Note on the answered count: `services/permissions.py` registers a single wildcard "
         "route `/{object_type}/{object_id}`, so it answers every concrete permissions "
-        "endpoint the SDK enumerates. That is real emulation, but allow-all — see the "
+        "endpoint the SDK enumerates. That is real emulation, but allow-all, see the "
         "Permissions caveat in `FEATURES.md`."
     )
     add("")
@@ -402,10 +401,10 @@ def build_markdown(data: dict) -> str:
     )
     add("")
     add(
-        "`— not probed` means the group has no list-style command that runs without "
+        "`not probed` means the group has no list-style command that runs without "
         "arguments (`databricks tables list` needs `--catalog-name`), or the command is "
         "local to the CLI and issues no request at all (`auth`, `bundle`, `sync`, "
-        "`configure`). Those groups are not unmeasured — see the API-group table below, "
+        "`configure`). Those groups are not unmeasured, see the API-group table below, "
         "which covers every endpoint regardless of how the CLI exposes it."
     )
     add("")
@@ -415,19 +414,19 @@ def build_markdown(data: dict) -> str:
         add("| Command group | Subcommands | Probe | Result |")
         add("|---|---:|---|---|")
         for grp in groups:
-            probe = f"`databricks {grp['probe']}`" if grp["probe"] else "—"
+            probe = f"`databricks {grp['probe']}`" if grp["probe"] else "-"
             label = CLI_STATUS_LABEL.get(grp["result"], grp["result"])
             add(f"| `{grp['name']}` | {len(grp['commands'])} | {probe} | {label} |")
         add("")
 
     add("## Coverage by API group")
     add("")
-    add("Ordered by number of missing endpoints. `—` means no minilake service owns the group.")
+    add("Ordered by number of missing endpoints. `-` means no minilake service owns the group.")
     add("")
     add("| API group | Answered | Missing | minilake service |")
     add("|---|---:|---:|---|")
     for row in data["groups"]:
-        owner = ", ".join(f"`{s}`" for s in row["services"]) or "—"
+        owner = ", ".join(f"`{s}`" for s in row["services"]) or "-"
         add(f"| `{row['group']}` | {row['implemented']} | {row['missing']} | {owner} |")
     add("")
 
@@ -436,7 +435,7 @@ def build_markdown(data: dict) -> str:
     for row in data["groups"]:
         if not row["missing_endpoints"]:
             continue
-        add(f"<details><summary><code>{row['group']}</code> — {row['missing']} missing</summary>")
+        add(f"<details><summary><code>{row['group']}</code>: {row['missing']} missing</summary>")
         add("")
         for method, path in row["missing_endpoints"]:
             add(f"- `{method} {path}`")
@@ -452,7 +451,7 @@ def build_markdown(data: dict) -> str:
     add("```")
     add("")
     add(
-        "The probe mutates nothing that survives it — minilake's state is reset through "
+        "The probe mutates nothing that survives it: minilake's state is reset through "
         "`POST /_minilake/reset` before and after the sweep. Never point `--host` at a real "
         "Databricks workspace."
     )

@@ -20,7 +20,7 @@ import type { NewColumn } from "@/lib/api/types";
  * One Unity Catalog mutation: runs it, reports it, and refreshes the tree.
  *
  * Every mutation invalidates the whole `["uc"]` key space. Narrower invalidation
- * is tempting but wrong — creating a schema changes the catalog's child list,
+ * is tempting but wrong: creating a schema changes the catalog's child list,
  * dropping a catalog invalidates every descendant key, and the tree caches
  * children per expanded node. One prefix keeps them consistent.
  */

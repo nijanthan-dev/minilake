@@ -3,7 +3,7 @@
 `spark.table("catalog.schema.table")` works against minilake because the connector can
 carry out a specific sequence over HTTP: list namespaces, fetch the table, then ask for
 credentials before touching the data. Each piece is asserted here, because each one was
-missing at some point and the failure it produces is nowhere near its cause — a missing
+missing at some point and the failure it produces is nowhere near its cause: a missing
 credentials endpoint surfaces as `DELTA_TABLE_NOT_FOUND`, three layers away.
 
 The end-to-end proof (a real Spark container resolving a name) lives in
@@ -53,7 +53,7 @@ def test_table_exposes_a_stable_table_id(external_table, workspace_client):
 def test_temporary_table_credentials_are_vended(external_table, workspace_client):
     """Every read and write the connector performs is preceded by this call.
 
-    An empty credential set is the correct answer — the reference Unity Catalog server
+    An empty credential set is the correct answer: the reference Unity Catalog server
     returns the same for a filesystem location, because the client already has access.
     """
     response = requests.post(
@@ -118,7 +118,7 @@ def test_post_with_h2c_upgrade_keeps_its_body(workspace_client):
 
     uvicorn's default httptools parser drops the request body when it sees that header,
     which made every POST from Spark's connector arrive empty. minilake pins the h11
-    parser to avoid it — this asserts the pin is still in place.
+    parser to avoid it: this asserts the pin is still in place.
     """
     name = f"h2c_{uuid4().hex[:6]}"
     response = requests.post(

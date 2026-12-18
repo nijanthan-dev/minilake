@@ -19,7 +19,7 @@ export function deleteScope(scope: string): Promise<unknown> {
 /**
  * List a scope's keys.
  *
- * Keys and timestamps only — there is deliberately no read path for values.
+ * Keys and timestamps only: there is deliberately no read path for values.
  * `GET /secrets/get` always fails with BAD_REQUEST, matching real Databricks,
  * where a value is only readable through `dbutils.secrets.get()`.
  */

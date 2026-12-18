@@ -6,8 +6,8 @@ Unity Catalog speaks Spark's type vocabulary (`STRING`, `LONG`, `ARRAY<INT>`,
 
 Two reasons it exists rather than splicing `type_text` straight into DDL:
 
-1. The Spark spellings a Databricks user would naturally write — every complex type, plus
-   `TIMESTAMP_NTZ` and `BYTE` — are parser errors in DuckDB.
+1. The Spark spellings a Databricks user would naturally write (every complex type, plus
+   `TIMESTAMP_NTZ` and `BYTE`) are parser errors in DuckDB.
 2. `type_text` arrives from the API, so interpolating it into `CREATE TABLE` is a DDL
    injection point. Only strings this module generates reach DuckDB.
 
@@ -188,7 +188,7 @@ def _parse(text: str, *, column: str = "") -> _Parsed:
 
     duckdb, type_name, spark_json, canonical = scalar
     # CHAR(10) / VARCHAR(255): DuckDB ignores the length, Databricks keeps it in
-    # type_text — and keeps the parameterized spelling, not the `string` alias.
+    # type_text, and keeps the parameterized spelling, not the `string` alias.
     if args and upper in ("CHAR", "VARCHAR"):
         canonical = f"{upper.lower()}({args[0].strip()})"
     return _Parsed(duckdb=duckdb, type_name=type_name, canonical=canonical, spark_json=spark_json)
@@ -214,7 +214,7 @@ def _struct_of(args: List[str], text: str, column: str) -> _Parsed:
     fields, ddl_parts, canon_parts = [], [], []
     for arg in args:
         name, _, field_text = arg.partition(":")
-        # DuckDB's own spelling is `STRUCT(a INTEGER)` — space-separated, no colon.
+        # DuckDB's own spelling is `STRUCT(a INTEGER)`: space-separated, no colon.
         if not field_text:
             name, _, field_text = arg.strip().partition(" ")
         name, field_text = name.strip(), field_text.strip()

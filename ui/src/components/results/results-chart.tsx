@@ -20,7 +20,7 @@ import type { CellValue, ColumnInfo } from "@/lib/api/types";
  * Chart the current result set.
  *
  * Deliberately constrained: one category axis, one value axis, and a fixed
- * eight-hue categorical palette assigned in order. There is no second y-axis —
+ * eight-hue categorical palette assigned in order. There is no second y-axis: 
  * two measures on different scales get two charts, not two scales on one.
  */
 const SERIES_COLORS = [
@@ -35,7 +35,7 @@ const SERIES_COLORS = [
 ];
 
 // Past eight, a ninth generated hue is indistinguishable from an existing one
-// under colour-vision deficiency — so the chart caps and says so.
+// under colour-vision deficiency, so the chart caps and says so.
 const MAX_SERIES = SERIES_COLORS.length;
 
 const NUMERIC_TYPES = /^(TINY|SMALL|BIG|HUGE)?INT|^INTEGER|^DECIMAL|^NUMERIC|^DOUBLE|^FLOAT|^REAL|^UBIGINT|^UINTEGER/i;
@@ -115,7 +115,7 @@ export function ResultsChart({ columns, rows }: { columns: ColumnInfo[]; rows: C
         <div className="space-y-1.5">
           <Label className="text-xs text-muted-foreground">Chart</Label>
           {/* `items` supplies the label for each value; Base UI would otherwise
-              render the raw value — here a lowercase key, and for the category
+              render the raw value: here a lowercase key, and for the category
               select below, a bare column index. */}
           <Select
             value={kind}
@@ -207,7 +207,7 @@ function renderChart(
       <XAxis dataKey="__x" tickLine={false} axisLine={false} tickMargin={8} className="text-xs" />
       <YAxis tickLine={false} axisLine={false} tickMargin={8} width={56} className="text-xs" />
       <ChartTooltip content={<ChartTooltipContent />} />
-      {/* Always present for two or more series — identity must never be colour alone. */}
+      {/* Always present for two or more series: identity must never be colour alone. */}
       {activeSeries.length > 1 ? <ChartLegend content={<ChartLegendContent />} /> : null}
     </>
   );

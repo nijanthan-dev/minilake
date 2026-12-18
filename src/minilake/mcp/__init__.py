@@ -1,4 +1,4 @@
-"""MCP server for minilake — exposes the emulator's capabilities to LLM agents.
+"""MCP server for minilake: exposes the emulator's capabilities to LLM agents.
 
 Enabled with `MINILAKE_MCP=1`, served over Streamable HTTP at `MINILAKE_MCP_PATH`
 (default `/mcp`) on the same port as the REST API. Requires the optional extra:

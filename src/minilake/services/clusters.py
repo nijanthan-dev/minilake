@@ -7,7 +7,7 @@ Terraform plans / SDK scripts that create a cluster and poll for RUNNING
 real polling logic instead of getting an instant, faked answer.
 
 No real Spark compute is started here (that's Jobs' job, via
-docker_executor's sibling-container execution) — this is metadata + state
+docker_executor's sibling-container execution): this is metadata + state
 transitions only, matching the project's documented scope cut for Clusters.
 """
 
@@ -228,7 +228,7 @@ async def update_cluster(req: UpdateClusterRequest) -> ClusterInfo:
 async def pin_cluster(req: ClusterIdRequest) -> dict:
     """Pin a cluster so it survives the 30-day retention sweep.
 
-    Nothing here ever sweeps, so pinning changes no behaviour — it is recorded and
+    Nothing here ever sweeps, so pinning changes no behaviour: it is recorded and
     reported back because Terraform tracks it as drift when it is not.
     """
     cluster = _get_or_404(req.cluster_id)

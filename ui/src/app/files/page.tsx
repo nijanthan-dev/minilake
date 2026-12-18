@@ -22,7 +22,7 @@ import { downloadBlob } from "@/lib/csv";
 import type { DirectoryEntry } from "@/lib/api/types";
 
 function formatSize(bytes?: number | null): string {
-  if (bytes === null || bytes === undefined) return "—";
+  if (bytes === null || bytes === undefined) return "-";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -170,10 +170,10 @@ export default function FilesPage() {
                       </button>
                     </TableCell>
                     <TableCell className="text-xs tabular-nums">
-                      {entry.is_directory ? "—" : formatSize(entry.file_size)}
+                      {entry.is_directory ? "-" : formatSize(entry.file_size)}
                     </TableCell>
                     <TableCell className="text-xs tabular-nums">
-                      {entry.last_modified ? new Date(entry.last_modified).toLocaleString() : "—"}
+                      {entry.last_modified ? new Date(entry.last_modified).toLocaleString() : "-"}
                     </TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-1">

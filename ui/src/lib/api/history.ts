@@ -17,7 +17,7 @@ export interface HistoryPage {
  * List query history, newest first.
  *
  * Filter fields go on the wire as dotted, repeatable query parameters
- * (`filter_by.statuses=FAILED`) — the same encoding the databricks-sdk uses, so
+ * (`filter_by.statuses=FAILED`): the same encoding the databricks-sdk uses, so
  * the UI and the SDK exercise one code path on the server.
  */
 export async function listQueryHistory(options: {

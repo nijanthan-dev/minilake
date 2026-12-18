@@ -76,7 +76,7 @@ class ColumnInfo(BaseModel):
     def resolved_type_text(self) -> str:
         """The type spelling to parse, preferring the explicit text over the enum name.
 
-        DECIMAL is the one case where `type_name` alone is not enough — the precision and
+        DECIMAL is the one case where `type_name` alone is not enough: the precision and
         scale live in their own fields.
         """
         if self.type_text:
@@ -100,7 +100,7 @@ class TableInfo(BaseModel):
     schema_name: str
     full_name: Optional[str] = None
     # Spark's Unity Catalog connector reads this from the table it just fetched and sends
-    # it back to /temporary-table-credentials — without it, it cannot request access.
+    # it back to /temporary-table-credentials, without it, it cannot request access.
     table_id: Optional[str] = None
     table_type: str = "MANAGED"
     data_source_format: Optional[str] = None
@@ -303,7 +303,7 @@ class CreateFunctionRequest(BaseModel):
     """Body of POST /functions.
 
     The SDK nests the whole function under `function_info`, so that wrapper is
-    accepted alongside a flat body — real clients send the wrapper.
+    accepted alongside a flat body: real clients send the wrapper.
     """
 
     function_info: Optional[Dict] = None

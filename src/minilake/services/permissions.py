@@ -105,7 +105,7 @@ async def update_permissions(object_type: str, object_id: str, req: SetPermissio
 
 @router.get("/{object_type}/{object_id}/permissionLevels", response_model=GetPermissionLevelsResponse)
 async def get_permission_levels(object_type: str, object_id: str) -> GetPermissionLevelsResponse:
-    """Generic permission-level catalog (not per-object-type accurate — a
+    """Generic permission-level catalog (not per-object-type accurate: a
     documented simplification for this local-dev-only stub)."""
     return GetPermissionLevelsResponse(permission_levels=_GENERIC_PERMISSION_LEVELS)
 

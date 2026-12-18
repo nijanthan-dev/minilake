@@ -66,8 +66,8 @@ def test_monaco_editor_is_bundled(ui_base: str):
 
     minilake's image is deliberately offline-capable (DuckDB extensions and Spark
     jars are baked in). @monaco-editor/react defaults to fetching Monaco from
-    jsDelivr at runtime, which would put the editor — the main thing the UI is
-    for — behind an internet connection.
+    jsDelivr at runtime, which would put the editor (the main thing the UI is
+    for) behind an internet connection.
     """
     loader = requests.get(f"{ui_base}/ui/monaco/vs/loader.js", timeout=10)
 

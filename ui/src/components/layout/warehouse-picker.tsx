@@ -11,7 +11,7 @@ import { errorMessage } from "@/lib/api/client";
 import { createWarehouse, listWarehouses } from "@/lib/api/warehouses";
 import { useWorkspaceStore } from "@/stores/workspace";
 
-/** The warehouse every statement runs on — Athena's workgroup selector. */
+/** The warehouse every statement runs on: Athena's workgroup selector. */
 export function WarehousePicker() {
   const queryClient = useQueryClient();
   const warehouseId = useWorkspaceStore((s) => s.warehouseId);
@@ -23,7 +23,7 @@ export function WarehousePicker() {
   });
 
   // A fresh minilake seeds no warehouses, and executing against an unknown id is
-  // a 400 — so without this the Run button fails on every first visit. Select the
+  // a 400, so without this the Run button fails on every first visit. Select the
   // first available one, and drop a stale persisted id that no longer exists.
   useEffect(() => {
     if (isLoading || warehouses.length === 0) return;

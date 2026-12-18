@@ -52,7 +52,7 @@ BANNER_ART = r"""
 |_|  |_|_|_| |_|_|_____\__,_|_|\_\___|"""
 
 # Friendly display names for the startup banner's service list. "catchall"
-# is deliberately excluded — it's the 501 fallback for unimplemented
+# is deliberately excluded: it's the 501 fallback for unimplemented
 # endpoints, not a real emulated service.
 _SERVICE_DISPLAY_NAMES = {
     "identity": "Identity (SCIM)",
@@ -80,7 +80,7 @@ _SERVICE_DISPLAY_NAMES = {
 
 def _render_banner() -> str:
     """Build the startup banner: ASCII logo + the services actually enabled
-    for this run (respects MINILAKE_SERVICES filtering — see services/__init__.py)."""
+    for this run (respects MINILAKE_SERVICES filtering, see services/__init__.py)."""
     enabled = [name for name, _ in get_enabled_routers() if name in _SERVICE_DISPLAY_NAMES]
     display_names = [_SERVICE_DISPLAY_NAMES[name] for name in enabled]
     services_block = textwrap.fill(
@@ -92,7 +92,7 @@ def _render_banner() -> str:
     lines = [
         BANNER_ART,
         "",
-        f" A local Databricks API emulator — v{__version__} — Port {settings.port}",
+        f" A local Databricks API emulator: v{__version__}: Port {settings.port}",
         services_block,
     ]
     # Only shown when on, so its absence is a clear signal the flag didn't take effect.
@@ -116,7 +116,7 @@ async def lifespan(app: FastAPI):
             logger.info("MCP session manager started")
 
         # Printed directly (not via logger) so it always shows regardless of
-        # MINILAKE_VERBOSE — it's the one startup indicator meant to survive quiet mode.
+        # MINILAKE_VERBOSE: it's the one startup indicator meant to survive quiet mode.
         # flush=True: stdout is fully block-buffered with no TTY attached (e.g. in
         # Docker), so without it the banner sits unflushed in the buffer and never
         # reaches `docker logs` for a long-running process.
@@ -192,7 +192,7 @@ def _resolve_ui_dir() -> Path | None:
     Two layouts, both real: an installed wheel carries the export inside the
     package (`minilake/ui_static`), while a source checkout has it where Next.js
     writes it (`ui/out`). Checking the package path first matters because the
-    Docker image installs editable — both paths exist there, and only the
+    Docker image installs editable, both paths exist there, and only the
     packaged one is guaranteed to be the copy that was built for this image.
     """
     packaged = Path(__file__).parent / "ui_static"

@@ -1,7 +1,7 @@
-"""Secrets API endpoints — real CRUD, values never readable via the API.
+"""Secrets API endpoints: real CRUD, values never readable via the API.
 
 Real Databricks restricts `GET /api/2.0/secrets/get` to DBUtils calls made
-*inside* a running notebook/job — a direct API/SDK call gets BAD_REQUEST.
+*inside* a running notebook/job: a direct API/SDK call gets BAD_REQUEST.
 minilake matches that: secret values are stored for real, but the only way
 to actually *use* one is by referencing it from a Job task's
 `spark_env_vars` with `{{secrets/scope/key}}` syntax (the same syntax real
@@ -109,7 +109,7 @@ async def list_secrets(scope: str = Query(...)) -> ListSecretsResponse:
 @router.get("/get")
 async def get_secret(scope: str = Query(...), key: str = Query(...)) -> dict:
     """Matches real Databricks: this call is only valid from DBUtils inside a
-    running notebook/job, never as a direct API call — always BAD_REQUEST."""
+    running notebook/job, never as a direct API call: always BAD_REQUEST."""
     raise DatabricksError(
         error_code="BAD_REQUEST",
         message=(
@@ -194,7 +194,7 @@ async def delete_acl(req: DeleteAclRequest) -> dict:
 
 
 def resolve_secret_value(scope: str, key: str) -> str:
-    """Internal helper (used by jobs.py) — real value lookup, not exposed via HTTP."""
+    """Internal helper (used by jobs.py): real value lookup, not exposed via HTTP."""
     if scope not in _state["scopes"] or key not in _state["scopes"][scope]["secrets"]:
         raise DatabricksError(error_code="NOT_FOUND", message=f"Secret '{scope}/{key}' not found", status_code=400)
     return _state["scopes"][scope]["secrets"][key]["value"]

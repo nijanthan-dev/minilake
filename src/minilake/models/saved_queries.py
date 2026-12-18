@@ -61,7 +61,7 @@ class UpdateQueryRequest(BaseModel):
     """Body of `PATCH /api/2.0/sql/queries/{id}`.
 
     `update_mask` is documented as a request field and the SDK puts it in the
-    body, not the query string — reading it only from the query string rejects
+    body, not the query string: reading it only from the query string rejects
     every SDK call with a missing-parameter error.
     """
 
@@ -86,7 +86,7 @@ class Query(QueryBase):
 class ListQueryObjectsResponse(BaseModel):
     """Response to `GET /api/2.0/sql/queries`.
 
-    The list key is `results`, not `queries` — that is what the SDK's paginator
+    The list key is `results`, not `queries`: that is what the SDK's paginator
     reads, and a mismatch there yields an empty iterator with no error.
     """
 

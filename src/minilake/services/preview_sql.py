@@ -16,7 +16,7 @@ The shape differences that matter:
   modern uses `query_text`
 - legacy `create`/`update` take a flat body, modern nests under `query`/`alert`
 - legacy `delete` is a POST to `.../trash/{id}` (it moves to trash), and there is no
-  restore here — minilake deletes outright, which is the honest simplification
+  restore here: minilake deletes outright, which is the honest simplification
 
 Dashboards, widgets and visualizations have no modern counterpart in minilake, so those
 are stored here directly. They are metadata: nothing renders a dashboard.
@@ -181,7 +181,7 @@ def _legacy_to_alert(body: Dict[str, Any]) -> Dict[str, Any]:
 
 # The legacy list endpoints are page-numbered, and the SDK walks them by incrementing
 # `page` until a response comes back with an empty `results`. A handler that ignores the
-# parameter and always returns everything therefore never terminates — the client loops
+# parameter and always returns everything therefore never terminates: the client loops
 # forever on a full first page. Paging is not a nicety here; it is what ends the loop.
 _DEFAULT_PAGE_SIZE = 25
 
@@ -327,7 +327,7 @@ def _dashboard_or_404(dashboard_id: str) -> Dict[str, Any]:
 
 @router.post("/dashboards", response_model=None)
 async def create_dashboard(body: Dict[str, Any]) -> Dict[str, Any]:
-    """Create a legacy SQL dashboard. Metadata only — nothing renders it."""
+    """Create a legacy SQL dashboard. Metadata only: nothing renders it."""
     dashboard_id = str(uuid.uuid4())
     now = _now_iso()
     stored = {
@@ -479,7 +479,7 @@ async def list_data_sources() -> List[Dict[str, Any]]:
     """List data sources.
 
     In the legacy model a "data source" is the handle a query uses to name its
-    warehouse, so this projects the real warehouses rather than inventing a list —
+    warehouse, so this projects the real warehouses rather than inventing a list:
     a legacy client picks an id here and uses it as `data_source_id`.
     """
     from minilake.services import sql_warehouses

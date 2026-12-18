@@ -1,4 +1,4 @@
-"""Golden path test — the core minilake value proposition.
+"""Golden path test: the core minilake value proposition.
 
 This test verifies that:
 1. Warehouses can be created
@@ -50,7 +50,7 @@ def test_uc_sql_integration_create_and_query(
     assert schema.full_name == "test_catalog.test_schema"
     print(f"✓ Schema created: {schema.full_name}")
 
-    # 4. Create table via UC API (the critical part — this must be a real DuckDB table)
+    # 4. Create table via UC API (the critical part: this must be a real DuckDB table)
     print("[4/7] Creating table via Unity Catalog...")
     table = workspace_client.tables.create(
         name="test_table",
@@ -100,7 +100,7 @@ def test_uc_sql_integration_create_and_query(
     assert rows[2] == [3, "Charlie"], f"Row 2 mismatch: {rows[2]}"
     print(f"✓ Data verified ({len(rows)} rows, all correct)")
 
-    print("\n✅ GOLDEN PATH TEST PASSED — Core value proposition verified!")
+    print("\n✅ GOLDEN PATH TEST PASSED: Core value proposition verified!")
     print("   • UC tables are real DuckDB objects")
     print("   • SQL execution works")
     print("   • Data persistence works")

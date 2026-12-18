@@ -1,7 +1,7 @@
 """Tests for the small workspace-admin APIs Terraform reaches for.
 
 Git credentials, IP access lists, global init scripts, notification destinations,
-instance profiles and workspace conf. None of these enforces anything — the value is
+instance profiles and workspace conf. None of these enforces anything: the value is
 that they round-trip, because a `terraform apply` stops at the first resource it cannot
 create, and a resource that reads back differently from what was written shows up as
 permanent drift.
@@ -35,7 +35,7 @@ def test_create_and_get_git_credential(workspace_client: WorkspaceClient):
 
 @pytest.mark.crud
 def test_git_credential_never_returns_the_token(workspace_client: WorkspaceClient):
-    """The real API does not echo the token back, and neither may this — a client that
+    """The real API does not echo the token back, and neither may this: a client that
     read one here would be justified in persisting it somewhere."""
     created = workspace_client.git_credentials.create(
         git_provider="gitHub", git_username="me", personal_access_token="ghp_secret"

@@ -3,7 +3,7 @@
 `docs/terraform.md` promises that `terraform apply` works against minilake. Nothing
 verified that until this file, and the gap mattered: the first run of this test found
 three defects that every SDK-driven test in the suite had missed, because they were in
-behaviour only the provider exercises —
+behaviour only the provider exercises:
 
 - the provider posts `"entitlements": [{}]` for a group with none, and minilake echoed
   the empty entry back, which broke the provider on its own input;
@@ -11,8 +11,8 @@ behaviour only the provider exercises —
   or `odbc_params`, so every `terraform plan` showed a permanent in-place update;
 - SCIM ignored the `attributes` projection the provider asks for.
 
-The assertions are deliberately coarse — apply succeeds, a second plan is empty,
-destroy succeeds — because that is what a user actually cares about, and anything
+The assertions are deliberately coarse (apply succeeds, a second plan is empty,
+destroy succeeds) because that is what a user actually cares about, and anything
 finer would just restate the config. The empty plan is the sharp one: it is what
 proves minilake reports back what it was told, which is the whole contract Terraform
 depends on.
@@ -109,7 +109,7 @@ def test_terraform_apply_is_idempotent_and_destroys(workspace):
 
     planned = _run(binary, ["plan", "-detailed-exitcode"], work, env)
     assert planned.returncode == 0, (
-        "terraform plan reported drift immediately after apply — minilake is not "
+        "terraform plan reported drift immediately after apply: minilake is not "
         f"reporting back what it was given:\n{planned.stdout}"
     )
 
@@ -120,7 +120,7 @@ def test_terraform_apply_is_idempotent_and_destroys(workspace):
 def test_terraform_state_matches_minilake(workspace, workspace_client):
     """What Terraform recorded and what minilake holds must be the same workspace.
 
-    A provider can report success while writing state that does not match the server —
+    A provider can report success while writing state that does not match the server:
     this reads both sides and compares them, which `plan` alone would not catch if
     minilake echoed the request body without storing it.
     """
@@ -135,7 +135,7 @@ def test_terraform_state_matches_minilake(workspace, workspace_client):
     assert workspace_client.catalogs.get(name="tf_sandbox").name == "tf_sandbox"
     assert workspace_client.schemas.get(full_name="tf_sandbox.things").name == "things"
 
-    # SCIM — the group, the user, and the membership between them
+    # SCIM: the group, the user, and the membership between them
     group_id = resources["databricks_group.engineers"]["id"]
     group = workspace_client.groups.get(id=group_id)
     assert group.display_name == "tf-engineers"
@@ -157,5 +157,5 @@ def test_terraform_state_matches_minilake(workspace, workspace_client):
     assert resources["databricks_cluster_policy.small"]["name"] == "tf-small"
     assert resources["databricks_instance_pool.warm"]["instance_pool_name"] == "tf-pool"
 
-    # The git credential's token must not come back — the provider would store it.
+    # The git credential's token must not come back: the provider would store it.
     assert not resources["databricks_git_credential.github"].get("personal_access_token_wo")

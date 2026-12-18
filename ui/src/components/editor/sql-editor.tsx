@@ -16,7 +16,7 @@ type MonacoEditor = Parameters<OnMount>[0];
 interface SqlEditorProps {
   value: string;
   onChange: (value: string) => void;
-  /** Called with the SQL to execute — the selection if there is one, else all of it. */
+  /** Called with the SQL to execute: the selection if there is one, else all of it. */
   onRun: (sql: string) => void;
 }
 
@@ -32,7 +32,7 @@ export function SqlEditor({ value, onChange, onRun }: SqlEditorProps) {
 
   // Held in a ref so the Monaco command, which is bound once on mount, always
   // calls the current handler instead of the one captured at bind time. Assigned
-  // in an effect rather than during render — a ref written during render is a
+  // in an effect rather than during render: a ref written during render is a
   // side effect React may run twice.
   const onRunRef = useRef(onRun);
   useEffect(() => {
@@ -57,7 +57,7 @@ export function SqlEditor({ value, onChange, onRun }: SqlEditorProps) {
     editorRef.current = editor;
     monacoRef.current = monaco;
 
-    // Ctrl/Cmd+Enter runs the selection when there is one — the same shortcut
+    // Ctrl/Cmd+Enter runs the selection when there is one: the same shortcut
     // Athena and every SQL console use. Shift adds "run everything regardless".
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () =>
       onRunRef.current(selectionOf(editor) || editor.getValue()),

@@ -4,7 +4,7 @@ Backs the embedded UI's "Save as" / saved-queries list, but is a first-class API
 group in its own right: `w.queries.create/get/list/update/delete` in the
 databricks-sdk talk to exactly these routes.
 
-Saved queries are metadata only — nothing here executes SQL. Running one is the
+Saved queries are metadata only: nothing here executes SQL. Running one is the
 client's job, via the Statement Execution API.
 """
 
@@ -35,7 +35,7 @@ _state: Dict[str, Any] = {
 }
 
 # Fields a PATCH may touch. `update_mask` names come from the SDK's `Query` model, so
-# the wire name `schema` is what arrives — not the Python-side `schema_name`.
+# the wire name `schema` is what arrives, not the Python-side `schema_name`.
 _UPDATABLE_FIELDS = {
     "display_name",
     "description",

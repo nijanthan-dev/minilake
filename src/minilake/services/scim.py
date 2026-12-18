@@ -8,7 +8,7 @@ routes, and so do `databricks users list`, the Terraform provider's
 There is no authentication or access control behind any of this (see
 `FEATURES.md`): identities are records, not credentials. Creating a user here does
 not create a way to log in, and deleting one does not revoke anything. What it does
-give you is a workspace whose principal directory behaves like the real one —
+give you is a workspace whose principal directory behaves like the real one:
 enough for code that reads it, resolves a group's members, or asserts on a
 `run_as`.
 
@@ -158,7 +158,7 @@ def _prune_empty(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Drop valueless entries from multi-valued attributes.
 
     The Databricks Terraform provider posts `"entitlements": [{}]` when a group has
-    none. Echoing that back breaks the provider on its own input — it maps each entry
+    none. Echoing that back breaks the provider on its own input: it maps each entry
     into state and an entry with no value has no address, which surfaces as
     `Invalid address to set: []string{""}`. Real Databricks drops the entry, so we do.
     """
@@ -185,7 +185,7 @@ def _dump(model: Any, resource: str) -> Dict[str, Any]:
 # --------------------------------------------------------------------- filtering
 
 
-# `userName eq "alice"` — the only SCIM filter shape the CLI and Terraform emit.
+# `userName eq "alice"`: the only SCIM filter shape the CLI and Terraform emit.
 _FILTER_RE = re.compile(r'^\s*(?P<attr>[A-Za-z_.]+)\s+(?P<op>eq|co|sw)\s+"?(?P<value>[^"]*)"?\s*$', re.I)
 
 
@@ -245,7 +245,7 @@ def _list(
 # ------------------------------------------------------------------------- PATCH
 
 
-# `members[value eq "123"]` — the path Terraform sends to drop one group member.
+# `members[value eq "123"]`: the path Terraform sends to drop one group member.
 _PATH_FILTER_RE = re.compile(r'^(?P<attr>\w+)\[\s*(?P<key>\w+)\s+eq\s+"?(?P<value>[^"\]]*)"?\s*\]$', re.I)
 
 
@@ -254,7 +254,7 @@ def _apply_patch(stored: Dict[str, Any], req: PatchRequest) -> Dict[str, Any]:
 
     Supports the operations clients actually send: `replace` on a named attribute or
     on a whole object, and `add`/`remove` on a multi-valued attribute (group members,
-    entitlements, roles) — including the `members[value eq "id"]` path form used to
+    entitlements, roles), including the `members[value eq "id"]` path form used to
     remove a single member.
     """
     candidate = deepcopy(stored)
@@ -396,7 +396,7 @@ def _add_routes(router: APIRouter, resource: str, model: Any, directory: Callabl
         return _replace(directory(request), resource, resource_id, body)
 
     async def patch(request: Request, resource_id: str, req: PatchRequest) -> Dict[str, Any]:
-        """Patch — for Groups, this is how members are added and removed."""
+        """Patch, for Groups, this is how members are added and removed."""
         return _patch_resource(directory(request), resource, resource_id, req)
 
     async def delete(request: Request, resource_id: str) -> dict:

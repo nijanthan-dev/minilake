@@ -80,7 +80,7 @@ async def test_reads_pyspark_guide_resource(mcp_session):
 
     By path is the default and needs nothing; `spark.table()` needs the Unity Catalog
     connector wired up. A guide that mentions only one of them sends the agent down a
-    dead end — which is what it did while it claimed three-part names could not work.
+    dead end, which is what it did while it claimed three-part names could not work.
     """
     result = await mcp_session.read_resource("minilake://pyspark-guide")
     text = result.contents[0].text

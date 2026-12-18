@@ -1,4 +1,4 @@
-"""Workspace API endpoints — real file-backed notebook/file storage.
+"""Workspace API endpoints: real file-backed notebook/file storage.
 
 Only SOURCE format with PYTHON language is supported (Databricks-source .py
 notebooks, per project scope). Files are stored for real under
@@ -93,8 +93,8 @@ def _directory_object_id(normalized: str) -> int:
 
     Files get an object_id from the import/create call that first writes
     them into `_state["objects"]`. Directories are never explicitly
-    "created" that way — they come into being as a side effect of an
-    import's `mkdir(parents=True)` or a `workspace/mkdirs` call — so this
+    "created" that way: they come into being as a side effect of an
+    import's `mkdir(parents=True)` or a `workspace/mkdirs` call, so this
     assigns one the first time a directory is addressed by get-status/list
     and remembers it for next time. The Databricks CLI/SDK (and the VS Code
     extension) require every workspace object, directories included, to
@@ -110,7 +110,7 @@ def ensure_user_home() -> None:
     """Create the implicit user's home directory, `/Users/<user>`.
 
     A real Databricks workspace always has this directory the moment the
-    user exists — nothing has to be deployed into it first. minilake never
+    user exists: nothing has to be deployed into it first. minilake never
     created it on its own (only `/Workspace/Users/<user>/...` comes into
     being, as a side effect of a bundle deploy importing files there), so
     `/Users/<user>` 404s until something happens to touch it. The VS Code
@@ -139,7 +139,7 @@ async def import_object(req: ImportWorkspaceRequest) -> dict:
     AUTO is accepted as an alias for SOURCE: the real API infers the format
     from the path/content when the caller doesn't pin one down, and the VS
     Code extension's "New Notebook"/"New File" actions always send
-    `format: "AUTO"` unconditionally — rejecting it broke workspace item
+    `format: "AUTO"` unconditionally: rejecting it broke workspace item
     creation outright. Since minilake only ever stores plain Python source
     either way, treating the two the same is exact, not just a shortcut.
     """
@@ -265,7 +265,7 @@ async def export_object(
 
     With `direct_download=true` the real API streams the raw file bytes
     (this is how the Databricks CLI reads bundle state files, e.g.
-    `state/resources.json`, during `bundle deploy`/`run`) — returning the
+    `state/resources.json`, during `bundle deploy`/`run`): returning the
     usual base64-JSON envelope there instead breaks that state read and
     makes the CLI silently treat the workspace as having no deployed state.
     """

@@ -26,7 +26,7 @@ function statusVariant(status?: QueryStatus | null) {
 }
 
 function formatDuration(ms?: number | null): string {
-  if (ms === null || ms === undefined) return "—";
+  if (ms === null || ms === undefined) return "-";
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`;
 }
 
@@ -54,7 +54,7 @@ export default function QueryHistoryPage() {
 
   function openInEditor(sql: string) {
     // addTab makes the new tab active, and the editor page reads the active tab
-    // from the store — so navigating is all that is left to do. The query is not
+    // from the store, so navigating is all that is left to do. The query is not
     // re-run automatically: reopening a failed query to edit it is the common case.
     addTab({ title: "From history", sql });
     router.push("/");
@@ -127,14 +127,14 @@ export default function QueryHistoryPage() {
                 entries.map((entry) => (
                   <TableRow key={entry.query_id}>
                     <TableCell className="whitespace-nowrap text-xs tabular-nums">
-                      {entry.query_start_time_ms ? new Date(entry.query_start_time_ms).toLocaleString() : "—"}
+                      {entry.query_start_time_ms ? new Date(entry.query_start_time_ms).toLocaleString() : "-"}
                     </TableCell>
                     <TableCell>
-                      <Badge variant={statusVariant(entry.status)}>{entry.status ?? "—"}</Badge>
+                      <Badge variant={statusVariant(entry.status)}>{entry.status ?? "-"}</Badge>
                     </TableCell>
                     <TableCell className="text-xs tabular-nums">{formatDuration(entry.duration)}</TableCell>
-                    <TableCell className="text-xs tabular-nums">{entry.rows_produced ?? "—"}</TableCell>
-                    <TableCell className="text-xs">{entry.statement_type ?? "—"}</TableCell>
+                    <TableCell className="text-xs tabular-nums">{entry.rows_produced ?? "-"}</TableCell>
+                    <TableCell className="text-xs">{entry.statement_type ?? "-"}</TableCell>
                     <TableCell className="max-w-0">
                       <div className="truncate font-mono text-xs" title={entry.query_text ?? ""}>
                         {entry.query_text}

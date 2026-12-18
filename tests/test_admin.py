@@ -94,7 +94,7 @@ def test_reset_without_full_keeps_files_on_disk(workspace_client: WorkspaceClien
     req = urllib.request.Request(f"{minilake_server}/_minilake/reset", method="POST")
     assert urllib.request.urlopen(req, timeout=10).status == 200
 
-    # The registry is empty, but the directory the volume created is still there —
+    # The registry is empty, but the directory the volume created is still there:
     # so recreating the same volume collides with the leftover directory.
     workspace_client.catalogs.create(name="keep_cat")
     workspace_client.schemas.create(name="keep_schema", catalog_name="keep_cat")
@@ -141,7 +141,7 @@ def test_full_reset_wipes_files_on_disk(workspace_client: WorkspaceClient, minil
 
     assert "wiped" in json.loads(response.read().decode())["message"]
 
-    # Recreating the exact same volume now succeeds — nothing was left behind.
+    # Recreating the exact same volume now succeeds: nothing was left behind.
     workspace_client.catalogs.create(name="wipe_cat")
     workspace_client.schemas.create(name="wipe_schema", catalog_name="wipe_cat")
     volume = workspace_client.volumes.create(

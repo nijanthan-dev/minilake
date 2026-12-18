@@ -124,10 +124,10 @@ export default function SavedQueriesPage() {
                       </div>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      {[query.catalog, query.schema].filter(Boolean).join(".") || "—"}
+                      {[query.catalog, query.schema].filter(Boolean).join(".") || "-"}
                     </TableCell>
                     <TableCell className="text-xs tabular-nums">
-                      {query.update_time ? new Date(query.update_time).toLocaleString() : "—"}
+                      {query.update_time ? new Date(query.update_time).toLocaleString() : "-"}
                     </TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-1">

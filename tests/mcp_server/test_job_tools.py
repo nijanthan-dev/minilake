@@ -120,7 +120,7 @@ async def test_spark_resolves_a_table_by_three_part_name(mcp):
 
     This is the whole point of implementing the Unity Catalog protocol: the job's code is
     the code that would run on Databricks. It works only if minilake serves the catalog
-    listing, the table (with `table_id` and columns) *and* the two credential endpoints —
+    listing, the table (with `table_id` and columns) *and* the two credential endpoints:
     Spark asks for all of them before it reads a byte.
     """
     storage_location = "/data/delta/ucspark/sch/pedidos"

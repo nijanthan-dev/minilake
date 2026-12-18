@@ -29,7 +29,7 @@ export function restartCluster(clusterId: string): Promise<unknown> {
   return apiFetch(`${CLUSTERS}/restart`, { method: "POST", body: { cluster_id: clusterId } });
 }
 
-/** Terminate. Real Databricks keeps the record for history — so does minilake. */
+/** Terminate. Real Databricks keeps the record for history, so does minilake. */
 export function terminateCluster(clusterId: string): Promise<unknown> {
   return apiFetch(`${CLUSTERS}/delete`, { method: "POST", body: { cluster_id: clusterId } });
 }

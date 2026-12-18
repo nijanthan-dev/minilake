@@ -6,7 +6,7 @@ const MOBILE_BREAKPOINT = 768
  * True below the mobile breakpoint.
  *
  * Rewritten from shadcn's stock `useState` + `useEffect` version, which sets state
- * inside the effect body to seed the initial value — a cascading render that React
+ * inside the effect body to seed the initial value: a cascading render that React
  * 19's compiler rejects. `useSyncExternalStore` subscribes to the media query
  * directly and supplies a server snapshot, so there is no extra render pass and no
  * hydration mismatch.

@@ -167,10 +167,10 @@ export default function JobsPage() {
                     (jobs.data ?? []).map((job) => (
                       <TableRow key={job.job_id}>
                         <TableCell className="font-mono text-xs">{job.job_id}</TableCell>
-                        <TableCell>{job.settings?.name ?? "—"}</TableCell>
+                        <TableCell>{job.settings?.name ?? "-"}</TableCell>
                         <TableCell className="text-xs tabular-nums">{job.settings?.tasks?.length ?? 0}</TableCell>
                         <TableCell className="text-xs tabular-nums">
-                          {job.created_time ? new Date(job.created_time).toLocaleString() : "—"}
+                          {job.created_time ? new Date(job.created_time).toLocaleString() : "-"}
                         </TableCell>
                         <TableCell>
                           <div className="flex justify-end gap-1">
@@ -235,18 +235,18 @@ export default function JobsPage() {
                   (runs.data ?? []).map((jobRun) => (
                     <TableRow key={jobRun.run_id}>
                       <TableCell className="font-mono text-xs">{jobRun.run_id}</TableCell>
-                      <TableCell className="font-mono text-xs">{jobRun.job_id ?? "—"}</TableCell>
-                      <TableCell className="text-xs">{jobRun.run_name ?? "—"}</TableCell>
-                      <TableCell className="text-xs">{jobRun.state?.life_cycle_state ?? "—"}</TableCell>
+                      <TableCell className="font-mono text-xs">{jobRun.job_id ?? "-"}</TableCell>
+                      <TableCell className="text-xs">{jobRun.run_name ?? "-"}</TableCell>
+                      <TableCell className="text-xs">{jobRun.state?.life_cycle_state ?? "-"}</TableCell>
                       <TableCell>
                         {jobRun.state?.result_state ? (
                           <Badge variant={runVariant(jobRun)}>{jobRun.state.result_state}</Badge>
                         ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
+                          <span className="text-xs text-muted-foreground">-</span>
                         )}
                       </TableCell>
                       <TableCell className="text-xs tabular-nums">
-                        {jobRun.start_time ? new Date(jobRun.start_time).toLocaleString() : "—"}
+                        {jobRun.start_time ? new Date(jobRun.start_time).toLocaleString() : "-"}
                       </TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">
@@ -335,9 +335,9 @@ export default function JobsPage() {
           ) : (
             <div className="space-y-4">
               <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-                <Property label="Job ID" value={detail.data?.job_id ?? "—"} />
-                <Property label="Lifecycle" value={detail.data?.state?.life_cycle_state ?? "—"} />
-                <Property label="Result" value={detail.data?.state?.result_state ?? "—"} />
+                <Property label="Job ID" value={detail.data?.job_id ?? "-"} />
+                <Property label="Lifecycle" value={detail.data?.state?.life_cycle_state ?? "-"} />
+                <Property label="Result" value={detail.data?.state?.result_state ?? "-"} />
                 <Property label="Started" value={formatTime(detail.data?.start_time)} />
                 <Property label="Ended" value={formatTime(detail.data?.end_time)} />
                 <Property label="Duration" value={formatDuration(detail.data?.start_time, detail.data?.end_time)} />
@@ -368,8 +368,8 @@ export default function JobsPage() {
                       (detail.data?.tasks ?? []).map((task) => (
                         <TableRow key={task.task_key}>
                           <TableCell className="font-mono text-xs">{task.task_key}</TableCell>
-                          <TableCell className="text-xs">{task.state?.life_cycle_state ?? "—"}</TableCell>
-                          <TableCell className="text-xs">{task.state?.result_state ?? "—"}</TableCell>
+                          <TableCell className="text-xs">{task.state?.life_cycle_state ?? "-"}</TableCell>
+                          <TableCell className="text-xs">{task.state?.result_state ?? "-"}</TableCell>
                           <TableCell className="text-xs tabular-nums">
                             {formatDuration(task.start_time, task.end_time)}
                           </TableCell>
@@ -420,19 +420,19 @@ function Property({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="space-y-1">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="text-sm break-all">{value ?? "—"}</dd>
+      <dd className="text-sm break-all">{value ?? "-"}</dd>
     </div>
   );
 }
 
 function formatTime(ms?: number | null): string {
-  return ms ? new Date(ms).toLocaleString() : "—";
+  return ms ? new Date(ms).toLocaleString() : "-";
 }
 
-/** A run still going has no end time — show the elapsed time so far, not a dash. */
+/** A run still going has no end time: show the elapsed time so far, not a dash. */
 function formatDuration(start?: number | null, end?: number | null): string {
-  if (!start) return "—";
+  if (!start) return "-";
   const elapsed = (end ?? Date.now()) - start;
-  if (elapsed < 0) return "—";
+  if (elapsed < 0) return "-";
   return elapsed < 1000 ? `${elapsed} ms` : `${(elapsed / 1000).toFixed(1)} s`;
 }

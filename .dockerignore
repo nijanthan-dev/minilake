@@ -24,7 +24,7 @@ examples/
 CONTRIBUTING.md
 # Frontend build artifacts. `COPY ui/ ./` in the frontend-builder stage would
 # otherwise drop the host's node_modules over the ones just installed in the
-# image — a different platform's binaries, and a much larger build context.
+# image: a different platform's binaries, and a much larger build context.
 ui/node_modules/
 ui/.next/
 ui/out/

@@ -20,7 +20,7 @@ export function resetState(full = false): Promise<{ message?: string }> {
   return apiFetch(`${ADMIN}/reset`, { method: "POST", query: { full } });
 }
 
-/** The signed-in user. minilake has no auth — this is one static identity. */
+/** The signed-in user. minilake has no auth: this is one static identity. */
 export function getCurrentUser(): Promise<CurrentUser> {
   return apiFetch<CurrentUser>("/api/2.0/preview/scim/v2/Me");
 }

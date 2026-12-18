@@ -2,7 +2,7 @@
 
 Driven through `w.cluster_policies.*` and `w.instance_pools.*`.
 
-Neither is enforced — no policy constrains a cluster minilake never provisions, and no
+Neither is enforced, no policy constrains a cluster minilake never provisions, and no
 pool ever holds an instance. They exist so that a bundle or Terraform config naming a
 `policy_id` or `instance_pool_id` resolves instead of hitting the 501 catch-all. The
 behaviour worth testing is therefore resolution and referential integrity: a cluster
@@ -63,7 +63,7 @@ def test_delete_policy(workspace_client: WorkspaceClient, policy_id: str):
 @pytest.mark.error
 def test_malformed_definition_rejected(workspace_client: WorkspaceClient):
     """A definition is a JSON document, and the most common hand-authoring mistake
-    is that it is not — so it fails at create rather than never matching."""
+    is that it is not, so it fails at create rather than never matching."""
     with pytest.raises(DatabricksError) as exc:
         workspace_client.cluster_policies.create(name="broken", definition="not json")
     assert "json" in str(exc.value).lower()

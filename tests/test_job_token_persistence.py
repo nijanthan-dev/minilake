@@ -2,12 +2,12 @@
 
 Regression test for a real bug found while auditing the project: the
 MINILAKE_PERSIST env var and persistence.py's save_state/load_state existed,
-but were never actually invoked from app.py's lifespan — so setting
+but were never actually invoked from app.py's lifespan, so setting
 MINILAKE_PERSIST=1 silently did nothing. This test starts an isolated
 minilake subprocess (not the shared session-scoped server used by other
 tests, since this specifically needs a real process restart), creates real
 state, restarts the process against the same data dir, and verifies the
-state survived — using the real databricks-sdk client throughout.
+state survived, using the real databricks-sdk client throughout.
 """
 
 import shutil

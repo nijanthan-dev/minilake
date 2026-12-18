@@ -32,7 +32,7 @@ export default function QueryEditorPage() {
   const { run, cancel } = useQueryExecution();
   const [ddlTable, setDdlTable] = useState<TableModel | null>(null);
 
-  // The editor always needs one tab to write into — but only once we are reading
+  // The editor always needs one tab to write into, but only once we are reading
   // the browser's tab list. `persist` reads localStorage at module load, yet zustand
   // feeds React `getInitialState()` as the server snapshot, which `persist` pins to
   // the *pre*-hydration state: the hydration render and the effect that follows it
@@ -66,7 +66,7 @@ export default function QueryEditorPage() {
   return (
     <WorkspaceShell title="Query editor">
       {/* v4 renamed `direction` to `orientation`, and a bare number is pixels, not
-          percent — sizes must be percentage strings. */}
+          percent: sizes must be percentage strings. */}
       <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
         <ResizablePanel defaultSize="20%" minSize="12%" maxSize="40%" className="min-w-0">
           <CatalogTree

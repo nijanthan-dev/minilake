@@ -1,9 +1,9 @@
-"""DBFS (Databricks File System) API endpoints — real file-backed storage.
+"""DBFS (Databricks File System) API endpoints: real file-backed storage.
 
 Ordinary files live under `settings.data_dir / "dbfs"`; `/Volumes/...` URIs
 resolve to their Unity Catalog volume directory. Chunked upload (create/add-
 block/close) uses an in-memory handle table, matching the real API's session-
-based upload model — only the final file persists.
+based upload model, only the final file persists.
 """
 
 import base64

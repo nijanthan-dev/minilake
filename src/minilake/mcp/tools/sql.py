@@ -45,13 +45,13 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         """Execute a SQL statement against minilake and return the rows.
 
         Read the minilake://sql-dialect resource first. By default the SQL dialect is DuckDB,
-        NOT Spark SQL — minilake only rewrites backtick identifiers, the `) USING <format>`
+        NOT Spark SQL: minilake only rewrites backtick identifiers, the `) USING <format>`
         DDL tail, and EXTERNAL Delta table references. A server can also be set to Databricks SQL.
 
         Fully-qualified `catalog.schema.table` names work natively for MANAGED tables.
         Rows are capped (default 200) to protect your context; add an explicit LIMIT for
         predictable results. EXTERNAL Delta tables read through `delta_scan()`;
-        INSERT/UPDATE/DELETE on them also work, but each runs as a real Spark job — use
+        INSERT/UPDATE/DELETE on them also work, but each runs as a real Spark job: use
         run_python_script for anything bulk.
 
         `CREATE TABLE ... USING DELTA LOCATION '<path>'` registers an EXTERNAL table in
@@ -92,7 +92,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         """Cancel a statement.
 
         Note: minilake executes statements synchronously, so by the time you can call this
-        the statement has already finished — this only marks the record as cancelled.
+        the statement has already finished: this only marks the record as cancelled.
         """
         return await client.post(f"{_SQL_PREFIX}/statements/{statement_id}/cancel")
 

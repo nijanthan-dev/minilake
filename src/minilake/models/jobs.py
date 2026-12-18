@@ -87,7 +87,7 @@ class SqlTaskAlert(BaseModel):
 
 
 class SqlTaskDashboard(BaseModel):
-    """A legacy SQL dashboard, referenced by ID. Not supported — minilake has no
+    """A legacy SQL dashboard, referenced by ID. Not supported: minilake has no
     Dashboards API, so a task using it is SKIPPED rather than faked."""
 
     dashboard_id: str
@@ -118,7 +118,7 @@ class SqlTask(BaseModel):
 
 
 class NewClusterSpec(BaseModel):
-    """Minimal cluster spec — only the field minilake actually acts on."""
+    """Minimal cluster spec, only the field minilake actually acts on."""
 
     # Real Databricks syntax: a value like "{{secrets/my-scope/my-key}}" is
     # resolved to the real secret value and injected as a real env var for
@@ -251,7 +251,7 @@ class RunNowResponse(BaseModel):
 
 
 class SubmitRunRequest(BaseModel):
-    """Request body for POST /jobs/runs/submit — a one-shot run.
+    """Request body for POST /jobs/runs/submit: a one-shot run.
 
     Carries its tasks inline instead of naming a job_id. `idempotency_token` is
     honoured: repeating a submit with the same token returns the original run_id

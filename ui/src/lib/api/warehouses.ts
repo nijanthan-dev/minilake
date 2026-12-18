@@ -12,7 +12,7 @@ export function getWarehouse(id: string): Promise<Warehouse> {
   return apiFetch<Warehouse>(`${SQL}/warehouses/${id}`);
 }
 
-/** Create a warehouse. The API returns only `{id}` — re-fetch for the rest. */
+/** Create a warehouse. The API returns only `{id}`: re-fetch for the rest. */
 export async function createWarehouse(name: string, clusterSize = "Small"): Promise<Warehouse> {
   const { id } = await apiFetch<{ id: string }>(`${SQL}/warehouses`, {
     method: "POST",

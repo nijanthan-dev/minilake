@@ -1,4 +1,4 @@
-"""Embedded JupyterLab tests — the /jupyter proxy and its status endpoint.
+"""Embedded JupyterLab tests: the /jupyter proxy and its status endpoint.
 
 These drive the proxy over HTTP rather than importing the module, so they exercise
 the same path a browser takes. The kernel WebSocket is not covered here: it needs a
@@ -51,7 +51,7 @@ def test_notebook_status_is_not_swallowed_by_the_proxy(minilake_server: str):
 def test_notebook_proxy_reports_unavailable_cleanly(minilake_server: str):
     """A proxied path with no notebook server behind it fails as JSON, not a 500.
 
-    When JupyterLab is running this is a normal Jupyter response instead — either
+    When JupyterLab is running this is a normal Jupyter response instead, either
     way the caller gets a structured answer rather than a stack trace.
     """
     _, status_body = _get(f"{minilake_server}/jupyter/_status")

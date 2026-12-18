@@ -43,6 +43,8 @@ These differ from Databricks:
 - `hash()` returns other numbers than Databricks does.
 - A decimal division keeps more digits: `10.25 / 3` is `3.416666667`, not `3.416667`.
 - `date - date` is a number of days, not an interval.
+- An `INSERT` of a decimal value into an integer column rounds it: `1.5` becomes 2. Databricks
+  cuts the fraction, so use `CAST(1.5 AS INT)`, which cuts it here too.
 - An unnamed column with a long expression can get a slightly different name. Use `AS`.
 - `UPDATE` and `DELETE` on an EXTERNAL Delta table run in real Spark, so they need no translation.
 - A view keeps the translated SQL. Do not change the setting for a data folder that has views.

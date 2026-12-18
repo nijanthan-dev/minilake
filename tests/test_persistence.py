@@ -2,12 +2,12 @@
 
 Regression test for a real bug found while auditing the project: the
 MINILAKE_PERSIST env var and persistence.py's save_state/load_state existed,
-but were never actually invoked from app.py's lifespan — so setting
+but were never actually invoked from app.py's lifespan, so setting
 MINILAKE_PERSIST=1 silently did nothing. This test starts an isolated
 minilake subprocess (not the shared session-scoped server used by other
 tests, since this specifically needs a real process restart), creates real
 state, restarts the process against the same data dir, and verifies the
-state survived — using the real databricks-sdk client throughout.
+state survived, using the real databricks-sdk client throughout.
 """
 
 import os
@@ -44,7 +44,7 @@ def _wait_healthy(proc: subprocess.Popen, url: str, timeout: float = 60.0) -> No
     Checking `proc.poll()` matters: without it a crashed server is indistinguishable from a
     slow one, and the test reports a timeout while the actual traceback sits unread in a
     pipe. CI is also several times slower to start than a laptop, hence the generous
-    timeout — this waits on a real process spawn, not a request.
+    timeout: this waits on a real process spawn, not a request.
     """
     deadline = time.time() + timeout
     last_error = None

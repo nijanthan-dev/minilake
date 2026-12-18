@@ -3,7 +3,7 @@
  *
  * In production the UI is served by minilake itself at /ui, so every request is
  * same-origin and needs no base URL. The env var exists for `pnpm dev`, where the
- * UI runs on :3000 and the API on :8000 — `output: "export"` forbids rewrites, so
+ * UI runs on :3000 and the API on :8000: `output: "export"` forbids rewrites, so
  * an absolute base is the only way across (and the server needs MINILAKE_DEV_CORS=1).
  */
 const API_BASE = (process.env.NEXT_PUBLIC_MINILAKE_API_BASE ?? "").replace(/\/$/, "");
@@ -48,7 +48,7 @@ function buildUrl(path: string, query?: RequestOptions["query"]): string {
 
 async function toApiError(response: Response): Promise<MinilakeApiError> {
   // Statement failures come back as an HTTP error body, not as a FAILED status on
-  // a 200 — so the body is the only place the real reason lives.
+  // a 200, so the body is the only place the real reason lives.
   let errorCode = `HTTP_${response.status}`;
   let message = `${response.status} ${response.statusText}`;
   try {
@@ -56,7 +56,7 @@ async function toApiError(response: Response): Promise<MinilakeApiError> {
     if (body?.message) message = body.message;
     if (body?.error_code) errorCode = body.error_code;
   } catch {
-    // Non-JSON error body (a proxy, or a static 404) — keep the status line.
+    // Non-JSON error body (a proxy, or a static 404): keep the status line.
   }
   return new MinilakeApiError(response.status, errorCode, message);
 }

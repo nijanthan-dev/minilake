@@ -1,4 +1,4 @@
-# Same build-time jar resolution as the runtime image — see Dockerfile for the rationale.
+# Same build-time jar resolution as the runtime image: see Dockerfile for the rationale.
 FROM --platform=$BUILDPLATFORM apache/spark:3.5.3-scala2.12-java17-python3-ubuntu AS sparkjars
 
 USER root
@@ -43,7 +43,7 @@ RUN curl -fsSL -o /tmp/databricks.zip \
 # turn an upstream release into a mysterious CI failure.
 #
 # `terraform init` normally reaches registry.terraform.io. Warming the plugin cache here
-# — where the build already has network — lets the test run `init -plugin-dir` against a
+#: where the build already has network: lets the test run `init -plugin-dir` against a
 # local mirror instead, so the suite needs no network for this.
 ARG TERRAFORM_VERSION=1.16.2
 ARG DATABRICKS_PROVIDER_VERSION=1.132.0

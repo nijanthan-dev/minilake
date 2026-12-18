@@ -5,7 +5,7 @@
 
 set -e
 
-echo "🐳 minilake Test Suite — Docker Execution"
+echo "🐳 minilake Test Suite: Docker Execution"
 echo "=========================================="
 echo ""
 

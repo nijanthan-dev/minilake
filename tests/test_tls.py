@@ -1,4 +1,4 @@
-"""Unit tests for minilake.tls — self-signed cert generation & resolution.
+"""Unit tests for minilake.tls: self-signed cert generation & resolution.
 
 Pure unit tests (no server): they validate the cert minilake serves natively on
 HTTPS so the Databricks CLI can reach it without a TLS proxy.

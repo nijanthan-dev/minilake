@@ -47,7 +47,7 @@ export function useVolumes(catalog: string | null, schema: string | null, enable
   });
 }
 
-/** One table with its columns — the only endpoint that returns column metadata. */
+/** One table with its columns: the only endpoint that returns column metadata. */
 export function useTableDetails(fullName: string | null) {
   return useQuery({
     queryKey: catalogKeys.table(fullName ?? ""),

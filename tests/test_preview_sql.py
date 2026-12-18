@@ -86,7 +86,7 @@ def test_query_trash_and_restore(workspace_client: WorkspaceClient, legacy_query
 @pytest.mark.crud
 def test_legacy_query_list_paginates(workspace_client: WorkspaceClient, warehouse: str):
     """The SDK increments `page` until a response is empty. A handler that returns
-    everything on every page never terminates — this test would hang, not fail."""
+    everything on every page never terminates: this test would hang, not fail."""
     for index in range(5):
         workspace_client.queries_legacy.create(name=f"q{index}", query="SELECT 1", data_source_id=warehouse)
 
@@ -126,7 +126,7 @@ def test_legacy_alert_translates_the_operator(workspace_client: WorkspaceClient,
 
 @pytest.mark.crud
 def test_legacy_alert_reads_back_the_symbol(workspace_client: WorkspaceClient, legacy_query):
-    """And the translation is symmetric — the legacy reader gets its symbol back."""
+    """And the translation is symmetric: the legacy reader gets its symbol back."""
     created = workspace_client.alerts_legacy.create(
         name="symmetric",
         query_id=legacy_query.id,

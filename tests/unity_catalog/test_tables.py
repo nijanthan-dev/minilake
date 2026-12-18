@@ -55,7 +55,7 @@ def test_table_get_by_full_name(catalog_schema_and_table, workspace_client):
 
 @pytest.mark.crud
 def test_table_metadata_survives_the_round_trip(catalog_and_schema, workspace_client):
-    """Everything DuckDB cannot hold — columns, properties, timestamps — must still come
+    """Everything DuckDB cannot hold (columns, properties, timestamps) must still come
     back from GET. It used to be echoed on create and then discarded."""
     cat, schema = catalog_and_schema
     table_name = f"test_table_{uuid4().hex[:6]}"
@@ -148,7 +148,7 @@ def test_table_list_includes_columns(catalog_and_schema, workspace_client):
 
 @pytest.mark.crud
 def test_table_update_changes_owner(catalog_schema_and_table, workspace_client):
-    """PATCH /tables/{full_name} — documented for a long time, implemented only now.
+    """PATCH /tables/{full_name}: documented for a long time, implemented only now.
 
     `owner` is the only field the SDK's `tables.update()` exposes; the endpoint also
     accepts comment and properties.

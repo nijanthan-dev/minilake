@@ -1,14 +1,14 @@
 """Self-signed TLS certificate generation for minilake's native HTTPS support.
 
-minilake can serve HTTPS directly (e.g. on :8443) so the Databricks CLI — which
-expects an `https://` host — can talk to it without a separate TLS proxy.
+minilake can serve HTTPS directly (e.g. on :8443) so the Databricks CLI (which
+expects an `https://` host) can talk to it without a separate TLS proxy.
 
 Two modes, both handled by `resolve_cert`:
 
-1. **Bring-your-own cert** — point `MINILAKE_SSL_CERTFILE`/`MINILAKE_SSL_KEYFILE`
+1. **Bring-your-own cert**: point `MINILAKE_SSL_CERTFILE`/`MINILAKE_SSL_KEYFILE`
    at a cert already issued by a CA your machine trusts (e.g. an internal CA).
    The CLI then trusts minilake with no extra steps.
-2. **Auto-generated self-signed** — if TLS is enabled and no cert is provided,
+2. **Auto-generated self-signed**: if TLS is enabled and no cert is provided,
    a self-signed cert (with the configured SANs) is generated once under
    `<data_dir>/certs/` and reused across restarts. Trust it on the client with
    `export SSL_CERT_FILE=<data_dir>/certs/minilake.crt` (Go/Databricks CLI reads

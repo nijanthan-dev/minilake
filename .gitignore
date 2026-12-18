@@ -6,7 +6,7 @@ __pycache__/
 .Python
 # Anchored to the repo root on purpose. Unanchored, `lib/` also matches
 # `ui/src/lib/`, which silently kept the web UI's entire API client and helpers
-# out of git — the build then worked locally, from files on disk, and failed in
+# out of git: the build then worked locally, from files on disk, and failed in
 # CI from a clean checkout. The same trap applies to `build/`, `dist/` and `var/`.
 /build/
 /develop-eggs/
@@ -77,5 +77,5 @@ Thumbs.db
 # Built web UI, staged into the package by `cd ui && pnpm build` (see docs/ui.md)
 src/minilake/ui_static/
 
-# Local agent tooling, alongside .claude/ and .mcp.json — not project configuration
+# Local agent tooling, alongside .claude/ and .mcp.json, not project configuration
 .agents/

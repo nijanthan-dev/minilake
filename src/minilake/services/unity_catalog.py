@@ -48,7 +48,7 @@ router = APIRouter(prefix="/api/2.1/unity-catalog", tags=["unity_catalog"])
 #
 # `tables` is the UC metadata registry: the declared columns, comment, properties and
 # timestamps, which DuckDB has nowhere to put. The rows themselves live in DuckDB (for
-# MANAGED) or as real Delta files at storage_location (for EXTERNAL) — the registry never
+# MANAGED) or as real Delta files at storage_location (for EXTERNAL): the registry never
 # holds data, only the metadata a Databricks client expects to read back.
 #
 # `external_tables` stays a separate, narrower index because sql_statements consults it on
@@ -326,7 +326,7 @@ async def _delta_columns(storage_location: str) -> list[dict]:
         async with await pool.get_uc_lock():
             rows = conn.execute(f"DESCRIBE SELECT * FROM delta_scan('{storage_location}')").fetchall()
     except Exception as e:
-        # An unwritten path is a normal state — the table is registered before Spark
+        # An unwritten path is a normal state: the table is registered before Spark
         # writes it. Fall back to the declared columns rather than failing the GET.
         logger.debug(f"Could not read Delta schema at {storage_location}: {e}")
         return []
@@ -349,13 +349,13 @@ def _describe_columns(declared: list[dict], actual: list[dict]) -> list[dict]:
     """Merge the physical schema with the declared one.
 
     The physical schema decides which columns exist and what type they are; the declared
-    metadata contributes what DuckDB and Delta cannot store — per-column comments, and the
+    metadata contributes what DuckDB and Delta cannot store: per-column comments, and the
     Databricks spelling whenever it is compatible with the physical type.
 
     That last part matters in both directions. Several Databricks types share one DuckDB
     type (TIMESTAMP and TIMESTAMP_NTZ both become TIMESTAMP), so a declaration that still
-    fits is worth keeping. But a declaration that does *not* fit — INTEGER over a Delta
-    file whose log says `long` — must lose, because the physical type is what a query
+    fits is worth keeping. But a declaration that does *not* fit (INTEGER over a Delta
+    file whose log says `long`) must lose, because the physical type is what a query
     will actually return.
     """
     if not actual:
@@ -804,7 +804,7 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
 
 
 def _adopt_unregistered(catalog_name: str, schema_name: str, table_name: str) -> dict:
-    """A record for a DuckDB table UC never saw — created by raw DDL via the statements
+    """A record for a DuckDB table UC never saw: created by raw DDL via the statements
     API. It is a real, queryable table, so it must still list and describe."""
     return {
         "name": table_name,
@@ -847,7 +847,7 @@ async def list_tables(
     }
 
     # Sweep DuckDB for tables the registry does not know about. The registry wins on
-    # conflict — it is the only side that has comments, properties and timestamps.
+    # conflict: it is the only side that has comments, properties and timestamps.
     pool = get_duckdb_pool()
     if pool:
         try:
@@ -963,7 +963,7 @@ async def delete_table(full_name: str) -> dict[str, str]:
 # Against real Databricks they return short-lived, path-scoped cloud credentials; against
 # a `file://` location the reference server returns an empty credential set, because the
 # client already has filesystem access. minilake's data always lives on the shared volume,
-# so the empty set is the correct — and only — answer.
+# so the empty set is the correct (and only) answer.
 #
 # These two endpoints are the whole reason `spark.table("catalog.schema.table")` works:
 # without them the connector aborts before it ever reads the Delta log.
@@ -974,7 +974,7 @@ async def _credential_request_body(request: Request) -> dict:
     """Read the request body without letting its shape decide the outcome.
 
     Deliberately lenient. The answer these endpoints give never depends on what was
-    asked — it is always "no credentials needed". Rejecting an unfamiliar body would
+    asked: it is always "no credentials needed". Rejecting an unfamiliar body would
     only break clients over a detail that cannot change the response.
     """
     try:
@@ -1070,7 +1070,7 @@ async def list_volumes(
     }
 
     # Directories can outlive their metadata (a restart without MINILAKE_PERSIST), so the
-    # on-disk scan still runs — but only fills gaps the registry does not already cover.
+    # on-disk scan still runs, but only fills gaps the registry does not already cover.
     vol_root = _get_volumes_dir() / catalog_name / schema_name
     if vol_root.exists():
         for vol_path in vol_root.iterdir():
@@ -1178,7 +1178,7 @@ async def delete_volume(full_name: str) -> dict[str, str]:
 # ============================================================================
 #
 # A UC function with `routine_body: SQL` is real SQL, and DuckDB has a real
-# equivalent — a MACRO. So these are created for real inside the catalog's own
+# equivalent: a MACRO. So these are created for real inside the catalog's own
 # attached database, which means a function registered through the UC API is then
 # callable from the Statement Execution API by its three-part name. Registering it
 # only as metadata would have been the easier thing and the less useful one.
@@ -1230,7 +1230,7 @@ async def _create_duckdb_macro(function: Dict[str, Any]) -> None:
                 sql = sql_dialect.translate_macro(name, definition)
             conn.execute(sql)
     except Exception as e:
-        # The metadata is still registered — a function DuckDB cannot express is a
+        # The metadata is still registered: a function DuckDB cannot express is a
         # degraded function, not a failed create. Loud in the log, not on the wire.
         logger.warning(f"Could not create DuckDB macro for {function['full_name']}: {e}")
 

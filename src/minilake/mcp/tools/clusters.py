@@ -1,6 +1,6 @@
 """MCP tools for Clusters (/api/2.1/clusters).
 
-Clusters are a state machine only — there is no Spark compute behind them. Real Spark
+Clusters are a state machine only: there is no Spark compute behind them. Real Spark
 execution happens through Jobs (see run_python_script). These tools exist so client code
 that creates and polls clusters can be exercised.
 """
@@ -27,7 +27,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
     ) -> dict[str, Any]:
         """Create a cluster. Transitions PENDING -> RUNNING after a short real delay.
 
-        No Spark compute is attached — this only drives the lifecycle state machine.
+        No Spark compute is attached: this only drives the lifecycle state machine.
         """
         body = await client.post(
             f"{_PREFIX}/create",

@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>MiniLake — a local Databricks API emulator</title>
+<title>MiniLake: a local Databricks API emulator</title>
 <meta name="description" content="Open-source Databricks API emulator, written by data engineers for data engineers. SQL on DuckDB, Delta tables as files, jobs through spark-submit. MIT licensed." />
 <link rel="canonical" href="https://dmux.github.io/minilake/" />
 <meta property="og:type" content="website" />
 <meta property="og:url" content="https://dmux.github.io/minilake/" />
-<meta property="og:title" content="MiniLake — a local Databricks API emulator" />
+<meta property="og:title" content="MiniLake: a local Databricks API emulator" />
 <meta property="og:description" content="Open-source Databricks API emulator, written by data engineers for data engineers. SQL on DuckDB, Delta tables as files, jobs through spark-submit. MIT licensed." />
 <meta property="og:image" content="https://dmux.github.io/minilake/assets/og.png" />
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:title" content="MiniLake — a local Databricks API emulator" />
+<meta name="twitter:title" content="MiniLake: a local Databricks API emulator" />
 <meta name="twitter:description" content="Open-source Databricks API emulator, written by data engineers for data engineers. SQL on DuckDB, Delta tables as files, jobs through spark-submit. MIT licensed." />
 <meta name="twitter:image" content="https://dmux.github.io/minilake/assets/og.png" />
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
@@ -26,7 +26,7 @@
 <style>
 /* ---------- tokens ----------
    Light is the base palette; dark redefines only what changes. Anything that
-   always sits on a navy panel (.band, .cta, .window) keeps a literal colour —
+   always sits on a navy panel (.band, .cta, .window) keeps a literal colour:
    those surfaces are dark in both themes. */
 :root{
   color-scheme:light;
@@ -533,7 +533,7 @@ td.desc{color:var(--text-muted)}
           </a>
           <a class="btn btn-ghost btn-lg" href="#code">See it in code</a>
         </div>
-        <p class="hero-note">Then open <code>http://localhost:8000/ui/</code> for the built-in SQL workspace. The image downloads nothing at runtime — it works air-gapped.</p>
+        <p class="hero-note">Then open <code>http://localhost:8000/ui/</code> for the built-in SQL workspace. The image downloads nothing at runtime: it works air-gapped.</p>
       </div>
 
       <div class="hero-art">
@@ -556,7 +556,7 @@ td.desc{color:var(--text-muted)}
       <article class="card rv">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div>
         <h3>Unity Catalog</h3>
-        <p>Catalogs, schemas, tables and volumes with full CRUD. Every catalog is its own DuckDB database file, so <code>catalog.schema.table</code> addressing is native — not a regex rewrite.</p>
+        <p>Catalogs, schemas, tables and volumes with full CRUD. Every catalog is its own DuckDB database file, so <code>catalog.schema.table</code> addressing is native, not a regex rewrite.</p>
       </article>
       <article class="card rv">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V7l4 6 4-6 4 6 4-6v10"/></svg></div>
@@ -576,7 +576,7 @@ td.desc{color:var(--text-muted)}
       <article class="card rv">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 6.5v11L12 22l9-4.5v-11L12 2Z"/><path d="M7.5 9.2v5.3L12 16.8M16.5 9.2v5.3L12 16.8M12 7v9.8"/></svg></div>
         <h3>Terraform &amp; Asset Bundles</h3>
-        <p>Point the <code>databricks</code> provider at localhost and <code>terraform apply</code> creates real catalogs. Verified on every test run: the real provider is driven through <code>apply</code>, <code>plan</code> and <code>destroy</code>, and a second plan has to come back empty. <code>databricks bundle deploy</code> and <code>bundle run</code> work end to end — jobs execute for real.</p>
+        <p>Point the <code>databricks</code> provider at localhost and <code>terraform apply</code> creates real catalogs. Verified on every test run: the real provider is driven through <code>apply</code>, <code>plan</code> and <code>destroy</code>, and a second plan has to come back empty. <code>databricks bundle deploy</code> and <code>bundle run</code> work end to end: jobs execute for real.</p>
       </article>
       <article class="card rv">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 4v5h-5"/></svg></div>
@@ -594,7 +594,7 @@ td.desc{color:var(--text-muted)}
         <span class="kicker">Zero code changes</span>
         <h2 style="font-size:clamp(30px,3.6vw,42px);margin-top:14px">Change the host. That's the migration.</h2>
         <p style="margin-top:16px;font-size:18px;color:var(--text-muted)">
-          MiniLake speaks the Databricks REST API on the wire, so every client you already use keeps working —
+          MiniLake speaks the Databricks REST API on the wire, so every client you already use keeps working:
           the same calls, the same response shapes, the same typed errors.
         </p>
         <ul class="checks">
@@ -653,7 +653,7 @@ result = w.statement_execution.execute_statement(
     warehouse_id=wh.id,
     statement="SELECT customer, amount FROM sales.store.orders",
 )
-print(result.result.data_array)   # [['Ana', '459.90']] — really stored</code></pre>
+print(result.result.data_array)   # [['Ana', '459.90']]: really stored</code></pre>
 
           <pre class="panel" id="p-spark" hidden data-lang="python" data-title="delta_job.py"><code>from pyspark.sql import SparkSession
 
@@ -662,7 +662,7 @@ UC = "http://localhost:8000"
 spark = (
     SparkSession.builder
     .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
-    # Unity Catalog connector — three-part names resolve against MiniLake
+    # Unity Catalog connector: three-part names resolve against MiniLake
     .config("spark.sql.catalog.spark_catalog", "io.unitycatalog.spark.UCSingleCatalog")
     .config("spark.sql.catalog.spark_catalog.uri", UC)
     .config("spark.sql.catalog.sales", "io.unitycatalog.spark.UCSingleCatalog")
@@ -728,7 +728,7 @@ resources:
 # $ databricks bundle run daily_load -t dev
 #
 # The CLI syncs files through the Workspace API, the provider creates the job,
-# and `bundle run` executes it on real Spark in a sibling container —
+# and `bundle run` executes it on real Spark in a sibling container: 
 # returning the job's actual output.</code></pre>
 
           <pre class="panel" id="p-curl" hidden data-lang="bash" data-title="terminal"><code># Is it up, and which services answered?
@@ -744,7 +744,7 @@ curl -X POST http://localhost:8000/api/2.0/sql/statements \
   -H 'Content-Type: application/json' \
   -d '{"warehouse_id": "dev", "statement": "SELECT 42 AS answer"}'
 
-# Give the next test a clean workspace — no restart needed
+# Give the next test a clean workspace: no restart needed
 curl -X POST http://localhost:8000/_minilake/reset</code></pre>
         </div>
       </div>
@@ -835,7 +835,7 @@ curl -X POST http://localhost:8000/_minilake/reset</code></pre>
 
         <path class="line" d="M830 230 L 830 274" marker-end="url(#arw)"/>
         <path class="line" d="M830 274 L 830 230" marker-end="url(#arw)"/>
-        <text class="sub" x="724" y="358">Spark writes the files —</text>
+        <text class="sub" x="724" y="358">Spark writes the files</text>
         <text class="sub" x="724" y="374">DuckDB reads the same bytes</text>
       </svg>
     </div>
@@ -880,7 +880,7 @@ claude mcp add --transport http minilake http://localhost:8000/mcp
 #   "Use minilake: create a sales catalog with a seeded
 #    orders table, and tell me the total."
 
-# The agent does this — three calls, no glue code:
+# The agent does this: three calls, no glue code:
 #   setup_fixture({"catalog": "sales", "schema": "store"})
 #   seed_table({"full_name": "sales.store.orders", ...})
 #   run_sql({"statement": "SELECT SUM(amount) FROM sales.store.orders"})
@@ -909,15 +909,15 @@ MINILAKE_MCP=1 minilake --port 8000</code></pre>
           <tr><th>Service</th><th>Status</th><th>What that means</th></tr>
         </thead>
         <tbody>
-          <tr><td>Unity Catalog</td><td><span class="pill real">Real</span></td><td class="desc">Catalogs, schemas, tables, volumes, functions — each catalog is its own DuckDB database, with native three-part addressing</td></tr>
+          <tr><td>Unity Catalog</td><td><span class="pill real">Real</span></td><td class="desc">Catalogs, schemas, tables, volumes, functions: each catalog is its own DuckDB database, with native three-part addressing</td></tr>
           <tr><td>SQL statements</td><td><span class="pill real">Real</span></td><td class="desc">Executed on DuckDB; all three formats and both dispositions, with a typed result manifest</td></tr>
           <tr><td>EXTERNAL Delta tables</td><td><span class="pill real">Real</span></td><td class="desc">Genuine Delta files; writes go through a generated Spark job, reads through <code>delta_scan()</code></td></tr>
           <tr><td>Jobs</td><td><span class="pill real">Real</span></td><td class="desc"><code>spark-submit</code> in sibling containers (or a subprocess fallback), real DAG scheduling, real logs, one-shot <code>runs/submit</code></td></tr>
           <tr><td>Workspace, DBFS &amp; Files</td><td><span class="pill real">Real</span></td><td class="desc">File-backed storage with chunked upload; raw-bytes sync is what makes <code>bundle deploy</code> work</td></tr>
-          <tr><td>Clusters</td><td><span class="pill partial">State machine</span></td><td class="desc">CRUD plus timed lifecycle transitions — deliberately no Spark compute; that lives in Jobs</td></tr>
-          <tr><td>Permissions</td><td><span class="pill partial">Allow-all CRUD</span></td><td class="desc">Real create/read/update, but nothing is ever enforced — this is a single-user tool</td></tr>
-          <tr><td>Identity &amp; SCIM</td><td><span class="pill partial">Unenforced CRUD</span></td><td class="desc">Users, groups and service principals, with SCIM filtering and <code>PATCH</code> — records, not credentials; any token is still accepted</td></tr>
-          <tr><td>DLT, Model Registry, Vector Search, Lakeview, Repos</td><td><span class="pill no">Not implemented</span></td><td class="desc">Returns <code>501 NOT_IMPLEMENTED</code> — loudly, so you never mistake it for working</td></tr>
+          <tr><td>Clusters</td><td><span class="pill partial">State machine</span></td><td class="desc">CRUD plus timed lifecycle transitions: deliberately no Spark compute; that lives in Jobs</td></tr>
+          <tr><td>Permissions</td><td><span class="pill partial">Allow-all CRUD</span></td><td class="desc">Real create/read/update, but nothing is ever enforced: this is a single-user tool</td></tr>
+          <tr><td>Identity &amp; SCIM</td><td><span class="pill partial">Unenforced CRUD</span></td><td class="desc">Users, groups and service principals, with SCIM filtering and <code>PATCH</code>: records, not credentials; any token is still accepted</td></tr>
+          <tr><td>DLT, Model Registry, Vector Search, Lakeview, Repos</td><td><span class="pill no">Not implemented</span></td><td class="desc">Returns <code>501 NOT_IMPLEMENTED</code>: loudly, so you never mistake it for working</td></tr>
         </tbody>
       </table>
     </div>
@@ -930,15 +930,15 @@ MINILAKE_MCP=1 minilake --port 8000</code></pre>
     <div class="head rv">
       <span class="kicker">Limits</span>
       <h2>What MiniLake is not.</h2>
-      <p>These are deliberate design decisions, not a backlog. MiniLake targets one developer running it locally — not a shared, multi-tenant server.</p>
+      <p>These are deliberate design decisions, not a backlog. MiniLake targets one developer running it locally, not a shared, multi-tenant server.</p>
     </div>
     <div class="honest">
       <article class="card rv"><h3>No authentication</h3><p>Any token is accepted and there is exactly one user. Never expose it beyond localhost.</p></article>
-      <article class="card rv"><h3>No access control</h3><p>The Permissions API is real CRUD that always allows everything — a passing test here says nothing about grants in a real workspace.</p></article>
+      <article class="card rv"><h3>No access control</h3><p>The Permissions API is real CRUD that always allows everything: a passing test here says nothing about grants in a real workspace.</p></article>
       <article class="card rv"><h3>DuckDB, not Spark SQL</h3><p>Statements run on DuckDB's dialect. The MCP server ships a dialect resource for exactly this reason; the docs carry the translation table.</p></article>
       <article class="card rv"><h3>No Spark on clusters</h3><p>The cluster lifecycle is a state machine. Real Spark happens through Jobs, in sibling containers.</p></article>
       <article class="card rv"><h3>Single process, no HA</h3><p>DuckDB is single-writer, so concurrent load serializes on a lock. Fine for dev and CI; not a deployment target.</p></article>
-      <article class="card rv"><h3>MANAGED tables are invisible to Spark</h3><p>They are DuckDB tables with no files. Use EXTERNAL Delta when Spark has to see the data — that trade-off is what keeps SQL fast.</p></article>
+      <article class="card rv"><h3>MANAGED tables are invisible to Spark</h3><p>They are DuckDB tables with no files. Use EXTERNAL Delta when Spark has to see the data: that trade-off is what keeps SQL fast.</p></article>
     </div>
   </div>
 </section>
@@ -1020,7 +1020,7 @@ MINILAKE_MCP=1 minilake --port 8000</code></pre>
   onScroll();
   window.addEventListener("scroll", onScroll, { passive: true });
 
-  /* theme toggle — an explicit choice is remembered; otherwise the OS leads */
+  /* theme toggle: an explicit choice is remembered; otherwise the OS leads */
   var root = document.documentElement;
   var themeBtn = document.getElementById("theme");
   var media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -1095,7 +1095,7 @@ MINILAKE_MCP=1 minilake --port 8000</code></pre>
     });
   });
 
-  /* tiny syntax highlighter — cosmetic only */
+  /* tiny syntax highlighter: cosmetic only */
   var RULES = {
     python: [
       [/(#[^\n]*)/g, "tok-c"],

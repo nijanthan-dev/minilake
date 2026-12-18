@@ -1,4 +1,4 @@
-"""Jobs endpoints tests — real execution via sibling Docker containers.
+"""Jobs endpoints tests: real execution via sibling Docker containers.
 
 Run tests (marked `serial`) actually execute the referenced workspace script
 inside a real Spark container (see `minilake.docker_executor`). The first run

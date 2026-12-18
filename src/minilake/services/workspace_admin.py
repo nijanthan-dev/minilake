@@ -3,7 +3,7 @@ scripts, notification destinations, instance profiles and workspace conf.
 
 None of these is interesting on its own. Together they are the difference between
 `terraform apply` completing against minilake and stopping at the first resource it
-cannot create — a realistic workspace config touches most of them before it reaches a
+cannot create: a realistic workspace config touches most of them before it reaches a
 catalog or a job, and a single 501 fails the whole plan.
 
 So: real CRUD, faithful round-trips, and no enforcement anywhere. No IP is ever
@@ -14,7 +14,7 @@ can carry on to the parts of minilake that do something.
 Two places where the shape matters more than it looks:
 
 - a git credential's `personal_access_token` is stored but never returned, matching
-  the real API — a client that reads one back and finds the token would be justified
+  the real API: a client that reads one back and finds the token would be justified
   in writing it somewhere;
 - `list` for global init scripts omits the script body, and for notification
   destinations omits `config`, because both can carry secrets. Returning the full
@@ -274,7 +274,7 @@ def _validate_script(script: Optional[str]) -> None:
 async def create_init_script(
     req: CreateGlobalInitScriptRequest,
 ) -> CreateGlobalInitScriptResponse:
-    """Register a global init script. It is never executed — clusters here are a state
+    """Register a global init script. It is never executed: clusters here are a state
     machine with no compute to initialise."""
     _validate_script(req.script)
 
@@ -344,7 +344,7 @@ async def delete_init_script(script_id: str) -> dict:
 
 def _destination_type(config: Optional[Dict[str, Any]]) -> Optional[str]:
     """Infer the destination type from whichever config block is populated, which is
-    how the real API reports it — the client never sends the type directly."""
+    how the real API reports it: the client never sends the type directly."""
     for key, kind in (
         ("email", "EMAIL"),
         ("slack", "SLACK"),
@@ -376,7 +376,7 @@ async def create_notification_destination(
 
 @router.get("/notification-destinations", response_model=ListNotificationDestinationsResponse)
 async def list_notification_destinations() -> ListNotificationDestinationsResponse:
-    """List notification destinations. `config` is omitted — it can carry secrets."""
+    """List notification destinations. `config` is omitted: it can carry secrets."""
     return ListNotificationDestinationsResponse(
         results=[
             ListNotificationDestinationsResult(
@@ -426,7 +426,7 @@ async def delete_notification_destination(destination_id: str) -> dict:
 
 @router.post("/instance-profiles/add")
 async def add_instance_profile(req: AddInstanceProfileRequest) -> dict:
-    """Register an instance profile. It grants nothing — there is no AWS behind this."""
+    """Register an instance profile. It grants nothing: there is no AWS behind this."""
     arn = req.instance_profile_arn
     if arn in _state["instance_profiles"]:
         raise DatabricksError(
@@ -472,8 +472,8 @@ async def remove_instance_profile(req: RemoveInstanceProfileRequest) -> dict:
 async def get_workspace_conf(keys: Optional[str] = QueryParam(None)) -> Dict[str, str]:
     """Read workspace configuration keys.
 
-    A flat string->string map, and the response is the map itself rather than a wrapper
-    — `databricks_workspace_conf` in Terraform reads it that way. An unset key comes
+    A flat string->string map, and the response is the map itself rather than a wrapper:
+    `databricks_workspace_conf` in Terraform reads it that way. An unset key comes
     back as the empty string, not omitted, which is what lets Terraform see a key it
     set and later cleared.
     """
@@ -488,7 +488,7 @@ async def set_workspace_conf(body: Dict[str, Any]) -> dict:
     """Set workspace configuration keys.
 
     Values are coerced to strings because the real API only ever stores and returns
-    strings — a client that PATCHes `true` and reads back `"true"` is seeing correct
+    strings: a client that PATCHes `true` and reads back `"true"` is seeing correct
     behaviour, and one that reads back `true` here would break against Databricks.
     """
     for key, value in body.items():

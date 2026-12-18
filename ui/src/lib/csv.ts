@@ -23,7 +23,7 @@ export function toJson(columns: string[], rows: CellValue[][]): string {
 /**
  * Hand the user a file.
  *
- * Only ever called from a click handler on a same-origin blob — this is the
+ * Only ever called from a click handler on a same-origin blob: this is the
  * page saving data it already has, not fetching anything new.
  */
 export function downloadBlob(filename: string, content: BlobPart, mimeType: string): void {

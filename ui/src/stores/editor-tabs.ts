@@ -15,7 +15,7 @@ export interface QueryTab {
   dirty: boolean;
 }
 
-/** Per-tab execution state. Deliberately not persisted — result sets can be large,
+/** Per-tab execution state. Deliberately not persisted: result sets can be large,
  *  and a stale grid after a reload would be worse than an empty one. */
 export interface TabResult {
   status: "idle" | "running" | "succeeded" | "failed" | "canceled";
@@ -91,7 +91,7 @@ export const useEditorTabsStore = create<EditorTabsState>()(
         set({
           tabs: remaining,
           results: remainingResults,
-          // Focus the neighbour rather than jumping to the first tab — closing
+          // Focus the neighbour rather than jumping to the first tab: closing
           // the tab you were on should leave you where you were looking.
           activeTabId:
             activeTabId === id ? (remaining[index]?.id ?? remaining[index - 1]?.id ?? null) : activeTabId,
@@ -112,7 +112,7 @@ export const useEditorTabsStore = create<EditorTabsState>()(
       partialize: (state) => ({ tabs: state.tabs, activeTabId: state.activeTabId }),
       // No `onRehydrateStorage` hook, deliberately. With a synchronous storage
       // `persist` rehydrates inside `create()`, so a callback here would run while
-      // the `useEditorTabsStore` binding is still in its temporal dead zone — the
+      // the `useEditorTabsStore` binding is still in its temporal dead zone: the
       // ReferenceError is swallowed by zustand's own catch, and a `set()` from
       // there would be discarded anyway when the store installs its initial state.
       // A "have we loaded yet?" flag built on it silently stays false forever.

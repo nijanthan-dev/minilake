@@ -77,7 +77,7 @@ function dropLabel(target: DropTarget): { noun: string; name: string } {
 }
 
 /**
- * Drops cascade on the server — deleting a catalog takes its schemas, tables and
+ * Drops cascade on the server: deleting a catalog takes its schemas, tables and
  * volumes with it, and a schema drops with `CASCADE`. The confirmation has to say
  * so, because nothing else in the UI would warn the user first.
  */
@@ -287,8 +287,8 @@ function CreateDialog({
                   Add column
                 </Button>
                 <p className="text-xs text-muted-foreground">
-                  Databricks type names — STRING, LONG, INT, DOUBLE, BOOLEAN, DATE, TIMESTAMP,
-                  DECIMAL(p,s) — translated to DuckDB on create.
+                  Databricks type names: STRING, LONG, INT, DOUBLE, BOOLEAN, DATE, TIMESTAMP,
+                  DECIMAL(p,s): translated to DuckDB on create.
                 </p>
               </div>
             ) : null}

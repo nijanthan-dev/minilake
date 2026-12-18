@@ -4,14 +4,14 @@
 routes. After catalogs, schemas and tables, this is the UC surface real code touches
 most, and every call to it used to hit the 501 catch-all.
 
-Grants are recorded, never enforced — minilake has one user and no authentication, so
+Grants are recorded, never enforced: minilake has one user and no authentication, so
 there is nobody for a privilege to exclude (the same bargain `permissions.py` makes).
 A test that passes here still says nothing about grants in a real workspace.
 
 What *is* real is **inheritance**. A grant on a catalog is inherited by its schemas and
 their tables, which is the whole reason `get_effective` exists as a separate endpoint
 from `get`. Emulating that costs a walk up the name, and without it `get_effective`
-would just be `get` under another name — worse than not implementing it, because it
+would just be `get` under another name: worse than not implementing it, because it
 would look right while hiding the one behaviour it is for.
 """
 
@@ -50,7 +50,7 @@ def _normalize_securable(securable_type: str) -> str:
     """Accept both `CATALOG` and `SecurableType.CATALOG` in the path.
 
     `SecurableType` is a plain `Enum`, not a `str` mixin, so the SDK's
-    `f"/permissions/{securable_type}/..."` puts the *repr* on the wire —
+    `f"/permissions/{securable_type}/..."` puts the *repr* on the wire:
     `SecurableType.CATALOG`. Taking the segment after the last dot handles both that
     and a caller who sends the bare name. Without this the type never matches, which
     fails silently: grants are stored under an unrecognised key, inheritance finds
@@ -127,7 +127,7 @@ async def get_permissions(
     full_name: str,
     principal: Optional[str] = QueryParam(None),
 ) -> GetPermissionsResponse:
-    """Grants made directly on this securable — inherited ones are not included."""
+    """Grants made directly on this securable: inherited ones are not included."""
     securable = _validate(securable_type, full_name)
     stored = _assignments(_key(securable, full_name))
 
@@ -234,7 +234,7 @@ async def get_effective_permissions(
 def get_state() -> Dict[str, Any]:
     """Get state for snapshotting.
 
-    Keys are tuples, which JSON cannot represent — flatten them for the snapshot and
+    Keys are tuples, which JSON cannot represent: flatten them for the snapshot and
     rebuild on restore. Without this, `MINILAKE_PERSIST=1` silently drops every grant.
     """
     return {

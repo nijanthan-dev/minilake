@@ -33,7 +33,7 @@ const TASK_TYPES: { value: TaskType; label: string; hint: string }[] = [
   { value: "sql_task", label: "SQL file", hint: "A .sql file in the workspace, run on minilake's own engine" },
 ];
 
-/** Form state for one task — flat, so the inputs stay controlled and simple. */
+/** Form state for one task: flat, so the inputs stay controlled and simple. */
 interface TaskDraft {
   taskKey: string;
   type: TaskType;
@@ -78,7 +78,7 @@ function toTask(draft: TaskDraft, index: number, drafts: TaskDraft[]): JobTask {
   const task: JobTask = { task_key: draft.taskKey.trim() };
 
   // Tasks run in the order they are listed: each depends on the one before it.
-  // A real DAG needs the SDK — this dialog covers the linear case honestly
+  // A real DAG needs the SDK: this dialog covers the linear case honestly
   // rather than pretending to a graph editor.
   if (index > 0) task.depends_on = [{ task_key: drafts[index - 1].taskKey.trim() }];
 

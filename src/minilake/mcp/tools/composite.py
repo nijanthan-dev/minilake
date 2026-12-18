@@ -21,7 +21,7 @@ _SQL = "/api/2.0/sql"
 def register(mcp: Any, client: MinilakeClient) -> None:
     @mcp.tool()
     async def describe_catalog_tree(catalog: str, include_columns: bool = True) -> dict[str, Any]:
-        """Get a catalog's whole structure — schemas, tables and column types — in one call.
+        """Get a catalog's whole structure (schemas, tables and column types) in one call.
 
         Prefer this over walking list_schemas/list_tables/describe_table yourself: on a
         catalog with a handful of schemas that is one request instead of dozens. Use it
@@ -71,7 +71,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         One call instead of create_catalog + create_schema + create_table + an INSERT. Use
         it to set up test data.
 
-        The table ends up containing exactly `rows` — any pre-existing contents are
+        The table ends up containing exactly `rows`: any pre-existing contents are
         cleared, so re-seeding cannot silently double your data.
 
         Args:
@@ -124,7 +124,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
                 },
             )
         except ToolError as e:
-            # Already registered is the expected case — the DELETE below makes the
+            # Already registered is the expected case: the DELETE below makes the
             # contents deterministic either way. Anything else (an unsupported column
             # type, most often) must surface here: swallowing it turned a precise type
             # error into a DuckDB "table does not exist" from the next statement.

@@ -37,7 +37,7 @@ async def test_dbfs_round_trip(mcp):
 
 
 async def test_secret_value_is_never_readable(mcp, mcp_session):
-    """Keys are listable, values are not — matching real Databricks.
+    """Keys are listable, values are not, matching real Databricks.
 
     There is deliberately no get_secret tool; this asserts the tool surface stays that way.
     """

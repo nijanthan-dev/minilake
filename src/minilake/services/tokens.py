@@ -4,7 +4,7 @@
 
 These tokens authenticate nothing. minilake accepts any bearer token by design (see
 "No Fake Auth/Verification" in the project guidelines), so a token minted here is a
-record with an id and a comment, not a credential — revoking one does not lock
+record with an id and a comment, not a credential: revoking one does not lock
 anybody out. The endpoints exist because tooling creates a token as a setup step and
 stops if that step fails, not because the value means anything.
 

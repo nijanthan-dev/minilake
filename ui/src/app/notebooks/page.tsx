@@ -48,7 +48,7 @@ export default function NotebooksPage() {
       {ready ? (
         <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground">
           <span>
-            Spark runs in sibling job containers, not in the kernel — see the quickstart
+            Spark runs in sibling job containers, not in the kernel, see the quickstart
             notebook.
           </span>
           <a

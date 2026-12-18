@@ -1,4 +1,4 @@
-"""MCP tools for the Files API (/api/2.0/fs) — the modern DBFS replacement."""
+"""MCP tools for the Files API (/api/2.0/fs): the modern DBFS replacement."""
 
 from typing import Any
 

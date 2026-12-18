@@ -2,7 +2,7 @@
 
 Driven through `w.users`, `w.groups` and `w.service_principals`. These pin the
 camelCase wire contract above all: SCIM sends `userName`, `displayName` and a
-capital-R `Resources`, and getting any of those wrong does not raise — it hands the
+capital-R `Resources`, and getting any of those wrong does not raise: it hands the
 SDK an object with every field `None`. So every assertion here reads a field back
 through the SDK rather than off the raw JSON.
 """

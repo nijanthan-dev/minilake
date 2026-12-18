@@ -4,7 +4,7 @@ Driven through `w.functions.*`.
 
 The registration half is ordinary CRUD. The half worth caring about is that a SQL
 function is created as a real DuckDB macro, so a function registered through the UC
-API is then *callable* from the Statement Execution API by its three-part name —
+API is then *callable* from the Statement Execution API by its three-part name:
 `test_sql_function_is_callable_by_three_part_name` is the test that would fail if
 this ever quietly degraded to metadata-only.
 """

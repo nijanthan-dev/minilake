@@ -48,7 +48,7 @@ import type { WorkspaceObject } from "@/lib/api/types";
 const ROOT = "/Workspace";
 
 function formatSize(bytes?: number | null): string {
-  if (bytes === null || bytes === undefined) return "—";
+  if (bytes === null || bytes === undefined) return "-";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -189,16 +189,16 @@ export default function WorkspacePage() {
                       </TableCell>
                       <TableCell>
                         {isDir ? (
-                          <span className="text-xs text-muted-foreground">—</span>
+                          <span className="text-xs text-muted-foreground">-</span>
                         ) : (
                           <Badge variant="secondary">{object.object_type}</Badge>
                         )}
                       </TableCell>
                       <TableCell className="text-xs tabular-nums">
-                        {isDir ? "—" : formatSize(object.size)}
+                        {isDir ? "-" : formatSize(object.size)}
                       </TableCell>
                       <TableCell className="text-xs tabular-nums">
-                        {object.modified_at ? new Date(object.modified_at).toLocaleString() : "—"}
+                        {object.modified_at ? new Date(object.modified_at).toLocaleString() : "-"}
                       </TableCell>
                       <TableCell>
                         <div className="flex justify-end">

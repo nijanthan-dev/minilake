@@ -2,7 +2,7 @@
 
 Driven through `w.grants.*`. Grants are recorded and never enforced here, so the
 behaviour worth testing is what a client can *observe*: that a delta round-trips, that
-dropping the last privilege drops the principal, and above all that inheritance works —
+dropping the last privilege drops the principal, and above all that inheritance works:
 `get_effective` is a separate endpoint from `get` precisely because it walks up the
 hierarchy, and a version that just echoed the direct grants would look right while
 being useless.
@@ -32,7 +32,7 @@ def test_grant_and_read_back(workspace_client: WorkspaceClient, catalog):
 
 @pytest.mark.crud
 def test_removing_last_privilege_drops_the_principal(workspace_client: WorkspaceClient, catalog):
-    """A principal holding nothing is not listed with an empty set — it is not listed."""
+    """A principal holding nothing is not listed with an empty set: it is not listed."""
     workspace_client.grants.update(
         securable_type=SecurableType.CATALOG,
         full_name=catalog.name,

@@ -8,7 +8,7 @@ own port is what makes the UI able to embed it at all: jupyter-server sends
 the same document proxied under `/jupyter` satisfies `'self'` with no weakening of
 the policy.
 
-It also means one port, one origin — the same property the rest of minilake has.
+It also means one port, one origin: the same property the rest of minilake has.
 """
 
 import asyncio
@@ -37,7 +37,7 @@ router = APIRouter()
 
 # Hop-by-hop headers, which belong to a single transport leg and must not be relayed.
 # `content-length` and `content-encoding` are dropped separately because httpx has
-# already decoded the body by the time we read it — forwarding the original values
+# already decoded the body by the time we read it: forwarding the original values
 # would describe bytes we are no longer sending.
 _HOP_BY_HOP = {
     "connection",
@@ -54,7 +54,7 @@ _process: Optional[subprocess.Popen] = None
 _client: Optional[httpx.AsyncClient] = None
 _base_url: Optional[str] = None
 # Set only once Jupyter answers on its port. Kept separate from `_process` because
-# there is a window after Popen where the child is alive but not yet listening — and
+# there is a window after Popen where the child is alive but not yet listening: and
 # reporting "running" there sends the UI to an iframe that 503s.
 _ready: bool = False
 
@@ -109,7 +109,7 @@ async def start() -> bool:
 
     if not is_available():
         logger.warning(
-            "MINILAKE_NOTEBOOK is on but jupyterlab is not installed — "
+            "MINILAKE_NOTEBOOK is on but jupyterlab is not installed: "
             'install the extra with `pip install "minilake[notebook]"` to enable /jupyter'
         )
         return False

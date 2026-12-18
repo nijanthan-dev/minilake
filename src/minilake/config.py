@@ -72,7 +72,7 @@ class Settings(BaseSettings):
         Path(os.environ["MINILAKE_DUCKDB_EXTENSION_DIR"]) if os.getenv("MINILAKE_DUCKDB_EXTENSION_DIR") else None
     )
 
-    # TLS / native HTTPS — lets the Databricks CLI (which wants an https:// host)
+    # TLS / native HTTPS: lets the Databricks CLI (which wants an https:// host)
     # talk to minilake without a separate TLS proxy. When enabled, minilake serves
     # HTTPS on `https_port` *in addition to* plain HTTP on `port`.
     tls_enabled: bool = os.getenv("MINILAKE_TLS", "").lower() in ("1", "true", "yes")
@@ -97,17 +97,17 @@ class Settings(BaseSettings):
     def account_host_set(self) -> set[str]:
         return {h.strip().lower() for h in self.account_hosts.split(",") if h.strip()}
 
-    # MCP server — exposes minilake's capabilities to LLM agents over Streamable HTTP at
+    # MCP server: exposes minilake's capabilities to LLM agents over Streamable HTTP at
     # `mcp_path`. Off by default: the tools execute SQL and spawn Docker containers, and
     # minilake has no auth, so enabling it on a published port hands out near-shell access.
     mcp_enabled: bool = os.getenv("MINILAKE_MCP", "").lower() in ("1", "true", "yes")
     mcp_path: str = os.getenv("MINILAKE_MCP_PATH", "/mcp")
     # Host header allowlist for the MCP endpoint's DNS-rebinding protection. Empty (the
-    # default) disables the check outright — appropriate for a local emulator, and required
+    # default) disables the check outright: appropriate for a local emulator, and required
     # for any non-localhost hostname (e.g. the Docker test stack's `minilake-test-server`),
     # which the SDK would otherwise reject with `421 Invalid Host header`.
     mcp_allowed_hosts: str = os.getenv("MINILAKE_MCP_ALLOWED_HOSTS", "")
-    # Default row cap for the run_sql tool — keeps a SELECT * on a big table from
+    # Default row cap for the run_sql tool: keeps a SELECT * on a big table from
     # flooding the agent's context.
     mcp_max_rows: int = int(os.getenv("MINILAKE_MCP_MAX_ROWS", "200"))
     # Character cap for job logs returned by the run_python_script tool. spark-submit
@@ -117,7 +117,7 @@ class Settings(BaseSettings):
     mcp_max_log_chars: int = int(os.getenv("MINILAKE_MCP_MAX_LOG_CHARS", "8000"))
 
     # Embedded JupyterLab, served through minilake's own origin at `notebook_path`.
-    # On by default — but only reachable through this proxy: the Jupyter process itself
+    # On by default, but only reachable through this proxy: the Jupyter process itself
     # binds 127.0.0.1, so it is exposed exactly as far as minilake is and no further.
     # Set MINILAKE_NOTEBOOK=0 to leave it off.
     notebook_enabled: bool = os.getenv("MINILAKE_NOTEBOOK", "1").lower() in ("1", "true", "yes")
@@ -188,8 +188,8 @@ def ensure_writable_dir(path: Path) -> None:
     """Create `path` (with parents), world-writable all the way up to data_dir.
 
     Sibling containers spawned for real execution (job containers, a user's own
-    Spark/Jupyter session) each run as their own image's UID/GID convention —
-    e.g. the Spark images use GID=0, while Jupyter's `jovyan` uses GID=100 — so
+    Spark/Jupyter session) each run as their own image's UID/GID convention
+    (e.g. the Spark images use GID=0, while Jupyter's `jovyan` uses GID=100) so
     there is no single group that reliably covers every writer. Since data_dir
     is a local-dev scratch area (not multi-tenant, no untrusted network access),
     the pragmatic fix is world-writable (0777) rather than trying to track every

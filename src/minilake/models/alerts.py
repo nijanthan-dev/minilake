@@ -1,7 +1,7 @@
 """Alerts models (Databricks Alerts API 2.0).
 
 Field names match the SDK's `sql.Alert` / `sql.CreateAlertRequestAlert` wire shape
-exactly — a client builds these dataclasses and the SDK posts `as_dict()`, so any
+exactly: a client builds these dataclasses and the SDK posts `as_dict()`, so any
 rename here shows up as a silently dropped field rather than an error.
 """
 
@@ -94,7 +94,7 @@ class ListAlertsResponse(BaseModel):
 
 
 class AlertEvaluation(BaseModel):
-    """Result of actually running an alert. Not a Databricks response shape — this is
+    """Result of actually running an alert. Not a Databricks response shape: this is
     what `jobs.sql_task.alert` records as the task's output."""
 
     state: str

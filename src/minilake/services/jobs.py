@@ -1,4 +1,4 @@
-"""Jobs API endpoints — real execution via sibling Docker containers.
+"""Jobs API endpoints: real execution via sibling Docker containers.
 
 notebook_task and spark_python_task are executed for real: the referenced
 workspace file is run inside a fresh container spawned from a real Spark image
@@ -84,7 +84,7 @@ def _run_page_url(request: Request, job_id: Optional[int], run_id: int) -> str:
     URL (regex `/runs?/(\d+)/`) to start polling `runs/get`. Leaving it unset
     means the CLI never finds a run id to poll, and the extension's run
     status monitor sits at "unknown" until its 60s watchdog trips and shows
-    "Timeout while fetching run status" — even though the run itself already
+    "Timeout while fetching run status", even though the run itself already
     finished successfully.
     """
     base = str(request.base_url).rstrip("/")
@@ -246,7 +246,7 @@ async def delete_job(req: DeleteJobRequest) -> dict:
 
 
 # ============================================================================
-# Runs — real execution
+# Runs: real execution
 # ============================================================================
 
 
@@ -276,7 +276,7 @@ def _resolve_sql_task(sql_task: SqlTask) -> tuple[str, Optional[str], Optional[s
     `file` reads a .sql file out of the workspace; `query` and `alert` read the
     saved query's execution context straight out of the Queries API's own state,
     which is the same object `w.queries.create()` writes. An alert runs the query
-    it watches — evaluating its condition is the caller's job (see `_evaluate_alert`).
+    it watches: evaluating its condition is the caller's job (see `_evaluate_alert`).
     """
     from minilake.services import alerts, saved_queries
 
@@ -318,7 +318,7 @@ async def _execute_sql_task(task: Task, task_run_id: int, now_ms: int) -> RunTas
     """Execute sql_task.file for real against minilake's own SQL engine.
 
     No container is spawned: this is a real SQL statement, and minilake
-    already has a real SQL engine (DuckDB) — running it through the exact
+    already has a real SQL engine (DuckDB): running it through the exact
     same path as the SQL Statement Execution API is the most honest
     implementation, not a simplification.
     """
@@ -399,7 +399,7 @@ async def _execute_sql_task(task: Task, task_run_id: int, now_ms: int) -> RunTas
 async def _execute_alert_task(task: Task, task_run_id: int, now_ms: int, warehouse_id: str) -> RunTaskInfo:
     """Run a `sql_task.alert`: re-run the watched query and evaluate the condition.
 
-    The task succeeds whether or not the alert fires — a triggered alert is a real
+    The task succeeds whether or not the alert fires: a triggered alert is a real
     outcome, not a failure. Which way it went is recorded in the run output, where
     `runs/get-output` surfaces it.
     """
@@ -447,7 +447,7 @@ _SECRET_TEMPLATE_RE = re.compile(r"\{\{secrets/([^/]+)/([^}]+)\}\}")
 def _resolve_secret_env_vars(spark_env_vars: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
     """Resolve `{{secrets/scope/key}}` references (real Databricks cluster-spec
     syntax) in env var values to real stored secret values. Raises
-    DatabricksError if a referenced secret doesn't exist — fails loudly
+    DatabricksError if a referenced secret doesn't exist: fails loudly
     rather than silently injecting an empty/missing value."""
     if not spark_env_vars:
         return None
@@ -468,7 +468,7 @@ def _resolve_secret_env_vars(spark_env_vars: Optional[Dict[str, str]]) -> Option
 def _maven_packages(task: Task) -> Optional[List[str]]:
     """Maven coordinates from a task's `libraries`, for `spark-submit --packages`.
 
-    This is how a script gets a format the base Spark image doesn't ship — Delta above all
+    This is how a script gets a format the base Spark image doesn't ship: Delta above all
     (`io.delta:delta-spark_2.12:3.2.1`, see docker_executor.DEFAULT_DELTA_PACKAGE). Only
     `maven` entries are honoured; other library kinds are accepted and ignored.
     """
@@ -519,12 +519,12 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
     elif task.sql_task is not None and (
         task.sql_task.file is not None or task.sql_task.query is not None or task.sql_task.alert is not None
     ):
-        # Runs directly against minilake's own SQL engine — no container needed.
+        # Runs directly against minilake's own SQL engine, no container needed.
         return await _execute_sql_task(task, task_run_id, now_ms)
     else:
         # Unsupported task type (sql_task.dashboard, dbt_task, pipeline_task,
         # ...): SKIPPED, not faked.
-        logger.info(f"Task '{task.task_key}' has no executable task type — skipping")
+        logger.info(f"Task '{task.task_key}' has no executable task type: skipping")
         return RunTaskInfo(
             task_key=task.task_key,
             run_id=task_run_id,
@@ -627,7 +627,7 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
 
 def _run_if_satisfied(run_if: RunIf, dep_results: List[RunTaskInfo]) -> bool:
     """Evaluate a task's run_if condition against its *direct* dependencies'
-    real outcomes (matches real Databricks semantics — not transitive)."""
+    real outcomes (matches real Databricks semantics, not transitive)."""
     if not dep_results:
         return True
     result_states = [r.state.result_state for r in dep_results if r.state]
@@ -685,7 +685,7 @@ async def _execute_run_tasks(run_id: int, argv: List[str]) -> None:
     """Run the shared DAG scheduler after the outer run boundary is established."""
     run = _state["runs"][run_id]
     # A submitted run carries its own tasks (no job_id); a triggered run reads them
-    # from the job. Everything downstream — the DAG, run_if, cancellation — is shared.
+    # from the job. Everything downstream (the DAG, run_if, cancellation) is shared.
     job = _state["jobs"].get(run["job_id"])
     task_source = run.get("_tasks")
     if task_source is None:
@@ -838,7 +838,7 @@ async def submit_run(req: SubmitRunRequest) -> SubmitRunResponse:
     """Submit a one-shot run: execute tasks without creating a job first.
 
     This is the path `databricks bundle run` and most CI code take. It reuses the
-    same DAG scheduler `run-now` uses — the only difference is where the task list
+    same DAG scheduler `run-now` uses: the only difference is where the task list
     comes from.
     """
     if not req.tasks:

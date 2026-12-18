@@ -4,7 +4,7 @@ An alert is a saved query plus a condition over its result. `w.alerts.create/get
 list/update/delete` in the databricks-sdk talk to exactly these routes.
 
 Unlike Databricks, minilake never schedules an alert on its own and never sends a
-notification — there is no scheduler and no mail transport here. What it does do is
+notification: there is no scheduler and no mail transport here. What it does do is
 *evaluate* one for real on demand: `evaluate_alert()` runs the watched query through
 the same SQL engine the Statement Execution API uses and compares the first row
 against the threshold. That is what backs `jobs.sql_task.alert`, and it means an
@@ -142,7 +142,7 @@ async def evaluate_alert(alert_id: str, warehouse_id: str) -> AlertEvaluation:
     """Run an alert's query for real and evaluate its condition over the first row.
 
     Raises DatabricksError if the alert, its query, or the warehouse is missing, or
-    if the condition names a column the result does not have — an alert that cannot
+    if the condition names a column the result does not have: an alert that cannot
     be evaluated is an error, not a silent OK.
     """
     from minilake.services import saved_queries, sql_statements

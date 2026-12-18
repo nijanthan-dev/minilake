@@ -2,7 +2,7 @@
 
 Mirrors how LocalStack executes Lambda functions: minilake mounts the host's
 Docker socket (`/var/run/docker.sock`) and, for each job run, spawns a fresh
-*sibling* container from a real Spark image to execute the task — instead of
+*sibling* container from a real Spark image to execute the task, instead of
 running task code in-process. This gives real process isolation per run and
 a real Spark/PySpark runtime for notebook_task / spark_python_task, which is
 what makes minilake's job emulation realistic rather than a fake state machine.
@@ -43,7 +43,7 @@ DEFAULT_TIMEOUT_SECONDS = 600
 #
 # Deliberately held at the Scala 2.12 / Spark 3.5 line. Moving to Delta 4.x means
 # Spark 4 + Scala 2.13, and with it the `catalogManaged` table feature, whose commit
-# log lives partly in the catalog — DuckDB's delta_scan cannot read such a table at
+# log lives partly in the catalog: DuckDB's delta_scan cannot read such a table at
 # all ("Catalog-managed table requires max_catalog_version to be set"). That would
 # break the write-with-Spark/read-with-SQL loop this project is built around.
 DEFAULT_DELTA_PACKAGE = os.environ.get("MINILAKE_DELTA_PACKAGE", "io.delta:delta-spark_2.12:3.2.1")
@@ -131,7 +131,7 @@ def _container_command(spark_command: List[str], packages: List[str], index_urls
 
 def _executor_mode() -> str:
     """`docker` (default, real Spark via sibling container) or `subprocess`
-    (fallback for environments without Docker socket access — no Spark)."""
+    (fallback for environments without Docker socket access, no Spark)."""
     return os.environ.get("MINILAKE_JOB_EXECUTOR", "docker").strip().lower()
 
 
@@ -154,7 +154,7 @@ def _resolve_volume_mount() -> dict:
     files this (server) container has under `settings.data_dir`.
 
     Resolution order:
-    1. `MINILAKE_DOCKER_VOLUME` env var — explicit named volume (set by docker-compose).
+    1. `MINILAKE_DOCKER_VOLUME` env var: explicit named volume (set by docker-compose).
     2. Introspect our own container's mounts, matching Destination == data_dir.
     3. Fallback: bind-mount the host path directly (non-containerized local dev,
        e.g. `uv run minilake` without Docker at all).
@@ -184,7 +184,7 @@ def _resolve_volume_mount() -> dict:
 def _resolve_network() -> Optional[str]:
     """The Docker network to attach the spawned container to, if any.
 
-    A job task can need to reach minilake itself — Spark's Unity Catalog connector
+    A job task can need to reach minilake itself: Spark's Unity Catalog connector
     resolves `catalog.schema.table` by calling minilake's API, so a script using
     `spark.table()` fails with `java.net.ConnectException` from the default bridge, where
     the server's hostname does not resolve.
@@ -229,7 +229,7 @@ def _run_container_sync(
             command=command,
             volumes=volumes,
             environment=env or None,
-            # Joins minilake's own network so a task can call back into the API — Spark's
+            # Joins minilake's own network so a task can call back into the API: Spark's
             # Unity Catalog connector needs that to resolve three-part table names.
             network=_resolve_network(),
             # No working_dir override: the shared data volume is root-owned and the
@@ -348,7 +348,7 @@ def _run_subprocess_sync(
     """Blocking: run the script as a plain local subprocess (no Docker, no Spark).
 
     Fallback for environments where mounting /var/run/docker.sock isn't possible.
-    Still real process execution — real exit code, real stdout/stderr — just
+    Still real process execution (real exit code, real stdout/stderr) just
     without container isolation or a Spark runtime.
     """
     merged_env = {**os.environ, **(env or {})}
@@ -384,7 +384,7 @@ async def run_python_task(
     pypi_packages: Optional[List[str]] = None,
     pypi_index_urls: Optional[List[str]] = None,
 ) -> ExecutionResult:
-    """Run a Python script as a job task — a real Spark container by default,
+    """Run a Python script as a job task: a real Spark container by default,
     or a plain local subprocess if MINILAKE_JOB_EXECUTOR=subprocess.
 
     `script_path` must be a path under `settings.data_dir`.
@@ -415,8 +415,8 @@ async def run_python_task(
 
     spark_image = image or os.environ.get("MINILAKE_SPARK_IMAGE", DEFAULT_SPARK_IMAGE)
     volumes = _resolve_volume_mount()
-    # The script may write to a path that does not exist yet — the documented
-    # PySpark flow saves a Delta table *before* create_table registers it — and
+    # The script may write to a path that does not exist yet (the documented
+    # PySpark flow saves a Delta table *before* create_table registers it) and
     # the Spark container runs as uid 185, which cannot mkdir under a root-owned
     # 0755 data_dir. Open up the root so sibling containers can create subtrees.
     ensure_writable_dir(settings.data_dir)
@@ -498,7 +498,7 @@ def _seed_ivy_cache(ivy_home: Path) -> None:
     though, and the Spark container is a sibling: the only filesystem the two share is the
     data volume, so the cache has to be copied there rather than mounted.
 
-    Copied once per volume, guarded by a marker file. Failure is a warning, not an error —
+    Copied once per volume, guarded by a marker file. Failure is a warning, not an error,
     without the seed, resolution merely falls back to the network, which is what happened
     before the cache was baked in at all.
     """
@@ -539,8 +539,8 @@ def prewarm_spark_image(image: Optional[str] = None) -> None:
     Called once from app startup in a background task so the *first* real job
     run doesn't pay the image-pull cold-start cost. No-op in subprocess mode.
 
-    This is the one thing an image cannot bake in — a Docker image cannot contain another
-    Docker image — so on an offline machine it is the single remaining network call at
+    This is the one thing an image cannot bake in (a Docker image cannot contain another
+    Docker image) so on an offline machine it is the single remaining network call at
     startup. It already fails harmlessly, but `MINILAKE_SPARK_PREWARM=0` skips the attempt
     (and its several-second timeout) outright.
     """

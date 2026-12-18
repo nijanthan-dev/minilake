@@ -1,4 +1,4 @@
-"""Building the MCP server is quiet — no SDK warning reaches the operator's terminal."""
+"""Building the MCP server is quiet, no SDK warning reaches the operator's terminal."""
 
 import warnings
 

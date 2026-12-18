@@ -14,7 +14,7 @@ class CreateTokenRequest(BaseModel):
 
 
 class PublicTokenInfo(BaseModel):
-    """A token's metadata. Never carries the token value — that is returned exactly
+    """A token's metadata. Never carries the token value: that is returned exactly
     once, by create, matching the real API."""
 
     token_id: str

@@ -50,7 +50,7 @@ export function createJob(settings: JobSettings): Promise<{ job_id: number }> {
  * Replace a job's settings.
  *
  * `update` merges and `reset` overwrites; the editor dialog always submits a
- * complete definition, so `reset` is the honest verb — `update` would leave
+ * complete definition, so `reset` is the honest verb: `update` would leave
  * removed tasks behind.
  */
 export function replaceJobSettings(jobId: number, settings: JobSettings): Promise<unknown> {

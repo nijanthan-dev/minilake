@@ -3,7 +3,7 @@
 The `delta` extension is what makes EXTERNAL Delta tables readable (`delta_scan`). It used
 to be downloaded from extensions.duckdb.org on first boot, which made a fresh container
 useless without internet access. The Docker image now bakes it in at build time, and these
-tests assert that through the SQL API — the same path a user's query takes.
+tests assert that through the SQL API: the same path a user's query takes.
 """
 
 import os
@@ -51,7 +51,7 @@ def test_delta_extension_comes_from_the_image_not_a_download(workspace_client: W
     _loaded, _installed, install_path = _delta_extension_row(workspace_client)
 
     assert install_path.startswith(BAKED_EXTENSION_DIR), (
-        f"delta extension loaded from {install_path}, expected it under {BAKED_EXTENSION_DIR} — "
+        f"delta extension loaded from {install_path}, expected it under {BAKED_EXTENSION_DIR}: "
         "it was downloaded at runtime instead of coming from the image"
     )
 

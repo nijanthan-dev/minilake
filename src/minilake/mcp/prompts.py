@@ -1,6 +1,6 @@
 """MCP prompts: task scaffolds that front-load minilake's quirks.
 
-Each one exists because an agent starting cold gets a predictable thing wrong — Spark SQL
+Each one exists because an agent starting cold gets a predictable thing wrong: Spark SQL
 on DuckDB, three-part names in PySpark, or retrying an API that will never work.
 """
 
@@ -18,7 +18,7 @@ Answer this question about {target} in minilake: {question}
 Work in this order:
 1. Read the minilake://sql-dialect resource. It says if this server reads
    DuckDB SQL (the default, not Spark SQL) or Databricks SQL.
-2. Call describe_catalog_tree to see the schemas, tables and column types in one request —
+2. Call describe_catalog_tree to see the schemas, tables and column types in one request:
    do not walk list_schemas/list_tables one by one.
 3. Write the query with an explicit LIMIT and run it with run_sql.
 4. If it fails with a parser or binder error, that is a dialect mismatch, not a broken
@@ -36,7 +36,7 @@ Before writing code, read the minilake://pyspark-guide resource. The two rules t
 whether this works:
 
 - Read and write Delta **by path** (`/data/delta/<catalog>/<schema>/<table>`).
-  `spark.table("catalog.schema.table")` does not work here — Spark cannot resolve
+  `spark.table("catalog.schema.table")` does not work here: Spark cannot resolve
   three-part names against minilake.
 - Touching Delta? Pass `delta=True` **and** set the two Delta session configs from the
   guide's template. Missing either one fails, with different errors.
@@ -44,11 +44,11 @@ whether this works:
   global.
 
 Then:
-1. Call run_python_script with the complete script. Print the results you care about —
+1. Call run_python_script with the complete script. Print the results you care about:
    stdout is captured and returned to you.
 2. If you wrote a Delta table and want to query it with SQL afterwards, register it once
    with create_table (table_type="EXTERNAL", data_source_format="DELTA", same
-   storage_location) — or in one step with `CREATE TABLE ... USING DELTA LOCATION '<path>'`
+   storage_location), or in one step with `CREATE TABLE ... USING DELTA LOCATION '<path>'`
    through run_sql. Then read it by three-part name.
 3. On failure, read the returned logs and error before changing approach. Allow a generous
    timeout_seconds on the first run: it pays the Spark image pull."""
@@ -63,12 +63,12 @@ Explain this error from minilake and say what to do about it:
 
 Classify it first, because the three cases need opposite responses:
 
-- **NOT_IMPLEMENTED** — the API is deliberately not emulated. Retrying and rephrasing will
+- **NOT_IMPLEMENTED**: the API is deliberately not emulated. Retrying and rephrasing will
   never work. Check the minilake://capabilities resource and find a different route to the
   goal, or report that it is out of scope.
-- **DuckDB parser/binder error** — a Spark SQL construct that minilake does not translate.
+- **DuckDB parser/binder error**: a Spark SQL construct that minilake does not translate.
   Check minilake://sql-dialect and rewrite it in the dialect of this server.
-- **Spark cannot resolve a table name** — the script used a three-part name. Rewrite it to
+- **Spark cannot resolve a table name**: the script used a three-part name. Rewrite it to
   read/write by path; see minilake://pyspark-guide.
 
 Anything else may be a genuine bug: say so plainly rather than working around it."""
@@ -80,7 +80,7 @@ Anything else may be a genuine bug: say so plainly rather than working around it
 Set up a clean minilake environment for this scenario: {scenario}
 
 1. Call setup_fixture with a catalog name for the scenario (pass reset=true only if losing
-   existing state is acceptable — it is destructive).
+   existing state is acceptable: it is destructive).
 2. Create and populate the tables with seed_table, which handles catalog, schema, table and
    inserts in one call per table.
 3. Verify with run_sql (a COUNT(*) per table) and report the qualified names you created so

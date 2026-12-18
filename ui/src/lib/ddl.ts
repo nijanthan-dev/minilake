@@ -30,7 +30,7 @@ export function generateCreateTable(table: Table): string {
 
   const lines = [`CREATE TABLE ${name} (`, body, ")"];
 
-  // EXTERNAL tables are only meaningful with their format and location — that is
+  // EXTERNAL tables are only meaningful with their format and location: that is
   // what makes the generated DDL round-trip through minilake's Delta path.
   if (table.table_type === "EXTERNAL") {
     if (table.data_source_format) lines.push(`USING ${table.data_source_format}`);

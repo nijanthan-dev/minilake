@@ -137,7 +137,7 @@ export default function WarehousesPage() {
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground">
-                  Recorded as metadata — minilake runs every warehouse on the same DuckDB engine.
+                  Recorded as metadata: minilake runs every warehouse on the same DuckDB engine.
                 </p>
               </div>
             </div>
@@ -194,7 +194,7 @@ export default function WarehousesPage() {
                     </TableCell>
                     <TableCell className="text-xs">{warehouse.cluster_size}</TableCell>
                     <TableCell className="text-xs tabular-nums">
-                      {warehouse.created_at ? new Date(warehouse.created_at).toLocaleString() : "—"}
+                      {warehouse.created_at ? new Date(warehouse.created_at).toLocaleString() : "-"}
                     </TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-1">

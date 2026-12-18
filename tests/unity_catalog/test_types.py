@@ -47,7 +47,7 @@ def _create(workspace_client, cat, schema, columns):
         ("ARRAY<INT>", "ARRAY"),
         ("MAP<STRING,INT>", "MAP"),
         ("STRUCT<a:INT,b:STRING>", "STRUCT"),
-        # DuckDB spellings must keep working — they are what the existing suite uses.
+        # DuckDB spellings must keep working: they are what the existing suite uses.
         ("INTEGER", "INT"),
         ("VARCHAR", "STRING"),
     ],

@@ -1,4 +1,4 @@
-"""Files API endpoints — real file-backed storage (modern DBFS alternative).
+"""Files API endpoints: real file-backed storage (modern DBFS alternative).
 
 Ordinary paths share DBFS's on-disk root; `/Volumes/...` paths resolve to their
 Unity Catalog volume directory. Unlike DBFS's JSON+base64 shape, this API moves

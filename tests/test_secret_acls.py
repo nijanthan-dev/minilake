@@ -2,7 +2,7 @@
 
 Driven through `w.secrets.put_acl / get_acl / list_acls / delete_acl`.
 
-These ACLs are recorded but never enforced — minilake has one user and no
+These ACLs are recorded but never enforced: minilake has one user and no
 authentication, so there is nobody for an ACL to exclude (see the Permissions caveat
 in `FEATURES.md`). What matters, and what is tested here, is that they round-trip
 faithfully: Terraform's `databricks_secret_acl` reads back what it wrote and reports

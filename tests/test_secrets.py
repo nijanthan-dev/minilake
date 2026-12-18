@@ -1,4 +1,4 @@
-"""Secrets endpoints tests — real CRUD; values never readable via the API
+"""Secrets endpoints tests: real CRUD; values never readable via the API
 (matches real Databricks: dbutils.secrets.get() only, not direct API calls)."""
 
 from uuid import uuid4
@@ -51,7 +51,7 @@ def test_secrets_delete_secret_and_scope(workspace_client: WorkspaceClient):
 @pytest.mark.error
 def test_secrets_get_secret_always_rejected(workspace_client: WorkspaceClient):
     """Test: get_secret (direct API call) is always rejected, matching real
-    Databricks — secrets are only readable via dbutils inside a running job."""
+    Databricks: secrets are only readable via dbutils inside a running job."""
     scope = f"scope_{uuid4().hex[:8]}"
     workspace_client.secrets.create_scope(scope=scope)
     workspace_client.secrets.put_secret(scope=scope, key="k", string_value="v")

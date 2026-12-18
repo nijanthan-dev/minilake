@@ -12,7 +12,7 @@ class CreateClusterRequest(BaseModel):
 
     `policy_id` and `instance_pool_id` are the exception: those name resources
     minilake now really has, so they are kept, validated on create, and reported
-    back — otherwise a cluster would silently forget the policy it was created
+    back: otherwise a cluster would silently forget the policy it was created
     with and Terraform would see permanent drift."""
 
     model_config = ConfigDict(extra="ignore")
@@ -38,7 +38,7 @@ class EditClusterRequest(CreateClusterRequest):
 
 class UpdateClusterRequest(BaseModel):
     """Partial edit. Unlike `edit`, only the fields named in `update_mask` are
-    applied — which is what makes it safe to change one setting without resending
+    applied, which is what makes it safe to change one setting without resending
     (and thereby blanking) the rest of the spec."""
 
     cluster_id: str

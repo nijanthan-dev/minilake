@@ -63,7 +63,7 @@ async def test_describe_catalog_tree_returns_columns_in_one_call(mcp):
 
 
 async def test_seed_table_creates_hierarchy_and_inserts(mcp):
-    """seed_table creates catalog, schema and table, then inserts — one call."""
+    """seed_table creates catalog, schema and table, then inserts: one call."""
     result = await mcp.call(
         "seed_table",
         {

@@ -108,7 +108,7 @@ export default function SecretsPage() {
     <WorkspaceShell title="Secrets">
       {/* Stated up front, because a UI that lists keys invites the question. */}
       <p className="shrink-0 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-        Values are never readable through the API — only keys and timestamps. Jobs resolve
+        Values are never readable through the API, only keys and timestamps. Jobs resolve
         them at run time via <span className="font-mono">{"{{secrets/scope/key}}"}</span> in a
         task&apos;s <span className="font-mono">spark_env_vars</span>.
       </p>
@@ -224,7 +224,7 @@ export default function SecretsPage() {
                           <TableCell className="text-xs tabular-nums">
                             {secret.last_updated_timestamp
                               ? new Date(secret.last_updated_timestamp).toLocaleString()
-                              : "—"}
+                              : "-"}
                           </TableCell>
                           <TableCell>
                             <div className="flex justify-end gap-1">
@@ -289,7 +289,7 @@ export default function SecretsPage() {
           <DialogHeader>
             <DialogTitle>{editingSecret?.key ? "Replace secret" : "New secret"}</DialogTitle>
             <DialogDescription>
-              The value is write-only — it cannot be read back here or through the API.
+              The value is write-only: it cannot be read back here or through the API.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">

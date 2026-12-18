@@ -36,7 +36,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         Supported task types execute for real: `notebook_task`, `spark_python_task` (both
         via spark-submit in a sibling Spark container) and `sql_task.file`. Other types
         (`dbt_task`, `pipeline_task`, `sql_task.query`) are reported SKIPPED, not faked.
-        `depends_on` and `run_if` are honoured — independent branches run in parallel.
+        `depends_on` and `run_if` are honoured: independent branches run in parallel.
 
         For the common "just run this PySpark code" case, use run_python_script instead.
 
@@ -69,7 +69,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
     ) -> dict[str, Any]:
         """Trigger a job run and return its run_id immediately.
 
-        The run executes asynchronously — poll get_run until life_cycle_state is TERMINATED,
+        The run executes asynchronously: poll get_run until life_cycle_state is TERMINATED,
         then call get_run_output for stdout/stderr. run_python_script does that loop for you.
         """
         return await client.post(
@@ -127,8 +127,8 @@ def register(mcp: Any, client: MinilakeClient) -> None:
            run_sql by three-part name, register it once with create_table using
            table_type="EXTERNAL", data_source_format="DELTA" and that same
            storage_location.
-           `spark.table("cat.sch.tbl")` works too — minilake serves the Unity Catalog
-           protocol — but needs `packages=["io.unitycatalog:unitycatalog-spark_2.12:0.2.1"]`
+           `spark.table("cat.sch.tbl")` works too (minilake serves the Unity Catalog
+           protocol) but needs `packages=["io.unitycatalog:unitycatalog-spark_2.12:0.2.1"]`
            plus the catalog configs, and only sees EXTERNAL Delta tables. The full recipe
            is in minilake://pyspark-guide.
         2. **Set delta=True for anything touching Delta.** The base Spark image ships no
@@ -220,7 +220,7 @@ def _shape_logs(logs: Optional[str]) -> dict[str, Any]:
     """Cut job logs down to what the caller actually wants to read.
 
     `spark-submit` buries the script's stdout in tens of thousands of INFO lines and, on
-    the first Delta run, the whole Ivy dependency resolution — a 15-line PySpark script
+    the first Delta run, the whole Ivy dependency resolution: a 15-line PySpark script
     routinely produces >150k characters, enough to exhaust an agent's context by itself.
 
     Spark's own logging is dropped; everything unrecognised is kept, which is precisely
@@ -278,7 +278,7 @@ async def _wait_for_run(client: MinilakeClient, run_id: int, timeout_seconds: in
         if time.monotonic() >= deadline:
             raise ToolError(
                 f"Run {run_id} did not finish within {timeout_seconds}s "
-                f"(last state: {life_cycle}). It may still be running — poll get_run, "
+                f"(last state: {life_cycle}). It may still be running: poll get_run, "
                 "or retry with a larger timeout_seconds. The first run also pays the "
                 "Spark image pull."
             )
@@ -291,7 +291,7 @@ def _require_docker_executor() -> None:
     """Fail with an actionable message when PySpark cannot possibly work.
 
     The subprocess executor runs the script with the plain interpreter inside the minilake
-    container, which has no pyspark installed — so a PySpark script dies on import with a
+    container, which has no pyspark installed, so a PySpark script dies on import with a
     message that points nowhere near the real cause.
     """
     mode = os.environ.get("MINILAKE_JOB_EXECUTOR", "docker").strip().lower()

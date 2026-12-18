@@ -6,7 +6,7 @@ services:
     container_name: minilake
     ports:
       - "8000:8000"  # HTTP
-      # HTTPS — uncomment together with MINILAKE_TLS below to serve TLS natively
+      # HTTPS: uncomment together with MINILAKE_TLS below to serve TLS natively
       # (stop any proxy already holding :8443, e.g. caddy, first).
       # - "8443:8443"
     environment:
@@ -25,7 +25,7 @@ services:
       # default: the tools execute SQL and spawn Docker containers, and minilake has no
       # auth, so enabling it on a published port is close to handing out shell access.
       # MINILAKE_MCP: "1"
-      # Host-header allowlist for the MCP endpoint. Empty (default) disables the check —
+      # Host-header allowlist for the MCP endpoint. Empty (default) disables the check:
       # right for a local emulator. Set it when reaching minilake under another hostname
       # and you do want the check, e.g. "minilake,localhost".
       # MINILAKE_MCP_ALLOWED_HOSTS: ""
@@ -47,7 +47,7 @@ services:
       start_period: 10s
 
   # Optional: real JupyterLab + PySpark + Delta Lake, sharing minilake's data
-  # volume. Not started by default — `docker compose --profile notebook up`.
+  # volume. Not started by default: `docker compose --profile notebook up`.
   jupyter:
     build:
       context: .

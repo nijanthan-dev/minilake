@@ -1,4 +1,4 @@
-"""Clusters endpoints tests — real state-machine CRUD, using the real SDK
+"""Clusters endpoints tests: real state-machine CRUD, using the real SDK
 as source of truth (databricks-sdk's Wait helper actually polls GET /get
 until RUNNING/TERMINATED, exercising real polling logic against minilake's
 timed state transitions, not an instant canned response)."""

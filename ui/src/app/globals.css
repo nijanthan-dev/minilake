@@ -88,7 +88,7 @@
    * chart caps rather than generating a ninth hue that no colorblind reader
    * could separate from an existing one. Both modes are validated as a set
    * (adjacent-pair CVD and normal-vision separation, lightness band, chroma
-   * floor, contrast) — three light steps sit under 3:1 on this surface, which
+   * floor, contrast): three light steps sit under 3:1 on this surface, which
    * is why the chart always ships a legend and the Results table beside it. */
   --viz-series-1: #2a78d6;
   --viz-series-2: #eb6834;
@@ -133,7 +133,7 @@
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
 
-  /* The same eight hues, re-stepped for the dark surface — not an automatic
+  /* The same eight hues, re-stepped for the dark surface, not an automatic
    * flip of the light values, which would fall out of the dark lightness band. */
   --viz-series-1: #3987e5;
   --viz-series-2: #d95926;

@@ -40,7 +40,7 @@ export default function CatalogPage() {
   }
 
   function drop(target: DropTarget) {
-    // The detail pane holds a snapshot, not a query — dropping the table it shows
+    // The detail pane holds a snapshot, not a query: dropping the table it shows
     // would otherwise leave its schema on screen with nothing behind it.
     if (selected && target.kind === "table") {
       const fullName = `${selected.catalog_name}.${selected.schema_name}.${selected.name}`;
@@ -115,7 +115,7 @@ function Property({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="space-y-1">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="text-sm break-all">{value ?? "—"}</dd>
+      <dd className="text-sm break-all">{value ?? "-"}</dd>
     </div>
   );
 }
@@ -172,12 +172,12 @@ function TableDetails({
       <dl className="grid grid-cols-2 gap-4 border-b px-4 py-4 sm:grid-cols-3 lg:grid-cols-4">
         <Property label="Catalog" value={table.catalog_name} />
         <Property label="Schema" value={table.schema_name} />
-        <Property label="Columns" value={table.columns?.length ?? "—"} />
-        <Property label="Storage location" value={table.storage_location ?? "—"} />
-        <Property label="Comment" value={table.comment ?? "—"} />
+        <Property label="Columns" value={table.columns?.length ?? "-"} />
+        <Property label="Storage location" value={table.storage_location ?? "-"} />
+        <Property label="Comment" value={table.comment ?? "-"} />
         <Property
           label="Created"
-          value={table.created_at ? new Date(table.created_at).toLocaleString() : "—"}
+          value={table.created_at ? new Date(table.created_at).toLocaleString() : "-"}
         />
       </dl>
 
@@ -205,9 +205,9 @@ function TableDetails({
                   {column.position ?? index}
                 </TableCell>
                 <TableCell className="font-medium">{column.name}</TableCell>
-                <TableCell className="font-mono text-xs">{column.type_text ?? column.type_name ?? "—"}</TableCell>
+                <TableCell className="font-mono text-xs">{column.type_text ?? column.type_name ?? "-"}</TableCell>
                 <TableCell className="text-xs">{column.nullable === false ? "NOT NULL" : "YES"}</TableCell>
-                <TableCell className="text-xs text-muted-foreground">{column.comment ?? "—"}</TableCell>
+                <TableCell className="text-xs text-muted-foreground">{column.comment ?? "-"}</TableCell>
               </TableRow>
             ))
           )}

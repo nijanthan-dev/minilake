@@ -13,8 +13,8 @@ import { useWorkspaceStore } from "@/stores/workspace";
 /**
  * Run the SQL of one editor tab and store the outcome against that tab.
  *
- * minilake executes statements synchronously — there is no PENDING/RUNNING to
- * poll for — so "running" here is the lifetime of a single HTTP request, and
+ * minilake executes statements synchronously: there is no PENDING/RUNNING to
+ * poll for, so "running" here is the lifetime of a single HTTP request, and
  * cancelling means aborting that request and telling the server about it.
  */
 export function useQueryExecution() {

@@ -23,11 +23,23 @@ this file records what changed between releases.
 ### Changed
 
 - The ID of a new user, group or service principal is a number of 16 digits, as on Databricks.
+- **Less work for each request and each update.** The routes of the account API come last, so most
+  requests find their route sooner. A large `INSERT ... VALUES` in Databricks SQL mode skips the
+  parser. sqlglot loads only in that mode. In the image, the Python packages are a layer of their
+  own that stays the same between releases, and the build installs them with uv.
+- In Databricks SQL mode, `CAST` of text to an integer accepts only a whole number. `'1.9'` is an
+  error, as on Databricks, and was rounded to 2 before.
 
 ### Fixed
 
 - The documentation no longer says that this project adds AWS PrivateLink networking. It stores
   the Databricks records for it and makes no network.
+- Databricks SQL: `CAST` of a large `DECIMAL` to `BIGINT` keeps every digit, `TRY_CAST` of a text
+  column gives NULL in place of an error, and `pmod`, `find_in_set`, `array_except` and
+  `arrays_overlap` follow the Spark rules for NULL and negative numbers.
+- A SQL function that the Unity Catalog API creates is translated in Databricks SQL mode, like
+  `CREATE FUNCTION`.
+- `workspace_url` is never an account console when `MINILAKE_ACCOUNT_HOSTS` has a name with a port.
 
 ## [1.10.1] - 2026-12-18
 

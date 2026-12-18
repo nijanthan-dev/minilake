@@ -27,7 +27,7 @@ def _wait_healthy(proc: subprocess.Popen, url: str, timeout: float = 60.0) -> No
     Checking `proc.poll()` matters: without it a crashed server is indistinguishable from a
     slow one, and the test reports a timeout while the actual traceback sits unread in a
     pipe. CI is also several times slower to start than a laptop, hence the generous
-    timeout — this waits on a real process spawn, not a request.
+    timeout: this waits on a real process spawn, not a request.
     """
     deadline = time.time() + timeout
     last_error = None

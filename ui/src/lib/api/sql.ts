@@ -13,7 +13,7 @@ export interface ExecuteOptions {
  * Execute a statement.
  *
  * INLINE + JSON_ARRAY is the only combination minilake serves inline, and it
- * returns the whole result set in `data_array` — there is no follow-up chunk
+ * returns the whole result set in `data_array`: there is no follow-up chunk
  * fetch to do for display.
  */
 export function executeStatement({

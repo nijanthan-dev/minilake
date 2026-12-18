@@ -125,7 +125,7 @@ export default function ClustersPage() {
 
       {/* Said plainly, because the state machine is convincing enough to mislead. */}
       <p className="shrink-0 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-        Clusters are a state machine only — they run no Spark. Jobs execute in their own
+        Clusters are a state machine only: they run no Spark. Jobs execute in their own
         containers, and SQL runs on warehouses.
       </p>
 
@@ -160,7 +160,7 @@ export default function ClustersPage() {
                   const terminated = cluster.state === "TERMINATED";
                   return (
                     <TableRow key={cluster.cluster_id}>
-                      <TableCell>{cluster.cluster_name ?? "—"}</TableCell>
+                      <TableCell>{cluster.cluster_name ?? "-"}</TableCell>
                       <TableCell className="font-mono text-xs">{cluster.cluster_id}</TableCell>
                       <TableCell>
                         <Badge variant={stateVariant(cluster.state)}>{cluster.state}</Badge>

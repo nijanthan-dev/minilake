@@ -6,7 +6,7 @@
 The policy `definition` is stored and returned verbatim but **never enforced**:
 minilake's clusters are a state machine with no real compute (see the Clusters scope
 cut in `FEATURES.md`), so there is no provisioning decision for a policy to
-constrain. What this unblocks is resolution — a bundle or Terraform config that
+constrain. What this unblocks is resolution: a bundle or Terraform config that
 names a `policy_id` can now find it, where before the whole group 501'd and
 `bundle validate` stopped there.
 
@@ -55,7 +55,7 @@ def _validate_definition(definition: Optional[str]) -> None:
     """A policy definition is a JSON document. Reject a malformed one loudly.
 
     The real API does the same, and it is the single most common mistake when hand
-    writing one — catching it here is the difference between a clear error and a
+    writing one: catching it here is the difference between a clear error and a
     policy that silently never matches.
     """
     if definition is None:

@@ -16,7 +16,7 @@ export function getWorkspaceStatus(path: string): Promise<WorkspaceObject> {
  * Read a workspace object's content.
  *
  * `export` returns base64 regardless of what the bytes are, and always reports
- * `file_type: "py"` — so the caller decides how to render, not the server.
+ * `file_type: "py"`, so the caller decides how to render, not the server.
  * Decoding via `escape`/`decodeURIComponent` would mangle UTF-8; TextDecoder
  * does not.
  */

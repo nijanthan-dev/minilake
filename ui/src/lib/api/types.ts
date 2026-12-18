@@ -213,7 +213,7 @@ export interface RunTask {
   end_time?: number | null;
 }
 
-/** `runs/get` — the same run as `runs/list`, plus its per-task breakdown. */
+/** `runs/get`: the same run as `runs/list`, plus its per-task breakdown. */
 export interface JobRunDetail extends JobRun {
   tasks?: RunTask[] | null;
 }
@@ -245,7 +245,7 @@ export interface SecretMetadata {
   last_updated_timestamp?: number | null;
 }
 
-/** `GET /preview/scim/v2/Me` — the single fake user every service reports. */
+/** `GET /preview/scim/v2/Me`: the single fake user every service reports. */
 export interface CurrentUser {
   id?: string | null;
   userName?: string | null;

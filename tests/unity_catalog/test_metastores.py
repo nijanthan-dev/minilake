@@ -3,7 +3,7 @@
 Driven through `w.metastores.*`. There is exactly one, synthetic metastore here.
 
 `current()` is the reason this exists at all: several clients call it during setup,
-and before it was implemented they hit the 501 catch-all and stopped there — never
+and before it was implemented they hit the 501 catch-all and stopped there, never
 reaching the catalogs and tables that work perfectly well.
 """
 

@@ -5,7 +5,7 @@ over a socket. Three reasons this beats calling the service functions directly:
 
 - no port to know and no network hop;
 - every request passes through `errors.install_exception_handlers`, so tools see exactly
-  the `{"error_code", "message"}` bodies a real `databricks-sdk` client would — no
+  the `{"error_code", "message"}` bodies a real `databricks-sdk` client would, no
   reimplemented validation;
 - swapping the transport for `httpx.AsyncClient(base_url=...)` is all a future stdio
   variant needs, without touching a single tool.
@@ -31,7 +31,7 @@ class MinilakeClient:
     """Async HTTP client bound to a live minilake FastAPI app.
 
     Non-2xx responses are translated into `ToolError`, which the MCP SDK surfaces to the
-    model as a readable tool error (`is_error=True`) rather than a protocol failure — the
+    model as a readable tool error (`is_error=True`) rather than a protocol failure: the
     model can then correct itself and retry.
     """
 

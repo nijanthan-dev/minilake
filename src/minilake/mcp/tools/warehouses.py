@@ -13,7 +13,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         """Create a SQL warehouse.
 
         Each warehouse gets its own DuckDB connection. `cluster_size` is recorded but has
-        no effect on performance — there is no real compute to size. You usually do not
+        no effect on performance: there is no real compute to size. You usually do not
         need this: run_sql provisions a shared warehouse on its own.
         """
         return await client.post(_PREFIX, json={"name": name, "cluster_size": cluster_size})
@@ -32,7 +32,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
     async def start_warehouse(warehouse_id: str) -> dict[str, Any]:
         """Mark a warehouse RUNNING.
 
-        State flag only — statements execute regardless of warehouse state, so this exists
+        State flag only: statements execute regardless of warehouse state, so this exists
         for parity with client code that waits for RUNNING.
         """
         return await client.post(f"{_PREFIX}/{warehouse_id}/start")

@@ -1,6 +1,6 @@
-"""Permissions endpoints tests — real in-memory CRUD with a single-user
+"""Permissions endpoints tests: real in-memory CRUD with a single-user
 "allow-all" default (this is a local single-dev tool: there's only ever one
-real user, so access control itself is intentionally not enforced — see
+real user, so access control itself is intentionally not enforced, see
 FEATURES.md). set/update are still real: whatever ACL is written is read
 back exactly, so Terraform `databricks_permissions` plans succeed locally."""
 

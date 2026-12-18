@@ -4,13 +4,13 @@
 
 **minilake** is a local Databricks API emulator backed by DuckDB for real SQL execution. This document details all implemented features, APIs, and their current status.
 
-**Coverage:** 267 of the 1168 endpoints the `databricks-sdk` calls (22.9%), or ~47% of
+**Coverage:** 464 of the 1187 endpoints the `databricks-sdk` calls (39.1%), or ~56% of
 the *reachable* surface, once the blocks this project deliberately skips are excluded. Measured, see
 [docs/CLI_COVERAGE.md](docs/CLI_COVERAGE.md) for the generated map and
 [docs/EMULATION_ROADMAP.md](docs/EMULATION_ROADMAP.md) for what to build next.
 
-**Latest Update:** 2026-09-15
-**Version:** 1.8.0, see [CHANGELOG.md](CHANGELOG.md) for what changed between releases
+**Latest Update:** 2026-12-18
+**Version:** see [CHANGELOG.md](CHANGELOG.md) for what changed between releases
 **Project Status:** Core SQL + UC (per-catalog isolation) + Jobs (real DAG scheduling) + Workspace + DBFS + Files + Secrets + Clusters + Permissions + real Spark/Delta execution all working and tested; `MINILAKE_PERSIST` is now actually wired in. See [Known Limitations](#known-limitations) for what's intentionally not built (this is a single-dev local tool, not a multi-tenant server)
 
 ---

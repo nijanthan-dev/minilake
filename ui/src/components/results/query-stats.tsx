@@ -4,13 +4,13 @@ import { Badge } from "@/components/ui/badge";
 import type { TabResult } from "@/stores/editor-tabs";
 
 function formatDuration(ms?: number): string {
-  if (ms === undefined) return "—";
+  if (ms === undefined) return "-";
   if (ms < 1000) return `${ms} ms`;
   return `${(ms / 1000).toFixed(2)} s`;
 }
 
 function formatTimestamp(ms?: number | null): string {
-  if (!ms) return "—";
+  if (!ms) return "-";
   return new Date(ms).toLocaleString();
 }
 
@@ -40,12 +40,12 @@ export function QueryStats({ result }: { result: TabResult }) {
         {/* Measured client-side: it includes the round trip, which is what the
             user actually waited for, unlike the server's execution window. */}
         <Stat label="Elapsed" value={formatDuration(result.elapsedMs)} />
-        <Stat label="Rows" value={response?.manifest?.total_row_count ?? response?.result?.row_count ?? "—"} />
-        <Stat label="Columns" value={response?.manifest?.schema?.column_count ?? "—"} />
-        <Stat label="Statement ID" value={response?.statement_id ?? "—"} mono />
+        <Stat label="Rows" value={response?.manifest?.total_row_count ?? response?.result?.row_count ?? "-"} />
+        <Stat label="Columns" value={response?.manifest?.schema?.column_count ?? "-"} />
+        <Stat label="Statement ID" value={response?.statement_id ?? "-"} mono />
         <Stat label="Started" value={formatTimestamp(response?.started_at)} />
         <Stat label="Ended" value={formatTimestamp(response?.ended_at)} />
-        <Stat label="Format" value={response?.manifest?.format ?? "—"} />
+        <Stat label="Format" value={response?.manifest?.format ?? "-"} />
       </dl>
 
       {result.executedSql ? (

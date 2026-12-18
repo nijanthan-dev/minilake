@@ -90,7 +90,7 @@ export function EditorToolbar({ tab, isRunning, onRun, onCancel, onExplain }: Ed
               </Button>
             }
           />
-          <TooltipContent>Ctrl/Cmd + Enter — runs the selection if there is one</TooltipContent>
+          <TooltipContent>Ctrl/Cmd + Enter: runs the selection if there is one</TooltipContent>
         </Tooltip>
       )}
 
@@ -113,7 +113,7 @@ export function EditorToolbar({ tab, isRunning, onRun, onCancel, onExplain }: Ed
 
       <Separator orientation="vertical" className="mx-1 h-5" />
 
-      {/* `items` maps each value to its label — without it Base UI's <SelectValue>
+      {/* `items` maps each value to its label, without it Base UI's <SelectValue>
           renders the raw value, so the "no selection" sentinel leaks into the UI. */}
       <Select
         value={catalog ?? NONE}

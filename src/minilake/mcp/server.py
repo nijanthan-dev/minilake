@@ -1,6 +1,6 @@
 """Builds the minilake MCP server and mounts it into the FastAPI app.
 
-SDK-version-specific names are deliberately confined to this module and `client.py` —
+SDK-version-specific names are deliberately confined to this module and `client.py`:
 everything under `tools/` only ever touches `@mcp.tool()` and `MinilakeClient`. That keeps
 the eventual migration to the `mcp` 2.x line (where `FastMCP` becomes `MCPServer` and
 `mcp.server.fastmcp` is gone) a two-file change.
@@ -39,7 +39,7 @@ rest return NOT_IMPLEMENTED and no amount of retrying will change that.
 
 # Tool modules, keyed by the service they depend on. A module is registered only when its
 # service is enabled, mirroring how `services.get_enabled_routers()` honours
-# MINILAKE_SERVICES — otherwise the tools would point at routes that return 404.
+# MINILAKE_SERVICES: otherwise the tools would point at routes that return 404.
 # `admin` and the composite tools have no single owning service and always register.
 _TOOL_MODULES: dict[str, str] = {
     "sql_statements": "minilake.mcp.tools.sql",
@@ -79,8 +79,8 @@ def build_mcp_server(app: FastAPI) -> tuple["FastMCP", "MinilakeClient"]:
     # which is defined further down the same module and so is still unresolved when the
     # model is built. pydantic-settings >= 2.15 warns about that on every instantiation
     # (`IncompleteFieldDefinitionWarning`), which lands in the user's terminal on startup.
-    # Rebuilding here — after the module is fully imported, which is exactly what the
-    # warning asks for — resolves the reference. Harmless if a future SDK does it itself.
+    # Rebuilding here (after the module is fully imported, which is exactly what the
+    # warning asks for) resolves the reference. Harmless if a future SDK does it itself.
     Settings.model_rebuild()
 
     client = MinilakeClient(app)
@@ -118,7 +118,7 @@ def _transport_security(settings_cls: type) -> object:
     """Configure the MCP endpoint's Host-header check.
 
     FastMCP auto-arms DNS-rebinding protection with a loopback-only allowlist whenever its
-    `host` setting is localhost — which is the default. Any client reaching minilake under
+    `host` setting is localhost, which is the default. Any client reaching minilake under
     another hostname (the Docker test stack uses `minilake-test-server:8000`) would then
     get `421 Invalid Host header` before any tool ran, surfaced to the client as an opaque
     error. So the setting is always explicit here, never left to the default.
@@ -154,7 +154,7 @@ def mount_mcp(app: FastAPI) -> Optional[tuple[object, object]]:
         return None
 
     # streamable_http_app() also lazily creates the session manager, which the app's
-    # lifespan needs — so this call has to happen before startup, not on first request.
+    # lifespan needs, so this call has to happen before startup, not on first request.
     app.mount("/", mcp.streamable_http_app())
     logger.info(f"MCP server mounted at {settings.mcp_path}")
     return mcp, client

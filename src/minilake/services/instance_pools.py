@@ -4,7 +4,7 @@
 `databricks_instance_pool` talk to these routes.
 
 Nothing is ever provisioned: a pool is a record whose `stats` are permanently zero,
-for the same reason clusters are a state machine — there is no cloud behind this and
+for the same reason clusters are a state machine: there is no cloud behind this and
 no instances to keep warm. Pools exist here so that a cluster spec naming an
 `instance_pool_id` resolves, and so that infrastructure code that creates a pool as a
 setup step gets past it.

@@ -1,4 +1,4 @@
-"""Workspace endpoints tests — real file-backed notebook storage."""
+"""Workspace endpoints tests: real file-backed notebook storage."""
 
 import base64
 

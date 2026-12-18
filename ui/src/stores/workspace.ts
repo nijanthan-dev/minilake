@@ -7,7 +7,7 @@ import { persist } from "zustand/middleware";
  * Workspace-wide selections and editor preferences.
  *
  * Persisted to localStorage because these are per-browser preferences, not
- * server state — unlike query history and saved queries, which live in minilake
+ * server state: unlike query history and saved queries, which live in minilake
  * so they survive a different browser or machine.
  */
 interface WorkspaceState {

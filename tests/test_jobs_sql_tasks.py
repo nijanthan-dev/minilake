@@ -1,8 +1,8 @@
 """End-to-end tests for `sql_task.query` and `sql_task.alert` in Jobs.
 
 Both used to be SKIPPED ("no Queries API"). They now run against minilake's own SQL
-engine, so these tests assert on real query results — the row count a task computed,
-and whether an alert's threshold was actually crossed — rather than on task metadata.
+engine, so these tests assert on real query results (the row count a task computed,
+and whether an alert's threshold was actually crossed) rather than on task metadata.
 
 No container is spawned for a sql_task, so these are fast despite being end-to-end.
 """
@@ -232,7 +232,7 @@ def test_sql_task_alert_uses_saved_query_namespace(
 @pytest.mark.serial
 @pytest.mark.workflow
 def test_sql_task_alert_stays_ok_below_threshold(workspace_client: WorkspaceClient, warehouse: str, seeded_query: str):
-    """The same alert with `n > 10` must not fire — the condition is really evaluated."""
+    """The same alert with `n > 10` must not fire: the condition is really evaluated."""
     alert_id = _alert(workspace_client, seeded_query, "under", ComparisonOperator.GREATER_THAN, 10)
 
     job = workspace_client.jobs.create(

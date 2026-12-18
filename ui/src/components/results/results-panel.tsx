@@ -23,7 +23,7 @@ export function ResultsPanel({ result }: { result: TabResult | undefined }) {
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState("results");
 
-  // The schema lives in the manifest — the real API's home for it. `result.columns`
+  // The schema lives in the manifest: the real API's home for it. `result.columns`
   // is minilake's own addition and only a fallback for older responses.
   const columns: ColumnInfo[] = useMemo(
     () => result?.response?.manifest?.schema?.columns ?? result?.response?.result?.columns ?? [],

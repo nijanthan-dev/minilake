@@ -38,7 +38,7 @@ class UpdateCredentialRequest(BaseModel):
 
 class CredentialInfo(BaseModel):
     """A stored git credential. The token itself is never returned, matching the real
-    API — only the metadata around it."""
+    API, only the metadata around it."""
 
     credential_id: int
     git_provider: Optional[str] = None
@@ -108,7 +108,7 @@ class UpdateGlobalInitScriptRequest(BaseModel):
 
 class GlobalInitScriptDetails(BaseModel):
     """Script metadata. `script` (the base64 body) is returned only by `get`, as in the
-    real API — `list` omits it."""
+    real API: `list` omits it."""
 
     script_id: str
     name: Optional[str] = None

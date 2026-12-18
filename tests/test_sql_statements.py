@@ -759,7 +759,7 @@ def test_external_links_json_array_real_fetch(workspace_client: WorkspaceClient)
     link = result.result.external_links[0]
     assert link.row_count == 2
 
-    # Real HTTP fetch of the link — exactly what a real client does for
+    # Real HTTP fetch of the link: exactly what a real client does for
     # Databricks' presigned cloud storage URLs, just pointed at minilake itself.
     resp = requests.get(link.external_link)
     assert resp.status_code == 200

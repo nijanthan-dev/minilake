@@ -9,7 +9,7 @@ import { catalogKeys } from "@/hooks/use-catalog-tree";
  * DuckDB keyword list for completion.
  *
  * minilake executes SQL on DuckDB, not on Spark SQL, and the difference shows
- * up in exactly the places an engineer reaches for completion — QUALIFY, EXCLUDE,
+ * up in exactly the places an engineer reaches for completion: QUALIFY, EXCLUDE,
  * REPLACE, list/struct syntax. Suggesting Spark-only keywords here would produce
  * statements the server rejects.
  */

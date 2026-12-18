@@ -5,7 +5,7 @@ const KEY = "minilake.editor-tabs";
 type Store = typeof import("../editor-tabs").useEditorTabsStore;
 
 /**
- * The store is created — and `persist` reads storage — at module load, so every
+ * The store is created (and `persist` reads storage) at module load, so every
  * case installs its own `window.localStorage` first and imports afterwards.
  */
 async function loadStore(localStorage: unknown): Promise<Store> {
@@ -66,7 +66,7 @@ describe("useEditorTabsStore", () => {
     // Not a wart to fix here, but the reason the query editor page gates its
     // "open a first tab" effect on `useIsMounted`: zustand hands React
     // `getInitialState()` as the server snapshot, and `persist` pins that to the
-    // pre-rehydration state. The hydration render — and the effect after it — see
+    // pre-rehydration state. The hydration render (and the effect after it) see
     // no tabs even though localStorage had some. Drop the gate and every reload
     // adds a blank tab beside the restored ones.
     const store = await loadStore(

@@ -56,7 +56,7 @@ describe("applyAutoLimit", () => {
     expect(applyAutoLimit(sql, 100)).toBe(sql);
   });
 
-  it("never touches DDL or DML — wrapping would change what they do", () => {
+  it("never touches DDL or DML: wrapping would change what they do", () => {
     for (const sql of [
       "INSERT INTO orders VALUES (1)",
       "CREATE TABLE t AS SELECT 1",

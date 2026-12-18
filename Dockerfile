@@ -1,6 +1,6 @@
 # Build the embedded web UI (Next.js static export). Its `prebuild` step also copies
 # Monaco out of node_modules into public/, so the SQL editor is served by minilake
-# rather than fetched from a CDN at runtime — the image is meant to work offline.
+# rather than fetched from a CDN at runtime: the image is meant to work offline.
 FROM node:24-slim AS frontend-builder
 WORKDIR /app/ui
 RUN corepack enable
@@ -76,11 +76,15 @@ ENV MINILAKE_IVY_SEED=/opt/ivy-cache
 # The install is editable and needs only a package folder, so the source code can come
 # later, in its own small layer.
 COPY --from=dependencies /pyproject.toml ./
-RUN mkdir -p src/minilake && touch src/minilake/__init__.py README.md && \
-    pip install --no-cache-dir --only-binary :all: -e ".[mcp,notebook]"
+#
+# uv does the work of pip in about a third of the time. It is mounted for this step only,
+# so it is not in the image.
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.10,source=/uv,target=/usr/local/bin/uv \
+    mkdir -p src/minilake && touch src/minilake/__init__.py README.md && \
+    uv pip install --system --no-cache --compile-bytecode --only-binary :all: -e ".[mcp,notebook]"
 
 # Pre-install DuckDB's `delta` extension. Without this the server downloads it from
-# extensions.duckdb.org on every first boot, into a $HOME path that is not a volume — so it
+# extensions.duckdb.org on every first boot, into a $HOME path that is not a volume, so it
 # is re-fetched for each new container, and fails outright with no internet access.
 # The directory is explicit rather than $HOME/.duckdb so it survives `docker run --user`, and
 # sits outside WORKDIR so a bind-mount over the source tree cannot shadow it.
@@ -90,7 +94,7 @@ RUN python -c "import duckdb, os; duckdb.connect(config={'extension_directory': 
     chmod -R a+rX "$MINILAKE_DUCKDB_EXTENSION_DIR"
 
 # Inside the package, not beside it: `app.py` looks for `minilake/ui_static` first,
-# which is also where the wheel's force-include puts it — so the container and a
+# which is also where the wheel's force-include puts it, so the container and a
 # `pip install minilake` resolve the UI the same way.
 COPY --from=frontend-builder /app/ui/out /opt/minilake/src/minilake/ui_static
 COPY README.md pyproject.toml ./

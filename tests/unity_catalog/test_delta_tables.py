@@ -1,4 +1,4 @@
-"""EXTERNAL Delta table tests — real Delta Lake files read via DuckDB's delta_scan().
+"""EXTERNAL Delta table tests: real Delta Lake files read via DuckDB's delta_scan().
 
 Data is written here with the lightweight `deltalake` (delta-rs) package rather
 than Spark, to keep this test fast and independent of Maven/JVM in CI. It writes
@@ -82,7 +82,7 @@ def test_create_table_using_delta_location_registers_external(
     """`CREATE TABLE ... USING DELTA LOCATION` is the native Databricks spelling.
 
     It used to be regex-stripped down to a plain DuckDB table at no location that UC never
-    heard of — and reported success.
+    heard of, and reported success.
     """
     cat, schema = delta_catalog_and_schema
     table_name = f"ddl_{uuid4().hex[:6]}"
@@ -291,7 +291,7 @@ def test_external_delta_table_read_via_sql(delta_catalog_and_schema, workspace_c
 
 @pytest.mark.workflow
 def test_external_delta_table_reflects_overwrites(delta_catalog_and_schema, workspace_client: WorkspaceClient):
-    """A second real Delta write (overwrite) is immediately visible via SQL — no caching."""
+    """A second real Delta write (overwrite) is immediately visible via SQL, no caching."""
     cat, schema = delta_catalog_and_schema
     table_name = f"counts_{uuid4().hex[:6]}"
     storage_location = f"/data/delta/{cat.name}/{schema.name}/{table_name}"

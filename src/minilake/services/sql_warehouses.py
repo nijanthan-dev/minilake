@@ -35,7 +35,7 @@ async def create_warehouse(req: CreateWarehouseRequest) -> CreateWarehouseRespon
 
     now_ms = int(time.time() * 1000)
     # Defaults match the real API's, because a client that omits a field reads back
-    # what Databricks would have defaulted it to — anything else is drift on the next
+    # what Databricks would have defaulted it to: anything else is drift on the next
     # plan. None of these values changes how a statement executes here.
     warehouse = {
         "id": warehouse_id,

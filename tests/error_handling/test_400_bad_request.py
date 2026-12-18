@@ -10,7 +10,7 @@ from databricks.sdk.service.sql import ColumnInfo
 def test_malformed_body_uses_the_databricks_error_shape(workspace_client: WorkspaceClient):
     """A request body that fails validation must carry an error_code.
 
-    FastAPI's default is a 422 with `{"detail": [...]}`, which the SDK cannot classify —
+    FastAPI's default is a 422 with `{"detail": [...]}`, which the SDK cannot classify:
     callers got an opaque failure instead of INVALID_PARAMETER_VALUE.
     """
     import requests

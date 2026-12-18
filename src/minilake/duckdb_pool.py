@@ -92,7 +92,7 @@ class DuckDBPool:
         - `extension_dir` unset (`pip install minilake`): `INSTALL` then `LOAD`, which needs
           network access once, on first run.
 
-        Either way a failure is logged rather than raised — the server is still fully usable
+        Either way a failure is logged rather than raised: the server is still fully usable
         for everything that is not an EXTERNAL Delta table, and `delta_scan()` fails on its
         own terms later.
         """
@@ -138,7 +138,7 @@ class DuckDBPool:
         connection, giving it real, native `catalog.schema.table` addressing
         (each UC catalog = one real, separate DuckDB database file) instead of
         the previous single-shared-database `uc_<catalog>_<schema>` naming
-        scheme. Idempotent — safe to call again (e.g. after a snapshot restore
+        scheme. Idempotent: safe to call again (e.g. after a snapshot restore
         re-attaches every known catalog, since ATTACH state doesn't persist
         across connection lifetimes)."""
         conn = await self.get_uc_connection()

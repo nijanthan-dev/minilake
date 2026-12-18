@@ -1,4 +1,4 @@
-"""Files API endpoints tests — real file-backed storage (raw bytes over HTTP)."""
+"""Files API endpoints tests: real file-backed storage (raw bytes over HTTP)."""
 
 import io
 

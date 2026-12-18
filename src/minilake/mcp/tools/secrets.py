@@ -27,7 +27,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
     async def put_secret(scope: str, key: str, string_value: str) -> dict[str, Any]:
         """Store a secret.
 
-        The value can never be read back through the API — that matches real Databricks. It
+        The value can never be read back through the API: that matches real Databricks. It
         becomes readable only inside a job container, by referencing
         `{{secrets/<scope>/<key>}}` in the task's env, which minilake resolves to the real
         value at execution time.

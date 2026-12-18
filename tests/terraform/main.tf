@@ -1,5 +1,5 @@
 # A deliberately ordinary workspace: the resources a real Terraform config touches
-# before it reaches anything interesting. Nothing here is exotic — that is the point.
+# before it reaches anything interesting. Nothing here is exotic: that is the point.
 #
 # The provider reads DATABRICKS_HOST and DATABRICKS_TOKEN from the environment, which
 # the test sets, so this file needs no templating.

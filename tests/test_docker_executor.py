@@ -1,4 +1,4 @@
-"""Tests for minilake.docker_executor — the job task execution backends.
+"""Tests for minilake.docker_executor: the job task execution backends.
 
 The Docker/Spark backend is already exercised end-to-end through the real
 SDK-based Jobs tests (tests/test_jobs.py). This file covers the subprocess
@@ -125,7 +125,7 @@ def test_prepare_ivy_cache_seeds_jars_from_the_image(monkeypatch, tmp_path: Path
     """The image's pre-resolved jars land on the shared volume, so a job needs no Maven.
 
     The Spark container is a sibling and cannot see MINILAKE_IVY_SEED inside the minilake
-    container — only the data volume — so the seed has to be a real copy.
+    container (only the data volume) so the seed has to be a real copy.
     """
     seed = tmp_path / "image-ivy"
     (seed / "jars").mkdir(parents=True)

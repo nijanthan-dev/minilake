@@ -38,7 +38,7 @@ class GetWarehouseResponse(BaseModel):
     The config fields below are accepted, stored and reported back, but none of them
     changes behaviour: statements run on DuckDB regardless of cluster size, photon or
     autostop. They are here because a client that sets a value and reads back a
-    different one sees drift — `terraform plan` reported a permanent in-place update
+    different one sees drift: `terraform plan` reported a permanent in-place update
     for every warehouse until these were returned.
     """
 
@@ -171,8 +171,8 @@ class ExternalLink(BaseModel):
 class ResultData(BaseModel):
     """Result data for a statement.
 
-    `columns` is not part of the real API's ResultData — the schema lives in
-    `manifest.schema` — but it is kept here because it predates the manifest and
+    `columns` is not part of the real API's ResultData: the schema lives in
+    `manifest.schema`, but it is kept here because it predates the manifest and
     clients reading the raw JSON rely on it.
     """
 
@@ -202,7 +202,7 @@ class ChunkInfo(BaseModel):
 class ResultManifest(BaseModel):
     """Describes a result set's shape, separately from its rows.
 
-    This is where the real API — and therefore the databricks-sdk — looks for
+    This is where the real API (and therefore the databricks-sdk) looks for
     column names and types: `ResultData` in the SDK has no `columns` field at
     all, so anything published only under `result.columns` is dropped before a
     typed client ever sees it.
@@ -255,7 +255,7 @@ class GetStatementResponse(BaseModel):
 #
 # Real Databricks exposes query history as its own API even though it describes the
 # same executions the Statement Execution API returns. minilake keeps that split too,
-# but backs it with the statement cache rather than a second store — see
+# but backs it with the statement cache rather than a second store: see
 # `services/sql_statements._query_history_entries`.
 class QueryStatus(str, Enum):
     """Query history status.

@@ -2,7 +2,7 @@
 
 These use the real MCP SDK client over Streamable HTTP against the same minilake server the
 rest of the suite uses. That mirrors the project's rule of treating the official client as
-the source of truth — here the `mcp` client stands in for `databricks-sdk`.
+the source of truth: here the `mcp` client stands in for `databricks-sdk`.
 
 Note the directory is `mcp_server/`, not `mcp/`: pytest imports a test package by its own
 directory name, so `tests/mcp/` would shadow the SDK's top-level `mcp` package.

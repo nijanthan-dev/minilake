@@ -1,4 +1,4 @@
-"""`POST /jobs/runs/submit` — one-shot runs with no job behind them.
+"""`POST /jobs/runs/submit`: one-shot runs with no job behind them.
 
 This is the path `databricks bundle run` and most CI code take. The point of these
 tests is that submit reuses the *same* DAG scheduler `run-now` does: dependencies,

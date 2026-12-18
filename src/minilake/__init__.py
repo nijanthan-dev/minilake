@@ -1,4 +1,4 @@
-"""minilake — a local Databricks API emulator backed by DuckDB.
+"""minilake: a local Databricks API emulator backed by DuckDB.
 
 Usage as Python library:
     from minilake import create_app, run_server

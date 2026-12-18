@@ -1,4 +1,4 @@
-"""workspace-files endpoints — raw-bytes file sync used by `databricks bundle deploy`.
+"""workspace-files endpoints: raw-bytes file sync used by `databricks bundle deploy`.
 
 The Databricks CLI's WSFS filer writes with `POST /api/2.0/workspace-files/import-file/{path}`
 and reads back with `GET /api/2.0/workspace-files/{path}`, both moving raw bytes in

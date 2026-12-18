@@ -67,7 +67,7 @@ async def ready() -> ReadyResponse:
 # `catalogs`, `volumes`, `warehouses` and `scratch` are the ones that make `full`
 # mean anything: no service `reset()` touches them, so a plain reset clears the
 # registries and leaves those bytes behind. `workspace` and `dbfs` are listed too
-# even though workspace.reset()/dbfs.reset() already clear them — those only run for
+# even though workspace.reset()/dbfs.reset() already clear them: those only run for
 # services that are enabled, and MINILAKE_SERVICES can switch them off.
 #
 # Deliberately excluded: `certs` (TLS material, configuration rather than state) and
@@ -80,7 +80,7 @@ def _wipe_data_dirs() -> list[str]:
     """Delete the on-disk trees holding user content. Returns what was removed.
 
     Only safe once every service `reset()` has detached its catalogs and the pool
-    has closed its DuckDB connections — deleting database files out from under an
+    has closed its DuckDB connections: deleting database files out from under an
     open DuckDB handle is what this ordering avoids.
     """
     removed = []
@@ -105,7 +105,7 @@ async def reset_state(full: bool = False) -> dict[str, str]:
         full: If True, also delete the data directories on disk. Without it a
             per-catalog DuckDB database, a volume's directory and a warehouse's
             database file all survive the reset, because nothing else deletes
-            them — so recreating a volume by the same name still collides. That
+            them, so recreating a volume by the same name still collides. That
             is what test isolation wants and what a "start over" does not.
     """
     try:

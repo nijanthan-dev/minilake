@@ -12,8 +12,8 @@ const subscribe = () => () => {};
  * cascading render. `useSyncExternalStore` expresses "the server and the client
  * disagree about this value" directly, with no extra render pass.
  *
- * Needed wherever the markup depends on something only the browser knows — the
- * resolved theme, `window` dimensions — since rendering it on the server would be
+ * Needed wherever the markup depends on something only the browser knows: the
+ * resolved theme, `window` dimensions, since rendering it on the server would be
  * a hydration mismatch.
  */
 export function useIsMounted(): boolean {

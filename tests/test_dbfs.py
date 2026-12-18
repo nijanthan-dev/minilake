@@ -1,6 +1,6 @@
-"""DBFS endpoints tests — real file-backed storage.
+"""DBFS endpoints tests: real file-backed storage.
 
-Note: `DbfsExt.put(contents=...)` sends the string verbatim — the real API
+Note: `DbfsExt.put(contents=...)` sends the string verbatim: the real API
 requires `contents` to be base64, and the SDK does not encode it for you
 (see its docstring: "Alternatively you can pass contents as base64 string").
 So every `put()` call below base64-encodes first, matching real usage.

@@ -60,7 +60,7 @@ export function deleteSchema(catalogName: string, name: string): Promise<void> {
 }
 
 /**
- * Create a MANAGED table — a real DuckDB table.
+ * Create a MANAGED table: a real DuckDB table.
  *
  * EXTERNAL Delta tables are deliberately not offered here: they need a
  * `storage_location` holding an existing Delta log, which is something Spark or a

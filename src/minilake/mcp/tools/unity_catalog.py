@@ -19,7 +19,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
 
     @mcp.tool()
     async def list_catalogs() -> dict[str, Any]:
-        """List all catalogs. None exist by default — minilake creates no default catalog."""
+        """List all catalogs. None exist by default: minilake creates no default catalog."""
         return await client.get(f"{_PREFIX}/catalogs")
 
     @mcp.tool()
@@ -67,7 +67,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
     ) -> dict[str, Any]:
         """Create a table.
 
-        MANAGED tables are real DuckDB tables — queryable and writable through run_sql.
+        MANAGED tables are real DuckDB tables: queryable and writable through run_sql.
         EXTERNAL + DELTA tables are metadata plus real Delta files at `storage_location`
         (required for that type; use a path under the shared data volume, e.g.
         `/data/delta/<catalog>/<schema>/<table>`). Write to them with run_python_script,
@@ -110,8 +110,8 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         """Get a table's columns and types. `full_name` is `catalog.schema.table`.
 
         Use this before writing SQL against a table you have not seen. Types are the
-        physical ones — read from DuckDB for MANAGED tables and from the Delta log for
-        EXTERNAL ones — so they match what a query will actually return. For EXTERNAL
+        physical ones (read from DuckDB for MANAGED tables and from the Delta log for
+        EXTERNAL ones) so they match what a query will actually return. For EXTERNAL
         tables the `storage_location` is the path PySpark needs, since Spark cannot
         resolve the three-part name.
         """
@@ -137,7 +137,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         storage_location: Optional[str] = None,
         comment: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Create a volume — a real directory under the data volume for unstructured files."""
+        """Create a volume: a real directory under the data volume for unstructured files."""
         return await client.post(
             f"{_PREFIX}/volumes",
             json={

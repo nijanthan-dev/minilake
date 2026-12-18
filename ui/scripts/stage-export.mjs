@@ -2,13 +2,13 @@
  * Copy the static export into the Python package, at src/minilake/ui_static.
  *
  * That is where `app.py` looks first, and putting it inside the package is what
- * gets it into the wheel — `packages = ["src/minilake"]` already includes
+ * gets it into the wheel: `packages = ["src/minilake"]` already includes
  * everything under that directory. A `force-include` of `ui/out` would do the
  * same for a source checkout but breaks the editable install in the Docker image,
  * where `ui/` is not in the build context.
  *
  * No-op when there is no Python source tree above this directory, which is the
- * case inside the image's frontend-builder stage — there, the Dockerfile copies
+ * case inside the image's frontend-builder stage: there, the Dockerfile copies
  * the export across itself.
  */
 import { cp, rm, stat } from "node:fs/promises";
@@ -27,7 +27,7 @@ async function isDirectory(target) {
 }
 
 if (!(await isDirectory(source))) {
-  console.error(`No export at ${source} — run \`next build\` first.`);
+  console.error(`No export at ${source}: run \`next build\` first.`);
   process.exit(1);
 }
 

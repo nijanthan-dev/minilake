@@ -171,8 +171,8 @@ export default function SettingsPage() {
                   {currentUser.isLoading
                     ? "…"
                     : currentUser.isError
-                      ? "—"
-                      : (currentUser.data?.displayName ?? currentUser.data?.userName ?? "—")}
+                      ? "-"
+                      : (currentUser.data?.displayName ?? currentUser.data?.userName ?? "-")}
                   {currentUser.data?.emails?.[0]?.value ? (
                     <span className="ml-2 font-mono text-xs text-muted-foreground">
                       {currentUser.data.emails[0].value}
@@ -181,7 +181,7 @@ export default function SettingsPage() {
                 </p>
                 {/* Not a login: minilake accepts any token and reports one user. */}
                 <p className="text-xs text-muted-foreground">
-                  minilake has no authentication — every request is this user.
+                  minilake has no authentication: every request is this user.
                 </p>
               </div>
 
@@ -194,7 +194,7 @@ export default function SettingsPage() {
                     </Badge>
                   ))}
                   {Object.keys(services.data?.services ?? {}).length === 0 ? (
-                    <span className="text-xs text-muted-foreground">—</span>
+                    <span className="text-xs text-muted-foreground">-</span>
                   ) : null}
                 </div>
               </div>
@@ -208,7 +208,7 @@ export default function SettingsPage() {
                 Reset workspace
               </CardTitle>
               <CardDescription>
-                Clears every service&apos;s state — catalogs, tables, warehouses, saved queries and query history.
+                Clears every service&apos;s state: catalogs, tables, warehouses, saved queries and query history.
                 A full reset also wipes the warehouse data itself.
               </CardDescription>
             </CardHeader>

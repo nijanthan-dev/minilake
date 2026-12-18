@@ -17,24 +17,24 @@ CAPABILITIES = """\
 # What minilake actually emulates
 
 ## Real execution
-- **SQL** — real DuckDB. `catalog.schema.table` works natively for MANAGED tables.
-- **Unity Catalog** — catalogs (one DuckDB database each), schemas, tables, volumes.
-- **EXTERNAL Delta tables** — real Delta files on disk, read through DuckDB's delta_scan().
-- **Unity Catalog protocol for Spark** — `spark.table("cat.sch.tbl")` resolves against
+- **SQL**: real DuckDB. `catalog.schema.table` works natively for MANAGED tables.
+- **Unity Catalog**: catalogs (one DuckDB database each), schemas, tables, volumes.
+- **EXTERNAL Delta tables**: real Delta files on disk, read through DuckDB's delta_scan().
+- **Unity Catalog protocol for Spark**: `spark.table("cat.sch.tbl")` resolves against
   minilake via the `unitycatalog-spark` connector, so job code can use three-part names
   instead of paths. EXTERNAL Delta tables only; see `minilake://pyspark-guide`.
-- **Jobs** — real execution via spark-submit in sibling Spark containers, real DAG
+- **Jobs**: real execution via spark-submit in sibling Spark containers, real DAG
   scheduling (`depends_on`, `run_if`), real captured stdout/stderr.
-- **Workspace, DBFS, Files, Volumes** — real bytes on disk.
-- **Secrets** — real CRUD; values readable only inside job containers, never via the API.
+- **Workspace, DBFS, Files, Volumes**: real bytes on disk.
+- **Secrets**: real CRUD; values readable only inside job containers, never via the API.
 
 ## Emulated without real backing
-- **Clusters** — lifecycle state machine only, no Spark compute. Use Jobs for real Spark.
-- **Permissions** — real CRUD, but allow-all and never enforced.
-- **Identity** — one static fake user. Any token is accepted; there is no auth.
-- **Warehouse start/stop** — state flags; statements execute regardless.
+- **Clusters**: lifecycle state machine only, no Spark compute. Use Jobs for real Spark.
+- **Permissions**: real CRUD, but allow-all and never enforced.
+- **Identity**: one static fake user. Any token is accepted; there is no auth.
+- **Warehouse start/stop**: state flags; statements execute regardless.
 
-## Not emulated — these return NOT_IMPLEMENTED, retrying will not help
+## Not emulated: these return NOT_IMPLEMENTED, retrying will not help
 billing, usage, ml, model_registry, vectorsearch, feature_store, dataquality,
 qualitymonitor, dashboards, queries, alerts, query_history, marketplace, sharing,
 provisioning, settings, networking, cleanrooms, apps, agentbricks, pipelines (DLT),
@@ -91,12 +91,12 @@ fails with a DuckDB parser/binder error.
 - DuckDB functions: `strftime`, `date_trunc`, `list_aggregate`, `unnest`, `regexp_matches`.
 
 ## Does not work
-- `LATERAL VIEW` / `explode()` — use DuckDB's `unnest()`.
+- `LATERAL VIEW` / `explode()`: use DuckDB's `unnest()`.
 - Spark-specific functions: `date_format`, `from_unixtime`, `collect_list`, `array_contains`
   (DuckDB has `strftime`, `to_timestamp`, `list`, `list_contains`).
 - Hive-style hints, `OPTIMIZE`, `VACUUM`, `DESCRIBE HISTORY`, time travel (`VERSION AS OF`).
-- `INSERT`/`UPDATE`/`DELETE` against an EXTERNAL Delta table works, but not through DuckDB
-  — minilake runs it as a real Spark job, so it costs seconds, not milliseconds. Batch the
+- `INSERT`/`UPDATE`/`DELETE` against an EXTERNAL Delta table works, but not through DuckDB:
+  minilake runs it as a real Spark job, so it costs seconds, not milliseconds. Batch the
   rows into one statement, and prefer run_python_script for anything bulk.
 
 ## When a query fails
@@ -115,7 +115,7 @@ that shares minilake's data volume.
 Reading and writing Delta **by path** always works and needs nothing extra. Start there.
 
 `spark.table("catalog.schema.table")` also works, but only if you wire up Unity Catalog
-explicitly — minilake speaks the UC protocol Spark's catalog plugin expects, and the
+explicitly: minilake speaks the UC protocol Spark's catalog plugin expects, and the
 plugin is not in the image. Add the package and point it at minilake:
 
 ```python
@@ -140,7 +140,7 @@ Called with `packages=["io.unitycatalog:unitycatalog-spark_2.12:0.2.1"]` alongsi
 `delta=True`. Two limits worth knowing before you choose this path:
 
 - Only **EXTERNAL Delta** tables are visible to Spark. A MANAGED table is a DuckDB table
-  with no files, so it cannot be read by name or by path — query those with run_sql.
+  with no files, so it cannot be read by name or by path: query those with run_sql.
 - The table must already be registered in minilake (`create_table`, or
   `CREATE TABLE ... USING DELTA LOCATION` via run_sql). Spark can create one too, but the
   location must be under `/data/`.
@@ -154,7 +154,7 @@ The base Spark image ships no Delta jars. Without `delta=True` on the tool call 
 `DATA_SOURCE_NOT_FOUND: delta`; without the two session configs you get
 `ClassNotFoundException: io.delta.sql.DeltaSparkSessionExtension`. You need both.
 
-This is the template that works — copy it:
+This is the template that works: copy it:
 
 ```python
 from pyspark.sql import SparkSession
@@ -165,7 +165,7 @@ spark = (
     .config("spark.sql.catalog.spark_catalog",
             "org.apache.spark.sql.delta.catalog.DeltaCatalog")
     .getOrCreate()
-)   # no `spark` global is injected — always build your own
+)   # no `spark` global is injected: always build your own
 
 path = "/data/delta/my_catalog/my_schema/events"
 df = spark.createDataFrame([(1, "a"), (2, "b")], ["id", "name"])
@@ -179,7 +179,7 @@ spark.stop()
 Called as: `run_python_script(script=..., delta=True, timeout_seconds=600)`. The first such
 run resolves the jars from Maven (cached on the shared volume afterwards), so give it room.
 
-Plain PySpark with no Delta — `createDataFrame`, aggregations, parquet, CSV — needs neither
+Plain PySpark with no Delta (`createDataFrame`, aggregations, parquet, CSV) needs neither
 `delta=True` nor those configs.
 
 ## Rule 3: register the table once if you want to query it with SQL
@@ -190,10 +190,10 @@ the same `storage_location`. This is needed for run_sql regardless of whether th
 side used paths or the catalog connector. After that:
 
 - **write** with run_python_script (by path),
-- **read** with run_sql (by name) — minilake rewrites it to `delta_scan()`.
+- **read** with run_sql (by name): minilake rewrites it to `delta_scan()`.
 
 `INSERT`/`UPDATE`/`DELETE` by name also work, but minilake executes each one as a Spark
-job — correct, and far slower than it looks. Use them for small edits, not bulk loads.
+job: correct, and far slower than it looks. Use them for small edits, not bulk loads.
 
 Shortcut: `CREATE TABLE cat.sch.tbl (...) USING DELTA LOCATION '/data/delta/...'` through
 run_sql registers the EXTERNAL table in one step, no separate create_table call.
@@ -202,7 +202,7 @@ run_sql registers the EXTERNAL table in one step, no separate create_table call.
 - Print what you want to see: stdout and stderr are captured and returned.
 - The first run pays the Spark image pull, so allow a generous `timeout_seconds`.
 - Requires the Docker executor; under MINILAKE_JOB_EXECUTOR=subprocess there is no pyspark.
-- Use paths under `/data/...` — that is the volume both minilake and the Spark container see.
+- Use paths under `/data/...`: that is the volume both minilake and the Spark container see.
 - Need another format (Kafka, Avro, ...)? Pass its Maven coordinates via `packages=[...]`.
 """
 
@@ -220,7 +220,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
 
     @mcp.resource("minilake://pyspark-guide", mime_type="text/markdown")
     def pyspark_guide() -> str:
-        """How to write PySpark that actually runs here — read/write by path, not by name."""
+        """How to write PySpark that actually runs here: read/write by path, not by name."""
         return PYSPARK_GUIDE
 
     @mcp.resource("minilake://catalogs", mime_type="application/json")

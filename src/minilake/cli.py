@@ -21,7 +21,7 @@ _UVICORN_LOG_LEVEL = "info" if settings.verbose else "warning"
 
 # Force uvicorn's pure-Python HTTP/1.1 parser instead of the default httptools.
 #
-# Java's HttpClient — which Spark's Unity Catalog connector uses — defaults to HTTP/2 and
+# Java's HttpClient, which Spark's Unity Catalog connector uses: defaults to HTTP/2 and
 # opens every request with an `Upgrade: h2c` header. uvicorn speaks no HTTP/2 either way,
 # but httptools *drops the request body* when it sees that upgrade, so every POST arrives
 # empty and fails validation. h11 ignores the upgrade and reads the request normally.
@@ -32,7 +32,7 @@ _UVICORN_HTTP_PROTOCOL = "h11"
 def main() -> int:
     """Main CLI entrypoint."""
     parser = argparse.ArgumentParser(
-        description="minilake — a local Databricks API emulator",
+        description="minilake: a local Databricks API emulator",
     )
     parser.add_argument(
         "--port",
@@ -69,7 +69,7 @@ def main() -> int:
     args = parser.parse_args()
 
     # Fold the resolved CLI values back into settings so anything reading them later agrees
-    # with what we actually bind — the startup banner otherwise reported MINILAKE_PORT
+    # with what we actually bind: the startup banner otherwise reported MINILAKE_PORT
     # (default 8000) even when --port said something else.
     settings.port = args.port
     settings.bind_host = args.host

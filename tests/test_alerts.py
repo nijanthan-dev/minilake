@@ -2,7 +2,7 @@
 
 Driven through `w.alerts.*`. Two things are being pinned here: the CRUD response
 shapes the SDK deserialises, and the fact that an alert's condition is evaluated
-against *real* query results rather than a stored constant — which is what makes
+against *real* query results rather than a stored constant, which is what makes
 `sql_task.alert` in Jobs mean anything.
 """
 

@@ -1,7 +1,7 @@
 """Query History API tests (`GET /api/2.0/sql/history/queries`).
 
-Driven through `w.query_history.list()` so the SDK's own request shape — a
-JSON-encoded `filter_by` object in the query string — is what gets exercised.
+Driven through `w.query_history.list()` so the SDK's own request shape (a
+JSON-encoded `filter_by` object in the query string) is what gets exercised.
 """
 
 import pytest
@@ -53,7 +53,7 @@ def test_history_reports_rows_duration_and_statement_type(workspace_client: Work
 
 @pytest.mark.error
 def test_history_includes_failed_statements(workspace_client: WorkspaceClient, warehouse: str):
-    """A statement that raised is still recorded — the case history exists for."""
+    """A statement that raised is still recorded: the case history exists for."""
     with pytest.raises(DatabricksError):
         _run(workspace_client, warehouse, "SELECT * FROM table_that_does_not_exist")
 
