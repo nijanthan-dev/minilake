@@ -16,7 +16,6 @@ from databricks.sdk.service import (
     catalog,
     disasterrecovery,
     iam,
-    iamv2,
     networking,
     oauth2,
     provisioning,
@@ -55,6 +54,11 @@ def _workspace(acct: AccountClient, name: str = "dev", **fields) -> provisioning
         "storage_configuration_id": _storage(acct),
     }
     return acct.workspaces.create_and_wait(**{**defaults, **fields})
+
+
+def _v2(acct: AccountClient, method: str, path: str, body: dict | None = None, **query) -> dict:
+    """A call of the v2 identity API. Its Python methods differ between SDK versions, but not its paths."""
+    return acct.api_client.do(method, f"/api/2.0/identity/accounts/{A}/{path}", query=query, body=body)
 
 
 def _get(server: str, path: str, host: str) -> dict:
@@ -215,13 +219,15 @@ def test_both_access_apis_show_one_assignment(acct: AccountClient):
     [assignment] = acct.workspace_assignment.list(BUILT_IN_WORKSPACE)
     assert assignment.principal.group_name == "admins"
     assert assignment.permissions == [iam.WorkspacePermission.ADMIN]
-    v2 = acct.iam_v2.get_workspace_assignment(BUILT_IN_WORKSPACE, group_id)
-    assert v2.entitlements == [iamv2.Entitlement.WORKSPACE_ADMIN]
+    workspace = f"workspaces/{BUILT_IN_WORKSPACE}"
+    for name in ("workspace-assignments", "workspace-assignment-details"):
+        assert _v2(acct, "GET", f"{workspace}/{name}/{group_id}")["entitlements"] == ["WORKSPACE_ADMIN"]
+    with pytest.raises(BadRequest, match="cannot be empty"):
+        _v2(acct, "PATCH", f"{workspace}/workspace-assignments/{group_id}", {"entitlements": []})
 
     user = acct.users.create(user_name="ada@example.com")
-    acct.iam_v2.create_direct_group_member(group_id, iamv2.DirectGroupMember(principal_id=int(user.id)))
-    detail = acct.iam_v2.get_workspace_access_detail(BUILT_IN_WORKSPACE, int(user.id))
-    assert detail.access_type == iamv2.WorkspaceAccessDetailAccessType.INDIRECT
+    _v2(acct, "POST", f"groups/{group_id}/direct-members", {"principal_id": int(user.id)})
+    assert _v2(acct, "GET", f"{workspace}/workspace-access-details/{user.id}")["access_type"] == "INDIRECT"
 
     acct.workspace_assignment.delete(BUILT_IN_WORKSPACE, group_id)
     assert list(acct.workspace_assignment.list(BUILT_IN_WORKSPACE)) == []
@@ -230,27 +236,52 @@ def test_both_access_apis_show_one_assignment(acct: AccountClient):
 
 
 def test_v2_principals_are_the_scim_principals(acct: AccountClient):
-    group = acct.iam_v2.create_group(iamv2.Group(group_name="platform", external_id="ext-1"))
-    assert acct.groups.get(group.group_id).display_name == "platform"
-    assert acct.iam_v2.resolve_group("ext-1").group.group_id == group.group_id
-    renamed = acct.iam_v2.update_group(group.group_id, iamv2.Group(group_name="data"), update_mask="group_name")
-    assert (renamed.group_name, renamed.external_id) == ("data", "ext-1")
+    group_id = _v2(acct, "POST", "groups", {"group_name": "platform", "external_id": "ext-1"})["group_id"]
+    assert acct.groups.get(group_id).display_name == "platform"
+    assert acct.iam_v2.resolve_group("ext-1").group.group_id == group_id
+    renamed = _v2(acct, "PATCH", f"groups/{group_id}", {"group_name": "data"}, update_mask="group_name")
+    assert (renamed["group_name"], renamed["external_id"]) == ("data", "ext-1")
 
-    user = acct.iam_v2.create_user(
-        iamv2.User(
-            username="grace@example.com",
-            account_user_status=iamv2.State.ACTIVE,
-            full_name=iamv2.FullName(given_name="Grace", family_name="Hopper"),
-        )
-    )
-    assert acct.users.get(user.user_id).name.family_name == "Hopper"
-    assert [u.user_id for u in acct.iam_v2.list_users(filter='username eq "grace@example.com"')] == [user.user_id]
-    acct.iam_v2.create_direct_group_member(int(group.group_id), iamv2.DirectGroupMember(principal_id=int(user.user_id)))
-    assert [m.value for m in acct.groups.get(group.group_id).members] == [user.user_id]
-    parents = acct.iam_v2.list_transitive_parent_groups(int(user.user_id)).transitive_parent_groups
-    assert len(parents) == 1
-    acct.iam_v2.delete_user(user.user_id)
-    assert list(acct.iam_v2.list_direct_group_members(int(group.group_id))) == []
+    name = {"given_name": "Grace", "family_name": "Hopper"}
+    user = {"username": "grace@example.com", "account_user_status": "ACTIVE", "full_name": name}
+    user_id = _v2(acct, "POST", "users", user)["user_id"]
+    assert acct.users.get(user_id).name.family_name == "Hopper"
+    found = _v2(acct, "GET", "users", filter='username eq "grace@example.com"')["users"]
+    assert [u["user_id"] for u in found] == [user_id]
+    _v2(acct, "POST", f"groups/{group_id}/direct-members", {"principal_id": int(user_id)})
+    assert [m.value for m in acct.groups.get(group_id).members] == [user_id]
+    parents = _v2(acct, "GET", f"principals/{user_id}/transitive-parent-groups")["transitive_parent_groups"]
+    assert [p["group_id"] for p in parents] == [group_id]
+    _v2(acct, "DELETE", f"users/{user_id}")
+    assert _v2(acct, "GET", f"groups/{group_id}/direct-members") == {"direct_group_members": []}
+
+
+def test_me_is_the_user_that_a_workspace_shows(acct: AccountClient):
+    me = _v2(acct, "GET", "me")
+    assert (me["name"], me["user"]["username"]) == (f"accounts/{A}/me", "minilake-user")
+    assert _v2(acct, "GET", "me/transitive-parent-groups") == {"me_transitive_parent_groups": []}
+
+    user = acct.users.create(user_name="minilake-user", name=iam.Name(given_name="Mini", family_name="Lake"))
+    inner = acct.groups.create(display_name="inner", members=[iam.ComplexValue(value=user.id)])
+    outer = acct.groups.create(display_name="outer", members=[iam.ComplexValue(value=inner.id)])
+    other = acct.groups.create(display_name="other")
+    me = _v2(acct, "GET", "me")
+    assert (me["display_name"], me["user"]["user_id"]) == ("Mini Lake", user.id)
+    groups = _v2(acct, "GET", "me/transitive-parent-groups")["me_transitive_parent_groups"]
+    assert {g["group_name"] for g in groups} == {"inner", "outer"}
+    assert _v2(acct, "GET", f"me/transitive-parent-groups/{outer.id}")["group_name"] == "outer"
+    with pytest.raises(NotFound):
+        _v2(acct, "GET", f"me/transitive-parent-groups/{other.id}")
+
+
+def test_identity_visibility_filters(acct: AccountClient):
+    rule = {"principal_type": "GROUP", "prefix": {"display_name_prefix": "data-"}}
+    _v2(acct, "POST", "identity-visibility-filters", rule, identity_visibility_filter_id="data")
+    with pytest.raises(DatabricksError, match="same rule"):
+        _v2(acct, "POST", "identity-visibility-filters", rule)
+    for _ in range(2):  # Deleting a filter that does not exist succeeds.
+        _v2(acct, "DELETE", "identity-visibility-filters/data")
+    assert _v2(acct, "GET", "identity-visibility-filters") == {"identity_visibility_filters": []}
 
 
 def test_v2_update_keeps_a_display_name_of_its_own(acct: AccountClient):
@@ -270,7 +301,7 @@ def test_names_in_the_v2_identity_api(minilake_server: str, acct: AccountClient)
     """The Go SDK and the Terraform provider need `name` and `parent`. The Python SDK does not read them."""
     group = acct.groups.create(display_name="platform", external_id="ext-1")
     user = acct.users.create(user_name="ada@example.com")
-    acct.iam_v2.create_direct_group_member(int(group.id), iamv2.DirectGroupMember(principal_id=int(user.id)))
+    _v2(acct, "POST", f"groups/{group.id}/direct-members", {"principal_id": int(user.id)})
     root = f"/api/2.0/identity/accounts/{A}"
 
     def names(path: str) -> tuple:
@@ -374,6 +405,19 @@ def test_network_connectivity_config(acct: AccountClient):
     assert [r.rule_id for r in shown.aws_private_endpoint_rules] == [rule.rule_id]
 
     workspace = _workspace(acct, network_connectivity_config_id=config_id)
+    path = f"/api/2.0/accounts/{A}/network-connectivity-configs/{config_id}"
+    payer = {"billing_workspace_id": workspace.workspace_id}
+    changed = acct.api_client.do("PATCH", path, query={"update_mask": "name"}, body={"name": "renamed"} | payer)
+    assert changed["name"] == "renamed" and "billing_workspace_id" not in changed
+    changed = acct.api_client.do("PATCH", path, query={"update_mask": "billing_workspace_id"}, body=payer)
+    assert (changed["name"], changed["billing_workspace_id"]) == ("renamed", workspace.workspace_id)
+    for mask, body in (
+        (None, {"name": "x"}),
+        ("region", {"region": "eu-west-1"}),
+        ("billing_workspace_id", {"billing_workspace_id": BUILT_IN_WORKSPACE}),
+    ):
+        with pytest.raises(BadRequest):
+            acct.api_client.do("PATCH", path, query={"update_mask": mask} if mask else {}, body=body)
     # Terraform cannot unbind a workspace, so the deletion does it.
     api.delete_network_connectivity_configuration(config_id)
     assert acct.workspaces.get(workspace.workspace_id).network_connectivity_config_id is None
@@ -593,6 +637,8 @@ def test_failover_moves_the_stable_url(acct: AccountClient, minilake_server: str
                 "PATCH", f"/api/disaster-recovery/v1/{group.name}", query={"update_mask": field}, body={}
             )
     assert api.get_failover_group(group.name).regions == ["us-east-1", "us-west-2"]
+    refresh = f"/api/disaster-recovery/v1/{group.name}/refreshAssetReplicationConfig"
+    assert acct.api_client.do("POST", refresh, body={})["failover_group"]["name"] == group.name
     api.delete_failover_group(group.name)
     api.delete_stable_url(url.name)
 

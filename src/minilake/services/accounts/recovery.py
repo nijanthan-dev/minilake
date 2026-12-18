@@ -126,6 +126,12 @@ async def fail_over(account_id: str, group_id: str, req: FailoverRequest) -> Rec
     return _change_group(account_id, group_id, req.etag, group | {"effective_primary_region": region})
 
 
+@router.post(_PREFIX + "/failover-groups/{group_id}/refreshAssetReplicationConfig", response_model=None)
+async def refresh_asset_types(account_id: str, group_id: str) -> Dict[str, Record]:
+    """Add the asset types that a new group has. Every group here already has them, so nothing changes."""
+    return {"failover_group": get_record(account(account_id), _GROUPS, group_id)}
+
+
 @router.delete(_PREFIX + "/failover-groups/{group_id}")
 async def delete_failover_group(account_id: str, group_id: str, etag: Optional[str] = None) -> dict:
     acct = account(account_id)

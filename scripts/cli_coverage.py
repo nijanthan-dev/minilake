@@ -202,6 +202,23 @@ def _normalize(raw: str) -> str:
     return re.sub(r"\{[^}]+\}", PROBE_PLACEHOLDER, raw).rstrip("/")
 
 
+# Some calls take a whole resource name: `/api/2.0/identity/{name}`. Their docstring gives its
+# form, such as `accounts/{account_id}/groups/{group_id}`. The workspace form of a call ends in
+# `_proxy`, and its docstring can name the account form too.
+_RESOURCE_NAME_RE = re.compile(r"/\{(name|parent)\}")
+
+
+def _with_resource_name(raw: str, source: str, position: int) -> str:
+    """Put the form of the resource name in the path of the call at `position`."""
+    match = _RESOURCE_NAME_RE.search(raw)
+    method = source[source.rfind("\n    def ", 0, position) : position]
+    if not match or re.match(r"\s*def \w+_proxy\(", method):
+        return raw
+    param = re.search(rf":param {match[1]}: str(.*?)\n        (?::|\"\"\")", method, re.S)
+    form = re.search(r"accounts/\{[^\s`,]+", param[1]) if param else None
+    return raw.replace(match[0], "/" + form[0].rstrip("."), 1) if form else raw
+
+
 def extract_sdk_endpoints(service_dir: Path) -> dict[str, set[tuple[str, str]]]:
     """Map each SDK service module to the (method, path) endpoints it calls."""
     by_module: dict[str, set[tuple[str, str]]] = {}
@@ -209,10 +226,12 @@ def extract_sdk_endpoints(service_dir: Path) -> dict[str, set[tuple[str, str]]]:
         if path.name.startswith("_") or path.name == "__init__.py":
             continue
         found = set()
-        for method, raw in API_CALL_RE.findall(path.read_text()):
+        source = path.read_text()
+        for call in API_CALL_RE.finditer(source):
+            method, raw = call.groups()
             if JUNK_PATH_RE.match(raw):
                 continue
-            found.add((method, _normalize(raw)))
+            found.add((method, _normalize(_with_resource_name(raw, source, call.start()))))
         if found:
             by_module[path.stem] = found
     return by_module

@@ -76,6 +76,25 @@ async def create_network_config(account_id: str, req: CreateNetworkConnectivityR
     return _config_view(acct, create_record(account_id, NETWORK_CONFIGS, req, creation_time=now, updated_time=now))
 
 
+@router.patch(_CONFIGS + "/{config_id}", response_model=None)
+async def update_network_config(
+    account_id: str, config_id: str, body: Dict[str, Any], update_mask: Optional[str] = None
+) -> Record:
+    acct = account(account_id)
+    current = get_record(acct, NETWORK_CONFIGS, config_id)
+    if not update_mask:
+        raise invalid("update_mask must have name or billing_workspace_id.")
+    config = masked(current, body, update_mask, {"name", "billing_workspace_id"})
+    if not config.get("name"):
+        raise invalid("name is required")
+    if any(c["name"] == config["name"] and c is not current for c in acct[NETWORK_CONFIGS.store].values()):
+        raise already_exists(NETWORK_CONFIGS, config["name"])
+    if payer := config.get("billing_workspace_id"):
+        if acct[WORKSPACES.store].get(str(payer), {}).get("network_connectivity_config_id") != config_id:
+            raise invalid(f"Workspace {payer} is not attached to this network connectivity configuration.")
+    return _config_view(acct, put_record(acct, NETWORK_CONFIGS, config_id, config | {"updated_time": now_ms()}))
+
+
 @router.delete(_CONFIGS + "/{record_id}")
 async def delete_network_config(account_id: str, record_id: str) -> dict:
     """Delete a configuration, and take it off the workspaces that are bound to it.

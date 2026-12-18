@@ -24,7 +24,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Only the original project has this site. In a fork the job is skipped.
   deploy:
+    if: github.repository == 'dmux/minilake'
     runs-on: ubuntu-latest
 
     environment:

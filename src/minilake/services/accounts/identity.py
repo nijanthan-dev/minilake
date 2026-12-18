@@ -41,6 +41,7 @@ from minilake.services.accounts.store import (
     not_found,
     put_record,
 )
+from minilake.services.identity import USER_ID, USER_NAME
 
 router = APIRouter()
 
@@ -317,27 +318,69 @@ def _parent_groups(acct: Account, principal_id: str) -> List[Record]:
             if group["id"] not in found and any(m.get("value") == member for m in group.get("members") or []):
                 found[group["id"]] = group
                 todo.append(group["id"])
-    return list(found.values())
+    return sorted(found.values(), key=lambda group: int(group["id"]))
+
+
+def _parent_group_view(account_id: str, child: str, group: Record) -> Record:
+    result = {
+        "name": f"accounts/{account_id}/{child}/transitive-parent-groups/{group['id']}",
+        "account_id": account_id,
+        "group_id": group["id"],
+        "external_id": group.get("externalId"),
+    }
+    return clean(result)
 
 
 @router.get(_V2 + "/principals/{principal_id}/transitive-parent-groups", response_model=None)
 async def list_parent_groups(account_id: str, principal_id: str) -> Dict[str, List[Record]]:
     acct = account(account_id)
     find_principal(acct, principal_id)
-    prefix = f"accounts/{account_id}/principals/{principal_id}/transitive-parent-groups"
-    return {
-        "transitive_parent_groups": [
-            clean(
-                {
-                    "name": f"{prefix}/{group['id']}",
-                    "account_id": account_id,
-                    "group_id": group["id"],
-                    "external_id": group.get("externalId"),
-                }
-            )
-            for group in _parent_groups(acct, principal_id)
-        ]
+    child = f"principals/{principal_id}"
+    groups = _parent_groups(acct, principal_id)
+    return {"transitive_parent_groups": [_parent_group_view(account_id, child, g) for g in groups]}
+
+
+# ------------------------------------------------------------------------------------ me
+
+
+def _me(acct: Account) -> Record:
+    """The caller. Any token is accepted, so this is always the user that a workspace shows.
+
+    An account has no users at the start. A client that creates this user can put it in groups.
+    """
+    users = acct["scim"]["Users"].values()
+    return next((u for u in users if u.get("userName") == USER_NAME), {"id": USER_ID, "userName": USER_NAME})
+
+
+@router.get(_V2 + "/me", response_model=None)
+async def get_me(account_id: str) -> Record:
+    me = _me(account(account_id))
+    names = (dig(me, "name.givenName"), dig(me, "name.familyName"))
+    result = {
+        "name": f"accounts/{account_id}/me",
+        "display_name": " ".join(n for n in names if n) or None,
+        "user": _to_v2("users", me, account_id),
     }
+    return clean(result)
+
+
+def _my_groups(account_id: str) -> List[Record]:
+    acct = account(account_id)
+    groups = _parent_groups(acct, _me(acct)["id"])
+    return [_parent_group_view(account_id, "me", g) | {"group_name": g["displayName"]} for g in groups]
+
+
+@router.get(_V2 + "/me/transitive-parent-groups", response_model=None)
+async def list_my_groups(account_id: str) -> Dict[str, List[Record]]:
+    return {"me_transitive_parent_groups": _my_groups(account_id)}
+
+
+@router.get(_V2 + "/me/transitive-parent-groups/{group_id}", response_model=None)
+async def get_my_group(account_id: str, group_id: str) -> Record:
+    for group in _my_groups(account_id):
+        if group["group_id"] == group_id:
+            return group
+    raise not_found(f"The current user is not in group {group_id}.")
 
 
 # --------------------------------------------------------------------- workspace access
@@ -470,6 +513,8 @@ def _add_assignment_routes(name: str) -> None:
         access = _require_access(account(account_id), workspace_id, principal_id)
         if update_mask not in (None, "", "*", "entitlements"):
             raise invalid("Only entitlements can be updated.")
+        if name == "workspace-assignments" and not req.entitlements:
+            raise invalid("entitlements cannot be empty. Delete the assignment to take the access away.")
         access[principal_id] = list(dict.fromkeys(req.entitlements or []))
         return _assignment_view(account_id, workspace_id, principal_id)
 
@@ -523,8 +568,20 @@ async def create_visibility_filter(
     filter_id = identity_visibility_filter_id or new_id()
     if filter_id in acct[_FILTERS.store]:
         raise already_exists(_FILTERS, filter_id)
+    for stored in acct[_FILTERS.store].values():
+        if all(stored.get(k) == body.get(k) for k in ("principal_type", "exact", "prefix", "regex")):
+            raise conflict(f"{stored['name']} has the same rule.", code="ALREADY_EXISTS")
     name = f"accounts/{account_id}/identity-visibility-filters/{filter_id}"
     return put_record(acct, _FILTERS, filter_id, body | {"name": name})
 
 
-add_read_routes(router, _V2 + "/identity-visibility-filters", _FILTERS, list_key="identity_visibility_filters")
+@router.delete(_V2 + "/identity-visibility-filters/{filter_id}")
+async def delete_visibility_filter(account_id: str, filter_id: str) -> dict:
+    """Unlike other deletes, this one succeeds when the filter does not exist."""
+    account(account_id)[_FILTERS.store].pop(filter_id, None)
+    return {}
+
+
+add_read_routes(
+    router, _V2 + "/identity-visibility-filters", _FILTERS, list_key="identity_visibility_filters", delete=False
+)

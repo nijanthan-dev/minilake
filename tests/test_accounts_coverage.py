@@ -16,7 +16,8 @@ from databricks.sdk import AccountClient
 
 pytestmark = pytest.mark.crud
 
-# Some calls take a resource name in place of an account ID and a record ID.
+# Some calls take a resource name in place of an account ID and a record ID. The first key
+# that is in the name of the call gives it.
 _NAMES = {
     "get_budget_spend_status": "accounts/a/budget-spend-statuses/x",
     "external_group": "accounts/a/external-groups/x",
@@ -24,11 +25,32 @@ _NAMES = {
     "external_service_principal": "accounts/a/external-service-principals/x",
     "visibility_filter": "accounts/a/identity-visibility-filters/x",
     "failover_group": "accounts/a/failover-groups/x",
+    "asset_replication_config": "accounts/a/failover-groups/x",
     "stable_url": "accounts/a/stable-urls/x",
     "gateway_operation": "accounts/a/network-connectivity-configs/x/private-network-gateways/x/operations/create",
     "private_network_gateway": "accounts/a/network-connectivity-configs/x/private-network-gateways/x",
     "endpoint": "accounts/a/endpoints/x",
+    "me_transitive_parent_group": "accounts/a/me/transitive-parent-groups/x",
+    "get_me": "accounts/a/me",
+    "direct_group_member": "accounts/a/groups/x/direct-members/x",
+    "workspace_access_detail": "accounts/a/workspaces/x/workspace-access-details/x",
+    "workspace_assignment": "accounts/a/workspaces/x/workspace-assignments/x",
+    "service_principal": "accounts/a/service-principals/x",
+    "group": "accounts/a/groups/x",
+    "user": "accounts/a/users/x",
 }
+_PARENTS = {
+    "gateway": "accounts/a/network-connectivity-configs/x",
+    "me_transitive_parent_group": "accounts/a/me",
+    "transitive_parent_group": "accounts/a/principals/x",
+    "direct_group_member": "accounts/a/groups/x",
+    "workspace_assignment": "accounts/a/workspaces/x",
+    "": "accounts/a",
+}
+
+
+def _first(names: dict, call: str) -> str:
+    return next(value for key, value in names.items() if key in call)
 
 
 def _annotated(prop: property, module) -> type:
@@ -56,9 +78,8 @@ def _calls() -> set:
             continue
         for name, verb, path in _walk(_annotated(prop, databricks.sdk)):
             if "{name}" in path and "{self._api.account_id}" not in path:
-                path = path.replace("{name}", next(v for k, v in _NAMES.items() if k in name))
-            parent = "accounts/a/network-connectivity-configs/x" if "gateway" in name else "accounts/a"
-            path = path.replace("{parent}", parent).replace("{self._api.account_id}", "a")
+                path = path.replace("{name}", _first(_NAMES, name))
+            path = path.replace("{parent}", _first(_PARENTS, name)).replace("{self._api.account_id}", "a")
             found.add((f"{attribute}.{name}", verb, re.sub(r"\{[^}]+\}", "x", path)))
     return found
 

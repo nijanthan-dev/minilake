@@ -27,6 +27,8 @@ this file records what changed between releases.
   requests find their route sooner. A large `INSERT ... VALUES` in Databricks SQL mode skips the
   parser. sqlglot loads only in that mode. In the image, the Python packages are a layer of their
   own that stays the same between releases, and the build installs them with uv.
+- The account API has the calls that databricks-sdk 0.178 adds: the current user and its groups, an
+  update of a network connectivity configuration, and the asset refresh of a failover group.
 - In Databricks SQL mode, `CAST` of text to an integer accepts only a whole number. `'1.9'` is an
   error, as on Databricks, and was rounded to 2 before.
 
@@ -39,6 +41,8 @@ this file records what changed between releases.
   `arrays_overlap` follow the Spark rules for NULL and negative numbers.
 - A SQL function that the Unity Catalog API creates is translated in Databricks SQL mode, like
   `CREATE FUNCTION`.
+- Two identity visibility filters cannot have the same rule, and deleting a filter that does not
+  exist succeeds. An update of a workspace assignment needs at least one entitlement.
 - `workspace_url` is never an account console when `MINILAKE_ACCOUNT_HOSTS` has a name with a port.
 
 ## [1.10.1] - 2026-12-18

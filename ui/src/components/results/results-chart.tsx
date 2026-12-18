@@ -20,7 +20,7 @@ import type { CellValue, ColumnInfo } from "@/lib/api/types";
  * Chart the current result set.
  *
  * Deliberately constrained: one category axis, one value axis, and a fixed
- * eight-hue categorical palette assigned in order. There is no second y-axis: 
+ * eight-hue categorical palette assigned in order. There is no second y-axis:
  * two measures on different scales get two charts, not two scales on one.
  */
 const SERIES_COLORS = [
