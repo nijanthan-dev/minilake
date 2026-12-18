@@ -47,7 +47,12 @@ jobs:
           context: .
           platforms: linux/${{ matrix.arch }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          # zstd makes the download about a quarter smaller than gzip, and unpacks faster.
+          # Docker 23 or later, Podman and containerd read it.
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true,compression=zstd,compression-level=19,force-compression=true
+          # A layer that did not change keeps its digest, so an update downloads only the new layers.
+          cache-from: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.arch }}
+          cache-to: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.arch }},mode=max,image-manifest=true,oci-mediatypes=true,compression=zstd,compression-level=19,force-compression=true
       - name: Save the digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}

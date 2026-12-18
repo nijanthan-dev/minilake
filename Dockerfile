@@ -34,24 +34,30 @@ RUN mkdir -p /opt/ivy/cache /opt/ivy/jars && \
         /tmp/warmup.py && \
     ls /opt/ivy/jars/*.jar > /dev/null
 
+# Ivy keeps every jar twice: in `cache/` and, under another name, in `jars/`. Keep one copy
+# and a link, which halves this layer. docker_executor._seed_ivy_cache copies the content
+# behind a link, so a job container still gets both files.
+RUN for jar in /opt/ivy/jars/*.jar; do \
+        original=$(find /opt/ivy/cache -name '*.jar' -size "$(stat -c %s "$jar")c" -exec cmp -s {} "$jar" \; -print -quit) && \
+        ln -srf "${original:?no copy of $jar in the Ivy cache}" "$jar" || exit 1; \
+    done && \
+    test -z "$(find /opt/ivy/jars -type f)"
+
 FROM python:3.14-slim
 
 WORKDIR /opt/minilake
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
+# The layers below go from "changes rarely" to "changes with every commit". An update of the
+# image then downloads only the last layers.
 
-# Copy project files
-COPY pyproject.toml pyproject.toml
-COPY src/ src/
-COPY README.md README.md
-# Inside the package, not beside it: `app.py` looks for `minilake/ui_static` first,
-# which is also where the wheel's force-include puts it — so the container and a
-# `pip install minilake` resolve the UI the same way.
-COPY --from=frontend-builder /app/ui/out /opt/minilake/src/minilake/ui_static
+# curl is for health checks. There is no compiler: every dependency has a wheel.
+RUN apt-get update && apt-get install -y --no-install-recommends curl && \
+    rm -rf /var/lib/apt/lists/*
+
+# Delta / Unity Catalog jars resolved in the sparkjars stage above. Copied into the volume
+# shared with job containers on first use (see docker_executor._seed_ivy_cache).
+COPY --from=sparkjars /opt/ivy /opt/ivy-cache
+ENV MINILAKE_IVY_SEED=/opt/ivy-cache
 
 # Install minilake with the MCP and notebook extras. Both are baked into the image so
 # MINILAKE_MCP=1 is all that's needed to turn the MCP server on and JupyterLab is there
@@ -60,7 +66,12 @@ COPY --from=frontend-builder /app/ui/out /opt/minilake/src/minilake/ui_static
 # The notebook extra brings JupyterLab but deliberately no pyspark: notebooks reach real
 # Spark through the Jobs API, in the same sibling containers a job uses, so the image
 # never carries a second Spark.
-RUN pip install --no-cache-dir -e ".[mcp,notebook]"
+#
+# The install is editable and needs only a package folder, so the source code can come
+# later, in its own small layer.
+COPY pyproject.toml ./
+RUN mkdir -p src/minilake && touch src/minilake/__init__.py README.md && \
+    pip install --no-cache-dir --only-binary :all: -e ".[mcp,notebook]"
 
 # Pre-install DuckDB's `delta` extension. Without this the server downloads it from
 # extensions.duckdb.org on every first boot, into a $HOME path that is not a volume — so it
@@ -72,10 +83,12 @@ RUN python -c "import duckdb, os; duckdb.connect(config={'extension_directory': 
     find "$MINILAKE_DUCKDB_EXTENSION_DIR" -name 'delta.duckdb_extension' | grep -q . && \
     chmod -R a+rX "$MINILAKE_DUCKDB_EXTENSION_DIR"
 
-# Delta / Unity Catalog jars resolved in the sparkjars stage above. Copied into the volume
-# shared with job containers on first use (see docker_executor._seed_ivy_cache).
-COPY --from=sparkjars /opt/ivy /opt/ivy-cache
-ENV MINILAKE_IVY_SEED=/opt/ivy-cache
+# Inside the package, not beside it: `app.py` looks for `minilake/ui_static` first,
+# which is also where the wheel's force-include puts it — so the container and a
+# `pip install minilake` resolve the UI the same way.
+COPY --from=frontend-builder /app/ui/out /opt/minilake/src/minilake/ui_static
+COPY README.md ./
+COPY src/ src/
 
 # Create data directory
 RUN mkdir -p /data
