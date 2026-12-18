@@ -10,6 +10,11 @@ this file records what changed between releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- The documentation no longer says that this project adds AWS PrivateLink networking. It stores
+  the Databricks records for it and makes no network.
+
 ## [1.10.1] — 2026-12-18
 
 ### Fixed
@@ -26,8 +31,8 @@ API and Databricks SQL, and makes the image smaller.
 
 ### Added
 
-- **Account API.** Users, groups and service principals for each account, plus network
-  configurations, VPC endpoints and private access settings (AWS PrivateLink), under
+- **Account API.** Users, groups and service principals for each account, plus the records of
+  network configurations, VPC endpoints and private access settings, under
   `/api/2.0/accounts/{account_id}`. `GET /.well-known/databricks-config` answers as an
   account console for hosts named `accounts.*` or listed in `MINILAKE_ACCOUNT_HOSTS`.
 - **Databricks SQL.** `MINILAKE_SQL_DIALECT=databricks` translates statements with sqlglot before

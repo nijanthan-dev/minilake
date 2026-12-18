@@ -1,4 +1,4 @@
-"""Account-level API: principals and private networking.
+"""Account-level API: principals and network records.
 
 Databricks has two kinds of host. A workspace host serves `/api/2.0/...` for one
 workspace. The account console serves `/api/2.0/accounts/{account_id}/...` for
@@ -7,11 +7,11 @@ everything above the workspaces. This module is the second one:
 - Users, Groups and ServicePrincipals, through the same SCIM routes as the workspace
   (`scim.build_router`), in a directory of their own for each account.
 - Network configurations, VPC endpoint registrations and private access settings:
-  the three records that make up AWS PrivateLink. A network names two lists of
+  the Databricks records for private connectivity. A network names two lists of
   registered VPC endpoints: `rest_api` for the workspace API and `dataplane_relay`
   for the secure cluster connectivity relay.
 
-These are records only. minilake makes no VPC and no PrivateLink connection, and it
+These are records only. minilake makes no network and no connection, and it
 does not look at AWS to check an ID. It does check that a network or a private access
 setting names VPC endpoints that are registered in the same account, as the real API
 does.
@@ -148,7 +148,7 @@ def _reject_gcp(value: Optional[Dict[str, Any]], field: str) -> None:
     if value is not None:
         raise DatabricksError(
             error_code="NOT_IMPLEMENTED",
-            message=f"minilake emulates AWS networking only, not {field}",
+            message=f"minilake supports only the AWS form of this record, not {field}",
             status_code=501,
         )
 

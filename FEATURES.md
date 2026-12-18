@@ -841,7 +841,7 @@ plus `GET` / `PUT` / `PATCH` / `DELETE` on `/{id}` for each — 18 routes.
 
 ---
 
-### 17a-2. **Account API — Principals & PrivateLink Networking** ✅
+### 17a-2. **Account API — Principals & Network Records** ✅
 
 **Modules:** `minilake/services/accounts.py`, `minilake/services/scim.py`
 **Endpoints:** under `/api/2.0/accounts/{account_id}`: the SCIM routes of §17a at
@@ -852,12 +852,12 @@ plus `PUT` on `/private-access-settings`. Also `GET /.well-known/databricks-conf
 
 - ✅ Each account ID has its own users, groups and service principals, separate from the
   workspace's. An account exists as soon as a client names it
-- ✅ A network takes the PrivateLink endpoints `rest_api` and `dataplane_relay`. A network
+- ✅ A network record names registered endpoints as `rest_api` and `dataplane_relay`. A network
   or private access setting that names an unregistered endpoint is rejected with 400
 - ✅ `databricks-config` says `host_type: account` for a host name that starts with
   `accounts.` or is in `MINILAKE_ACCOUNT_HOSTS`, so the Terraform provider accepts
   account-level resources over plain HTTP. Other hosts still get 501
-- ⚠️ Records only: no VPC or PrivateLink connection is made, and no AWS ID is checked. A
+- ⚠️ Databricks records only: no AWS network or connection is made, and no AWS ID is checked. A
   network stays `UNATTACHED`, an endpoint is `available` at once, and `use_case` is left out
 - 🚫 Not implemented: workspaces, credentials, storage configurations, metastore
   assignment, and the GCP and Azure variants. These return 501

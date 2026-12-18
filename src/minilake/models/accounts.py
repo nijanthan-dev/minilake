@@ -14,7 +14,7 @@ class HostMetadata(BaseModel):
 
 
 class NetworkVpcEndpoints(BaseModel):
-    """PrivateLink endpoints of a network, as IDs of registered VPC endpoints.
+    """Endpoints of a network, as IDs of registered VPC endpoints.
 
     `rest_api` is for the workspace REST API. `dataplane_relay` is for the secure
     cluster connectivity relay.

@@ -21,8 +21,8 @@ Docker container. Everything else in the API is either stored and read back, or 
 Website: <https://dmux.github.io/minilake/>
 
 > This is a fork of [dmux/minilake](https://github.com/dmux/minilake). It adds the
-> [account API](#account-level-resources): users, groups, service principals and AWS
-> PrivateLink networking. It can also [read Databricks SQL](#databricks-sql).
+> [Databricks account API](#account-level-resources), for example account users, groups and
+> service principals. It can also [read Databricks SQL](#databricks-sql).
 
 ## Run it
 
@@ -117,10 +117,11 @@ These are deliberate. MiniLake targets one developer running it locally.
 - **No access control.** The Permissions and Grants APIs store and return what you give
   them, and nothing is enforced. A test that passes here says nothing about grants in a
   real workspace.
-- **The account API is partial.** Users, groups, service principals, networks, VPC endpoints
-  and private access settings work, as records only: no VPC or PrivateLink connection is
-  made. Workspaces, credentials, storage configurations, metastore assignment, and the GCP
-  and Azure variants return 501.
+- **The account API is partial, and it stores records only.** Users, groups, service
+  principals, network configurations, VPC endpoint registrations and private access settings
+  work. MiniLake emulates Databricks, not AWS: it makes no network and no connection for them.
+  Workspaces, credentials, storage configurations, metastore assignment, and the GCP and Azure
+  variants return 501.
 - **Databricks SQL is a setting, and it is not complete.** With `MINILAKE_SQL_DIALECT=databricks`,
   time travel, table history, identity columns, `GRANT`, and some functions fail with an error.
   A decimal division can return more digits. Without the setting, the dialect is DuckDB's: most
