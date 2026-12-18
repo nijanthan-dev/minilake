@@ -7,7 +7,6 @@ from typing import Callable, Optional
 
 import duckdb
 
-from minilake import sql_dialect
 from minilake.config import settings
 
 logger = logging.getLogger(__name__)
@@ -75,6 +74,9 @@ class DuckDBPool:
             self._uc_connection = duckdb.connect(str(uc_path), config=self._connect_config())
             await self._init_delta_extension()
             if settings.sql_dialect == "databricks":
+                # sqlglot takes 30 MB and a quarter of a second, so load it only for this mode.
+                from minilake import sql_dialect
+
                 sql_dialect.prepare_connection(self._uc_connection)
         return self._uc_connection
 

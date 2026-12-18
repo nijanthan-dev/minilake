@@ -23,7 +23,6 @@ logger = logging.getLogger(__name__)
 SERVICE_REGISTRY = {
     "identity": "minilake.services.identity",
     "scim": "minilake.services.scim",
-    "accounts": "minilake.services.accounts",
     "tokens": "minilake.services.tokens",
     "dbfs": "minilake.services.dbfs",
     "files": "minilake.services.files",
@@ -42,6 +41,9 @@ SERVICE_REGISTRY = {
     "secrets": "minilake.services.secrets",
     "permissions": "minilake.services.permissions",
     "workspace_admin": "minilake.services.workspace_admin",
+    # FastAPI compares a request with the routes in this order. The account API has more than
+    # 200 routes, so it comes after the services that get most of the requests.
+    "accounts": "minilake.services.accounts",
     "catchall": "minilake.services.catchall",
 }
 

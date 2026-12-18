@@ -15,6 +15,7 @@ part left out, except for storage options that have no meaning in DuckDB (`USING
 """
 
 import re
+from functools import cached_property
 from typing import Any, Callable, Dict, List, Optional
 
 import sqlglot
@@ -142,13 +143,19 @@ class _Columns:
     _DATES = (exp.CurrentDate, exp.TsOrDsToDate, exp.TsOrDsAdd, exp.AddMonths, exp.LastDay, exp.DateTrunc, exp.Date)
 
     def __init__(self, tree: exp.Expression, lookup: Callable[[str], Dict[str, str]]):
-        self.types: Dict[str, str] = {}
+        self._lookup = lookup
+        self._tables: List[str] = []  # collected now, because the tree changes later
         local = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
         for table in tree.find_all(exp.Table):
             if table.name and (table.db or table.name.lower() not in local):
                 source = exp.table_(table.name, db=table.db or None, catalog=table.catalog or None, quoted=True)
-                found = lookup(source.sql(dialect="duckdb"))
-                self.types.update({name.lower(): kind.upper() for name, kind in found.items()})
+                self._tables.append(source.sql(dialect="duckdb"))
+
+    @cached_property
+    def types(self) -> Dict[str, str]:
+        """Read from the tables on the first use. Most statements do not need it."""
+        found = [self._lookup(table) for table in self._tables]
+        return {name.lower(): kind.upper() for columns in found for name, kind in columns.items()}
 
     def is_map(self, node: exp.Expression) -> bool:
         if isinstance(node, exp.Column):
@@ -704,7 +711,8 @@ def _spark_name(node: exp.Expression) -> str:
         elif isinstance(part, exp.DPipe):
             part.replace(_call("concat", part.left, part.right))
         elif _in_parens(part) and not inside:
-            part.replace(exp.Paren(this=part.copy()))
+            parent, key, index = part.parent, part.arg_key, part.index
+            parent.set(key, exp.Paren(this=part), index)
         elif isinstance(part, exp.Count) and isinstance(part.this, exp.Star):
             part.set("this", exp.Literal.number(1))
         elif isinstance(part, exp.Boolean):
@@ -739,16 +747,7 @@ def _translate_expressions(tree: exp.Expression, column_types: Callable[[str], D
         if alias is not None and alias.find(exp.Placeholder, exp.Parameter):
             raise UnsupportedSQLError("Time travel (table@v1) is not available")
 
-    typed = (
-        exp.Bracket,
-        exp.Explode,
-        exp.ExplodeOuter,
-        exp.ArraySize,
-        exp.Cardinality,
-        exp.Interval,
-        exp.GenerateSeries,
-    )
-    columns = _Columns(tree, column_types if tree.find(*typed) else lambda table: {})
+    columns = _Columns(tree, column_types)
 
     for select in list(tree.find_all(exp.Select)):
         _name_columns(select)
@@ -777,8 +776,9 @@ def _translate_expressions(tree: exp.Expression, column_types: Callable[[str], D
             node.replace(new)
 
 
-def _write(tree: exp.Expression) -> str:
-    return tree.sql(dialect="duckdb", unsupported_level=sqlglot.ErrorLevel.IGNORE)
+def _write(tree: exp.Expression, copy: bool = True) -> str:
+    """Without `copy`, the tree is not valid afterwards."""
+    return tree.sql(dialect="duckdb", copy=copy, unsupported_level=sqlglot.ErrorLevel.IGNORE)
 
 
 def _name_of(table: exp.Expression) -> str:
@@ -903,15 +903,28 @@ def _translate_command(sql: str) -> Optional[List[str]]:
     return None
 
 
+# An INSERT of plain values means the same in both dialects. The parser needs more time for a
+# large one than DuckDB needs to run it. A string with a backslash or a double quote character,
+# a comment, and anything that is not in this list go to the parser.
+_PLAIN_INSERT = re.compile(
+    r"""\s*INSERT\s+INTO\s+[\w.]+\s*(?:\([\w\s,]*\)\s*)?VALUES\s*
+    (?:[\s(),.\d]|-(?!-)|'[^'\\]*'(?!\s*')|\b(?:NULL|TRUE|FALSE|DATE)\b)*+;?\s*""",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+
 def translate(sql: str, column_types: Callable[[str], Dict[str, str]]) -> Optional[List[str]]:
     """Return the DuckDB statements for one Databricks SQL text, in the order to run them.
 
     The last statement gives the result. Returns None for a statement that has no Databricks
-    expressions to translate (`SHOW`, `USE`, `DESCRIBE`, `GRANT`, ...), which the caller runs as it is.
+    expressions to translate (`SHOW`, `USE`, `DESCRIBE`, `GRANT`, an INSERT of plain values, ...),
+    which the caller runs as it is.
 
     `column_types` returns the DuckDB type of each column of a table, or an empty dict if there is
     no such table. It is called only when the SQL has an operation that differs between arrays and maps.
     """
+    if _PLAIN_INSERT.fullmatch(sql):
+        return None
     if (statements := _translate_command(sql)) is not None:
         return statements
     sql = _DEEP_CLONE.sub(r"\1 CLONE ", sql)
@@ -940,5 +953,5 @@ def translate(sql: str, column_types: Callable[[str], Dict[str, str]]) -> Option
         elif isinstance(tree, exp.Insert) and tree.args.get("overwrite"):
             statements += _translate_overwrite(tree)
         else:
-            statements.append(_write(tree))
+            statements.append(_write(tree, copy=False))
     return statements

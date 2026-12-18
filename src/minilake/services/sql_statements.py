@@ -14,7 +14,6 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 
 from fastapi import APIRouter, Query, Request, Response
 
-from minilake import sql_dialect
 from minilake.app import get_duckdb_pool
 from minilake.config import settings
 from minilake.errors import DatabricksError
@@ -1214,6 +1213,8 @@ def _translate_databricks_sql(conn, sql: str) -> Optional[List[str]]:
             return {}
         return {row[0]: row[1] for row in rows}
 
+    from minilake import sql_dialect  # loads sqlglot, see duckdb_pool.py
+
     return sql_dialect.translate(sql, column_types)
 
 
@@ -1247,7 +1248,8 @@ async def _execute_sql_real_typed(
         columns, rows = await _register_external_delta(*create_external)
         return columns, [None] * len(columns), rows, None
 
-    sql = _strip_databricks_ddl_clauses(sql)
+    if databricks_sql is None:
+        sql = _strip_databricks_ddl_clauses(sql)
 
     delta_write = _classify_delta_write(sql)
     if delta_write is not None:

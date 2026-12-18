@@ -50,7 +50,7 @@ def column_types(conn):
 
 
 def run(conn, sql):
-    for statement in sql_dialect.translate(sql, column_types(conn)):
+    for statement in sql_dialect.translate(sql, column_types(conn)) or [sql]:
         cursor = conn.execute(statement)
     return cursor
 
@@ -213,3 +213,45 @@ def test_statements_through_the_api(server):
     assert "DIVIDE_BY_ZERO" in execute("INSERT OVERWRITE copy SELECT id / 0, n, a, b FROM copy")
     assert execute("SELECT count(*) FROM copy") == [[2]]
     assert "does not exist" in execute("OPTIMIZE no_such_table")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "INSERT INTO t VALUES (1, 'a b', NULL, -2.5, DATE '2024-01-31'), (2, '', true, 0, null)",
+        "insert into c.s.t (a, b)\n  values (1, '--x'), (2, 'y;');",
+    ],
+)
+def test_insert_of_plain_values_skips_the_parser(sql):
+    assert sql_dialect.translate(sql, lambda table: {}) is None
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        r"('a\\nb')",  # a backslash is an escape only in Databricks
+        "('it''s')",
+        "('a' 'b')",  # Databricks joins the strings
+        "(1 / 0)",
+        "(1) -- comment",
+        "(current_date())",
+        "(TIMESTAMP '2024-01-31')",
+        '("a")',
+        "(1); DROP TABLE t",
+    ],
+)
+def test_other_inserts_go_to_the_parser(values):
+    assert sql_dialect.translate(f"INSERT INTO t VALUES {values}", lambda table: {}) is not None
+
+
+def test_tables_are_read_only_when_a_column_type_matters():
+    read = []
+
+    def lookup(table):
+        read.append(table)
+        return {"m": "MAP(VARCHAR, INTEGER)"}
+
+    sql_dialect.translate("SELECT a FROM t WHERE ts > current_timestamp() - INTERVAL 7 DAYS", lookup)
+    assert read == []
+    sql_dialect.translate("SELECT cardinality(m), size(m) FROM t", lookup)
+    assert read == ['"t"']
