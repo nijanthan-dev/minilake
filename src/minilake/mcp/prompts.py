@@ -16,7 +16,8 @@ def register(mcp: Any) -> None:
 Answer this question about {target} in minilake: {question}
 
 Work in this order:
-1. Read the minilake://sql-dialect resource. SQL here runs on DuckDB, not Spark SQL.
+1. Read the minilake://sql-dialect resource. It says if this server reads
+   DuckDB SQL (the default, not Spark SQL) or Databricks SQL.
 2. Call describe_catalog_tree to see the schemas, tables and column types in one request —
    do not walk list_schemas/list_tables one by one.
 3. Write the query with an explicit LIMIT and run it with run_sql.
@@ -66,7 +67,7 @@ Classify it first, because the three cases need opposite responses:
   never work. Check the minilake://capabilities resource and find a different route to the
   goal, or report that it is out of scope.
 - **DuckDB parser/binder error** — a Spark SQL construct that minilake does not translate.
-  Check minilake://sql-dialect and rewrite in DuckDB dialect.
+  Check minilake://sql-dialect and rewrite it in the dialect of this server.
 - **Spark cannot resolve a table name** — the script used a three-part name. Rewrite it to
   read/write by path; see minilake://pyspark-guide.
 

@@ -10,13 +10,18 @@ from minilake.mcp.client import MinilakeClient
 _SQL_PREFIX = "/api/2.0/sql"
 
 # Appended to DuckDB parse/binder failures. An LLM writing "Databricks SQL" reaches for
-# Spark constructs that minilake never translates (it only rewrites backticks, the
-# `) USING <fmt>` DDL tail, and EXTERNAL Delta references), so the raw DuckDB message on
+# Spark constructs that minilake does not translate by default (it only rewrites backticks,
+# the `) USING <fmt>` DDL tail, and EXTERNAL Delta references), so the raw DuckDB message on
 # its own reads as a minilake bug rather than a dialect mismatch.
 _DIALECT_HINT = (
-    "\n\nHint: minilake executes SQL on DuckDB, not Spark SQL. Constructs like MERGE INTO, "
+    "\n\nHint: minilake executes SQL on DuckDB, not Spark SQL. "
     "Spark-specific date/string functions, LATERAL VIEW and explode() are not translated. "
     "Read the minilake://sql-dialect resource for the supported subset."
+)
+
+_DATABRICKS_HINT = (
+    "\n\nHint: minilake translates Databricks SQL to DuckDB, and the error shows the translated SQL. "
+    "Read the minilake://sql-dialect resource for what is not available."
 )
 
 _DIALECT_ERROR_MARKERS = (
@@ -39,9 +44,9 @@ def register(mcp: Any, client: MinilakeClient) -> None:
     ) -> dict[str, Any]:
         """Execute a SQL statement against minilake and return the rows.
 
-        The SQL dialect is DuckDB, NOT Spark SQL — minilake only rewrites backtick
-        identifiers, the `) USING <format>` DDL tail, and EXTERNAL Delta table references.
-        See the minilake://sql-dialect resource.
+        Read the minilake://sql-dialect resource first. By default the SQL dialect is DuckDB,
+        NOT Spark SQL — minilake only rewrites backtick identifiers, the `) USING <format>`
+        DDL tail, and EXTERNAL Delta table references. A server can also be set to Databricks SQL.
 
         Fully-qualified `catalog.schema.table` names work natively for MANAGED tables.
         Rows are capped (default 200) to protect your context; add an explicit LIMIT for
@@ -115,7 +120,7 @@ def _annotate_sql_error(message: str) -> str:
     """Append the dialect hint when the failure looks like a DuckDB parse/bind error."""
     lowered = message.lower()
     if any(marker in lowered for marker in _DIALECT_ERROR_MARKERS):
-        return message + _DIALECT_HINT
+        return message + (_DATABRICKS_HINT if settings.sql_dialect == "databricks" else _DIALECT_HINT)
     return message
 
 

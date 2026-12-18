@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Query, Request, Response
 
+from minilake import sql_dialect
 from minilake.app import get_duckdb_pool
 from minilake.config import settings
 from minilake.errors import DatabricksError
@@ -1185,6 +1186,36 @@ async def _execute_sql_real(
     return columns, rows
 
 
+def _translate_databricks_sql(conn, sql: str) -> Optional[List[str]]:
+    """Translate Databricks SQL for DuckDB, or return None if the statement runs as it is."""
+
+    def column_types(table: str) -> Dict[str, str]:
+        try:
+            rows = conn.execute(_rewrite_sql_for_duckdb(f"DESCRIBE SELECT * FROM {table}")).fetchall()
+        except Exception:
+            # The table does not exist. The statement itself gives the error message.
+            return {}
+        return {row[0]: row[1] for row in rows}
+
+    return sql_dialect.translate(sql, column_types)
+
+
+async def _translate_insert(sql: str, catalog: Optional[str], schema_name: Optional[str]) -> str:
+    pool = get_duckdb_pool()
+    if not pool:
+        raise DatabricksError(error_code="INVALID_STATE", message="DuckDB pool not initialized", status_code=500)
+    conn = await pool.get_uc_connection()
+    async with await pool.get_uc_lock():
+        previous = await _apply_default_namespace(conn, catalog, schema_name)
+        try:
+            statements = _translate_databricks_sql(conn, sql)
+        except ValueError as e:
+            raise DatabricksError(error_code="INVALID_REQUEST", message=str(e), status_code=400)
+        finally:
+            _restore_default_namespace(conn, previous)
+    return statements[-1] if statements else sql
+
+
 async def _execute_sql_real_typed(
     warehouse_id: str,
     sql: str,
@@ -1197,6 +1228,7 @@ async def _execute_sql_real_typed(
     Uses UC connection (shared) instead of warehouse-specific connection,
     so that Unity Catalog tables are accessible to all warehouses.
     """
+    databricks_sql = sql if settings.sql_dialect == "databricks" else None
     sql = _debacktick_identifiers(sql)
 
     create_external = _classify_create_external(sql)
@@ -1211,6 +1243,10 @@ async def _execute_sql_real_typed(
     if delta_write is not None:
         await _validate_special_statement_namespace(catalog, schema_name)
         kind, storage_location, match = delta_write
+        if databricks_sql is not None and kind == "insert":
+            # DuckDB runs the query of an INSERT. Spark runs UPDATE and DELETE, so those stay as they are.
+            translated = await _translate_insert(databricks_sql, catalog, schema_name)
+            kind, storage_location, match = _classify_delta_write(translated) or delta_write
         columns, rows = await _execute_delta_write(kind, storage_location, match, catalog, schema_name)
         return columns, [None] * len(columns), rows, None
 
@@ -1233,9 +1269,6 @@ async def _execute_sql_real_typed(
             status_code=400,
         )
 
-    # Rewrite SQL to use DuckDB schema naming for UC tables
-    sql = _rewrite_sql_for_duckdb(sql)
-
     async with lock:
         # Apply the statement's default catalog/schema so unqualified names resolve, the
         # way `USE` would on a warehouse. The UC connection is shared by every warehouse,
@@ -1243,9 +1276,12 @@ async def _execute_sql_real_typed(
         # serializes all statement execution.
         previous = await _apply_default_namespace(conn, catalog, schema_name)
         try:
-            # Execute the SQL
-            logger.debug(f"Executing SQL on warehouse {warehouse_id}: {sql}")
-            result = conn.execute(sql)
+            statements = _translate_databricks_sql(conn, databricks_sql) if databricks_sql is not None else None
+            # Execute the SQL. Only the last statement has the result.
+            for statement in statements or [sql]:
+                statement = _rewrite_sql_for_duckdb(statement)
+                logger.debug(f"Executing SQL on warehouse {warehouse_id}: {statement}")
+                result = conn.execute(statement)
 
             # Fetch results. DuckDB's cursor description carries the declared type in
             # desc[1] — the only place a result column's type is available, since an

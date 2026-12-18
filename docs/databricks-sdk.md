@@ -99,7 +99,8 @@ Statements execute synchronously against real DuckDB. `cluster_size` is decorati
 start/stop are state flags — statements run regardless.
 
 > **This is DuckDB, not Spark SQL.** See [Troubleshooting](mcp/troubleshooting.md#sql-that-works-on-databricks-fails-here)
-> for the translation table.
+> for the translation table, or set
+> [`MINILAKE_SQL_DIALECT=databricks`](configuration.md#sql-dialect) to write Databricks SQL.
 
 ## Jobs
 

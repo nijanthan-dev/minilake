@@ -6,8 +6,11 @@ emulator rather than Databricks — real limits, not bugs — but a few have fix
 ## SQL that works on Databricks fails here
 
 ```
-Parser Error: syntax error at or near "MERGE"
+Catalog Error: Scalar Function with name date_format does not exist!
 ```
+
+Set [`MINILAKE_SQL_DIALECT=databricks`](../configuration.md#sql-dialect) to write Databricks SQL.
+The rest of this section is about the default.
 
 **SQL runs on DuckDB, not Spark SQL.** minilake rewrites only backtick identifiers, the
 `) USING <format>` DDL tail, and EXTERNAL Delta references. Everything else is DuckDB.
@@ -18,7 +21,8 @@ Parser Error: syntax error at or near "MERGE"
 | `from_unixtime(t)` | `to_timestamp(t)` |
 | `collect_list(x)` | `list(x)` |
 | `array_contains(a, x)` | `list_contains(a, x)` |
-| `MERGE INTO`, `explode()`, `VERSION AS OF` | no equivalent |
+| `explode(a)` | `unnest(a)` |
+| `VERSION AS OF` | no equivalent |
 
 `run_sql` appends a dialect hint to parser errors. The full list is in
 `minilake://sql-dialect` — read it before writing anything non-trivial.

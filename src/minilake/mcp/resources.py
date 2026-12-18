@@ -8,6 +8,7 @@ import base64
 import json
 from typing import Any
 
+from minilake.config import settings
 from minilake.mcp.client import MinilakeClient
 
 _UC = "/api/2.1/unity-catalog"
@@ -49,6 +50,28 @@ pipeline job tasks.
   survive.
 """
 
+DATABRICKS_SQL_DIALECT = """\
+# SQL dialect in minilake: Databricks SQL, translated to DuckDB
+
+This server has `MINILAKE_SQL_DIALECT=databricks`. Write Databricks SQL. minilake translates each
+statement and runs it on DuckDB. Do not write DuckDB SQL: `arr[0]` is the first item here.
+
+## Does not work, and fails with an error
+- Time travel (`VERSION AS OF`, `@v1`), `DESCRIBE HISTORY`, `RESTORE`.
+- Identity and generated columns, `INSERT OVERWRITE ... PARTITION`, `GRANT`.
+- `array_sort` with a comparator, `split` with a limit, `xxhash64`.
+
+## Different
+- `date - date` is a number of days. `hash()` gives other numbers.
+- `OPTIMIZE`, `VACUUM` and `ANALYZE` only check that the table exists.
+- `INSERT`/`UPDATE`/`DELETE` against an EXTERNAL Delta table runs as a real Spark job, so it costs
+  seconds. Batch the rows into one statement, and prefer run_python_script for anything bulk.
+
+## When a query fails
+The error is from DuckDB and shows the translated SQL. A function that "does not exist" has no
+translation yet: write the expression in another way.
+"""
+
 SQL_DIALECT = """\
 # SQL dialect in minilake: DuckDB, not Spark SQL
 
@@ -63,12 +86,11 @@ fails with a DuckDB parser/binder error.
 
 ## Works
 - `SELECT`, joins, CTEs, window functions, `GROUP BY`, `ORDER BY`, `LIMIT`.
-- `CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE` on MANAGED tables.
+- `CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE`, `MERGE INTO` on MANAGED tables.
 - Three-part names: `SELECT * FROM my_catalog.my_schema.my_table`.
 - DuckDB functions: `strftime`, `date_trunc`, `list_aggregate`, `unnest`, `regexp_matches`.
 
 ## Does not work
-- `MERGE INTO` — no DuckDB equivalent; read, compute and rewrite instead.
 - `LATERAL VIEW` / `explode()` — use DuckDB's `unnest()`.
 - Spark-specific functions: `date_format`, `from_unixtime`, `collect_list`, `array_contains`
   (DuckDB has `strftime`, `to_timestamp`, `list`, `list_contains`).
@@ -194,7 +216,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
     @mcp.resource("minilake://sql-dialect", mime_type="text/markdown")
     def sql_dialect() -> str:
         """DuckDB vs Spark SQL: what works, what does not, and the translations."""
-        return SQL_DIALECT
+        return DATABRICKS_SQL_DIALECT if settings.sql_dialect == "databricks" else SQL_DIALECT
 
     @mcp.resource("minilake://pyspark-guide", mime_type="text/markdown")
     def pyspark_guide() -> str:

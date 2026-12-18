@@ -27,7 +27,7 @@ Delta Lake files on disk and real Spark job execution in sibling Docker containe
 
 Two things will trip you up if you assume real Databricks:
 
-1. SQL runs on **DuckDB, not Spark SQL**. Read the `minilake://sql-dialect` resource
+1. By default, SQL runs as **DuckDB SQL, not Spark SQL**. Read the `minilake://sql-dialect` resource
    before writing anything non-trivial.
 2. PySpark reads and writes **by path** by default. `spark.table("cat.sch.tbl")` does work,
    but only with the Unity Catalog connector wired up explicitly, and only for EXTERNAL

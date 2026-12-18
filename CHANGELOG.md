@@ -16,6 +16,16 @@ this file records what changed between releases.
   configurations, VPC endpoints and private access settings (AWS PrivateLink), under
   `/api/2.0/accounts/{account_id}`. `GET /.well-known/databricks-config` answers as an
   account console for hosts named `accounts.*` or listed in `MINILAKE_ACCOUNT_HOSTS`.
+- **Databricks SQL.** `MINILAKE_SQL_DIALECT=databricks` translates statements with sqlglot before
+  they run on DuckDB. The default, `duckdb`, has not changed. The tests compare 476 statements
+  with results from Apache Spark 4.0.
+
+### Changed
+
+- **The image is about half the size.** It has no compiler, and it stores each Spark jar once. A
+  Python package without a wheel can no longer be compiled inside the container.
+- The image of this fork uses zstd compression, so it needs Docker 23 or later, or Podman. The
+  source code is in the last layer, so an update downloads only a few MB.
 
 ## [1.9.3] — 2026-11-05
 

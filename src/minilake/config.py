@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic_settings import BaseSettings
 
@@ -56,6 +56,11 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    # How SQL statements are read. `duckdb` runs them as DuckDB SQL, with a few Databricks
+    # clauses removed. `databricks` translates them from Databricks SQL (see sql_dialect.py).
+    # Any other value stops startup.
+    sql_dialect: Literal["duckdb", "databricks"] = "duckdb"
 
     # DuckDB settings
     duckdb_memory_limit: str = os.getenv("MINILAKE_DUCKDB_MEMORY_LIMIT", "4GB")

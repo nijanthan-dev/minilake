@@ -1,0 +1,215 @@
+"""Tests for `MINILAKE_SQL_DIALECT=databricks`.
+
+`spark_sql_reference.json` holds statements with the result that real Apache Spark 4.0 gives
+(ANSI mode, UTC). The few statements that only Databricks accepts, such as `QUALIFY`, have the
+documented result.
+"""
+
+import datetime
+import decimal
+import json
+import os
+import subprocess
+import sys
+import zlib
+from pathlib import Path
+
+import duckdb
+import httpx
+import pytest
+from persistence_helpers import _free_port, _start_minilake, _stop_minilake
+
+from minilake import sql_dialect
+
+REFERENCE = json.loads((Path(__file__).parent / "spark_sql_reference.json").read_text())
+
+# Statements that fail, or differ, for a known reason. Remove a line here when it starts to work.
+KNOWN_GAPS = {
+    "SELECT d - DATE'2024-03-01' = INTERVAL '4' DAY FROM t WHERE id=1": "date - date is a number of days",
+    "SELECT price / 3 FROM t WHERE id=1": "a decimal division keeps more digits",
+    "SELECT to_char(1234, '9999')": "to_char() of a number",
+    "SELECT histogram_numeric(id, 2) IS NOT NULL FROM t": "no such function",
+    "SELECT soundex('Robert'), ascii('A'), url_encode('a b')": "no soundex()",
+    "SELECT schema_of_json('{\"a\":1}')": "no such function",
+    "SELECT split('a1b2c', '\\\\d'), split('a,b,c', ',', 2)": "split() with a limit",
+    "SELECT cast(ts AS BIGINT), cast(ts AS DOUBLE) FROM t WHERE id = 1": "timestamp to double",
+    "SELECT array_sort(array(3, 1, 2), (a, b) -> CASE WHEN a < b THEN 1 WHEN a > b THEN -1 ELSE 0 END)": "comparator",
+    "SELECT aggregate(array(1, 2, 3), named_struct('s', 0, 'c', 0), (a, x) -> "
+    "named_struct('s', a.s + x, 'c', a.c + 1), a -> a.s / a.c)": "the start value has another type than the items",
+}
+
+
+def column_types(conn):
+    def lookup(table):
+        try:
+            return {row[0]: row[1] for row in conn.execute(f"DESCRIBE SELECT * FROM {table}").fetchall()}
+        except duckdb.Error:
+            return {}
+
+    return lookup
+
+
+def run(conn, sql):
+    for statement in sql_dialect.translate(sql, column_types(conn)):
+        cursor = conn.execute(statement)
+    return cursor
+
+
+def plain(value):
+    """The form of a value in the reference file. A map and a struct both become a list of values."""
+    if isinstance(value, dict):
+        if set(value) == {"map"}:
+            return [plain(item[1]) for item in value["map"]]
+        if set(value) == {"struct"}:
+            return [plain(item) for item in value["struct"]]
+        if set(value) == {"bytes"}:
+            return value["bytes"]
+        return [plain(item) for item in value.values()]
+    if isinstance(value, (list, tuple)):
+        return [plain(item) for item in value]
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return value
+    if isinstance(value, (int, float, decimal.Decimal)):
+        return "NaN" if value != value else round(float(value), 9)
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).hex()
+    if isinstance(value, datetime.datetime):
+        return "ts:" + value.isoformat(" ")
+    if isinstance(value, datetime.date):
+        return "date:" + value.isoformat()
+    return str(value)
+
+
+@pytest.fixture(scope="module")
+def conn():
+    conn = duckdb.connect()
+    sql_dialect.prepare_connection(conn)
+    for statement in REFERENCE["setup"]:
+        run(conn, statement)
+    yield conn
+    conn.close()
+
+
+@pytest.mark.parametrize("case", REFERENCE["statements"], ids=lambda case: case["sql"][:80])
+def test_same_result_as_spark(conn, case):
+    sql = case["sql"]
+    if sql in KNOWN_GAPS:
+        pytest.xfail(KNOWN_GAPS[sql])
+    if "error" in case:
+        with pytest.raises(duckdb.Error):
+            run(conn, sql).fetchall()
+        return
+    rows, expected = plain(run(conn, sql).fetchall()), plain(case["rows"])
+    if "ORDER BY" not in sql:
+        rows, expected = sorted(rows, key=str), sorted(expected, key=str)
+    assert rows == expected
+
+
+def test_functions_written_in_sql(conn):
+    """DuckDB has no such functions, and a Python one would need numpy, which is not installed."""
+    sql = "SELECT crc32('Spark'), crc32('é'), crc32(''), crc32(NULL), conv('ff', 16, 2), conv('100', 2, 10)"
+    values = [zlib.crc32(b"Spark"), zlib.crc32("é".encode()), 0, None, "11111111", "4"]
+    assert list(run(conn, sql).fetchone()) == values
+
+
+@pytest.mark.parametrize(
+    "sql, names",
+    [
+        ("SELECT count(*), sum(amt), max(name) FROM t", ["count(1)", "sum(amt)", "max(name)"]),
+        ("SELECT sum(amt) / count(*) FROM t", ["(sum(amt) / count(1))"]),
+        ("SELECT id + 1, name IS NOT NULL FROM t", ["(id + 1)", "(name IS NOT NULL)"]),
+        ("SELECT arr[0], m['x'], st.a FROM t WHERE id = 1", ["arr[0]", "m[x]", "a"]),
+        ("SELECT CAST(id AS STRING), date_format(d, 'yyyy') FROM t", ["CAST(id AS STRING)", "date_format(d, yyyy)"]),
+        ("SELECT upper(name) AS n, id FROM t", ["n", "id"]),
+    ],
+)
+def test_column_names(conn, sql, names):
+    assert [column[0] for column in run(conn, sql).description] == names
+
+
+@pytest.mark.parametrize(
+    "sql, message",
+    [
+        ("SELECT * FROM t VERSION AS OF 1", "Time travel"),
+        ("SELECT * FROM t@v1", "Time travel"),
+        ("DESCRIBE HISTORY t", "history"),
+        ("INSERT OVERWRITE t PARTITION (d = '2024-01-01') SELECT 1", "PARTITION"),
+        ("CREATE TABLE x (id BIGINT GENERATED ALWAYS AS IDENTITY)", "Identity"),
+        ("CREATE TABLE x (id INT) USING PARQUET LOCATION '/tmp/x'", "LOCATION"),
+        ("SELECT array_sort(arr, (a, b) -> b - a) FROM t", "comparator"),
+        ("SELECT xxhash64(id) FROM t", "xxhash64"),
+        ("SELEC 1", "PARSE_SYNTAX_ERROR"),
+    ],
+)
+def test_unsupported_sql_is_an_error(conn, sql, message):
+    """A statement never runs with a part left out."""
+    with pytest.raises(sql_dialect.UnsupportedSQLError, match=message):
+        run(conn, sql)
+
+
+def test_unknown_dialect_stops_startup():
+    env = {**os.environ, "MINILAKE_SQL_DIALECT": "spark"}
+    result = subprocess.run([sys.executable, "-c", "import minilake.config"], env=env, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "sql_dialect" in result.stderr
+
+
+@pytest.fixture(scope="module", params=["databricks", "duckdb"])
+def server(request, tmp_path_factory):
+    """Returns the dialect and a function that runs SQL through the statement API."""
+    port = _free_port()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("MINILAKE_SQL_DIALECT", request.param)
+        proc = _start_minilake(port, str(tmp_path_factory.mktemp(request.param)))
+    with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=60) as client:
+        warehouse = client.post("/api/2.0/sql/warehouses", json={"name": "w", "cluster_size": "Small"}).json()["id"]
+        client.post("/api/2.1/unity-catalog/catalogs", json={"name": "dev"})
+        client.post("/api/2.1/unity-catalog/schemas", json={"name": "raw", "catalog_name": "dev"})
+
+        def execute(sql):
+            body = {"statement": sql, "warehouse_id": warehouse, "catalog": "dev", "schema": "raw"}
+            response = client.post("/api/2.0/sql/statements", json=body).json()
+            if response.get("status", {}).get("state") != "SUCCEEDED":
+                return json.dumps(response)
+            return response.get("result", {}).get("data_array") or []
+
+        yield request.param, execute
+    _stop_minilake(proc)
+
+
+def test_statements_through_the_api(server):
+    dialect, execute = server
+    if dialect == "duckdb":
+        # The default has not changed: an array index counts from 1, as in DuckDB.
+        assert execute("SELECT [10, 20][1] AS x") == [[10]]
+        assert "does not exist" in execute("SELECT date_format(DATE '2024-03-05', 'yyyy') AS x")
+        return
+
+    for sql in (
+        "CREATE TABLE dev.raw.events (id BIGINT NOT NULL COMMENT 'the id', day DATE, tags ARRAY<STRING>, "
+        "attrs MAP<STRING, INT>) USING DELTA PARTITIONED BY (day) TBLPROPERTIES ('a' = 'b')",
+        "INSERT INTO events VALUES (1, '2024-03-05', array('x', 'y'), map('k', 1)), (2, NULL, array(), map())",
+        "CREATE VIEW first_tags AS SELECT id, tags[0] AS tag, date_add(day, 1) AS next FROM events WHERE size(tags) > 0",
+        "CREATE TABLE copy CLUSTER BY (id) AS SELECT id, size(tags) AS n FROM events",
+        "MERGE INTO copy t USING (SELECT 1 AS id, 9 AS n) s ON t.id = s.id WHEN MATCHED THEN UPDATE SET *",
+        "INSERT OVERWRITE copy SELECT id + 100, n FROM copy",
+        "OPTIMIZE copy ZORDER BY (id)",
+        "VACUUM copy RETAIN 168 HOURS",
+        "ALTER TABLE copy ADD COLUMNS (a INT, b STRING)",
+        "ALTER TABLE copy SET TBLPROPERTIES ('a' = 'b')",
+        "CREATE FUNCTION twice(x INT) RETURNS INT RETURN x * 2",
+        "CREATE TABLE deep DEEP CLONE copy",
+    ):
+        assert isinstance(execute(sql), list), (sql, execute(sql))
+    assert execute("SELECT * FROM first_tags") == [[1, "x", "2024-03-06"]]
+    assert execute("SELECT id, k, v FROM events LATERAL VIEW OUTER explode(attrs) e AS k, v ORDER BY id") == [
+        [1, "k", 1],
+        [2, None, None],
+    ]
+    assert execute("SELECT `id`, n, b FROM deep ORDER BY id") == [[101, 9, None], [102, 0, None]]
+    assert execute("SELECT twice(4)") == [[8]]
+    assert [row[1] for row in execute("SHOW TABLES IN dev.raw")] == ["copy", "deep", "events", "first_tags"]
+    # A statement that fails changes nothing, and the next statement runs.
+    assert "DIVIDE_BY_ZERO" in execute("INSERT OVERWRITE copy SELECT id / 0, n, a, b FROM copy")
+    assert execute("SELECT count(*) FROM copy") == [[2]]
+    assert "does not exist" in execute("OPTIMIZE no_such_table")

@@ -7,6 +7,7 @@ from typing import Callable, Optional
 
 import duckdb
 
+from minilake import sql_dialect
 from minilake.config import settings
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,8 @@ class DuckDBPool:
             uc_path = self.data_dir / "unity_catalog.duckdb"
             self._uc_connection = duckdb.connect(str(uc_path), config=self._connect_config())
             await self._init_delta_extension()
+            if settings.sql_dialect == "databricks":
+                sql_dialect.prepare_connection(self._uc_connection)
         return self._uc_connection
 
     async def _init_delta_extension(self) -> None:

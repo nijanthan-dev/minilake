@@ -17,8 +17,9 @@ changes it.
 
 **The most consequential one.** SQL runs on DuckDB, not Spark SQL. minilake rewrites only
 backtick identifiers, the `) USING <format>` DDL tail, and EXTERNAL Delta references.
-Everything else is DuckDB's dialect: `MERGE INTO`, `explode()`, `date_format()` and friends
-fail, and the resource lists the equivalents.
+Everything else is DuckDB's dialect: `explode()`, `date_format()` and friends fail, and the
+resource lists the equivalents. With `MINILAKE_SQL_DIALECT=databricks` the resource describes
+Databricks SQL instead.
 
 ### `minilake://pyspark-guide`
 

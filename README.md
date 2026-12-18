@@ -22,17 +22,21 @@ Website: <https://dmux.github.io/minilake/>
 
 > This is a fork of [dmux/minilake](https://github.com/dmux/minilake). It adds the
 > [account API](#account-level-resources): users, groups, service principals and AWS
-> PrivateLink networking.
+> PrivateLink networking. It can also [read Databricks SQL](#databricks-sql).
 
 ## Run it
 
 ```bash
-docker run -p 8000:8000 -e MINILAKE_ACCOUNT_HOSTS=127.0.0.1 ghcr.io/nijanthan-dev/minilake:1.9.3-account.1
+docker run -p 8000:8000 \
+  -e MINILAKE_ACCOUNT_HOSTS=127.0.0.1 \
+  -e MINILAKE_SQL_DIALECT=databricks \
+  ghcr.io/nijanthan-dev/minilake:1.9.3-account.2
 
 curl http://localhost:8000/_minilake/health
 ```
 
-`pip install minilake` installs the original project, without the account API.
+The image needs Docker 23 or later, or Podman. `pip install minilake` installs the original
+project, without the account API and without `MINILAKE_SQL_DIALECT`.
 
 The web SQL editor is at <http://localhost:8000/ui/>. Any token is accepted. The image
 downloads nothing at runtime, so it also works offline
@@ -55,6 +59,23 @@ sql("CREATE TABLE sales.store.orders (id BIGINT, customer VARCHAR)")
 sql("INSERT INTO sales.store.orders VALUES (1, 'Ana')")
 print(sql("SELECT * FROM sales.store.orders").result.data_array)  # [[1, 'Ana']]
 ```
+
+## Databricks SQL
+
+SQL runs on DuckDB. Set `MINILAKE_SQL_DIALECT=databricks` to write Databricks SQL, which
+MiniLake then translates with [sqlglot](https://github.com/tobymao/sqlglot):
+
+```sql
+SELECT date_format(day, 'EEEE'), tags[0], explode_outer(items) AS item FROM sales.store.orders;
+INSERT OVERWRITE sales.store.daily SELECT day, count(*) FROM sales.store.orders GROUP BY day;
+```
+
+The [test suite](https://github.com/nijanthan-dev/minilake/blob/main/tests/test_sql_dialect.py) compares 476 statements with the results of real
+Apache Spark 4.0; 466 give the same result. On queries that were not used to build the
+translation, about 85% did. A statement with no safe translation fails with an error.
+
+Without the setting, SQL is DuckDB's dialect, as in the original project.
+[Details and limits](https://github.com/nijanthan-dev/minilake/blob/main/docs/configuration.md#sql-dialect).
 
 ## Account-level resources
 
@@ -98,9 +119,10 @@ These are deliberate. MiniLake targets one developer running it locally.
   and private access settings work, as records only: no VPC or PrivateLink connection is
   made. Workspaces, credentials, storage configurations, metastore assignment, and the GCP
   and Azure variants return 501.
-- **The SQL dialect is DuckDB's**, not Spark SQL. Most Spark-only syntax and functions fail
-  with an error. A few statements run but give a different result: `arr[0]` counts from 1,
-  `ORDER BY` puts NULLs last, and `split` does not read its separator as a regular expression.
+- **Databricks SQL is a setting, and it is not complete.** With `MINILAKE_SQL_DIALECT=databricks`,
+  time travel, table history, identity columns, `GRANT`, and some functions fail with an error.
+  A decimal division can return more digits. Without the setting, the dialect is DuckDB's: most
+  Spark-only syntax fails, and `arr[0]`, `ORDER BY` with NULLs, and `split` give other results.
 - **Clusters are a state machine.** There is no Spark on them; Spark runs through Jobs.
 - **MANAGED tables are DuckDB tables with no files**, so Spark cannot see them. Use EXTERNAL
   Delta tables when Spark has to read the data.

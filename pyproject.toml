@@ -50,6 +50,7 @@ dependencies = [
     "pyarrow>=14.0",
     "cryptography>=42.0",
     "pytz>=2024.1",
+    "sqlglot>=30.0,<31",
 ]
 
 # Keep this below `dependencies`: a `[table]` header ends the parent table, so anything

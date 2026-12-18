@@ -14,11 +14,38 @@ Everything is set through environment variables. Nothing needs a config file.
 | `MINILAKE_VERBOSE` | unset | `1` for full `INFO` logs (per-request access logs, SQL and job traces). Off by default — only the startup banner and warnings appear |
 | `MINILAKE_SERVICES` | (all) | Comma-separated allowlist, e.g. `unity_catalog,sql_statements,sql_warehouses` |
 | `MINILAKE_DUCKDB_MEMORY_LIMIT` | `4GB` | DuckDB `memory_limit`, applied to every connection. Each database (the shared Unity Catalog one and each warehouse) gets its own limit. An invalid value stops startup |
+| `MINILAKE_SQL_DIALECT` | `duckdb` | `databricks` translates each SQL statement from Databricks SQL ([SQL dialect](#sql-dialect)). Any other value stops startup |
 | `MINILAKE_STATEMENT_CACHE_SIZE` | `500` | How many executed statements to keep. Backs both `GET /statements/{id}` and query history; the oldest lose their rows first, then their metadata |
 | `MINILAKE_DEV_CORS` | unset | `1` allows cross-origin API access, for running the web UI's Next.js dev server on another port. Leave off otherwise — minilake has no authentication ([Web UI](ui.md#development)) |
 | `MINILAKE_CORS_ORIGINS` | unset | Comma-separated browser origins allowed to call the API cross-origin, e.g. `http://localhost:3000` (`*` allows any). Also answers Chrome Private Network Access preflights. Use it to let an external web app such as OpenArchFlow reach minilake. minilake has no authentication, so only list origins you trust |
 | `MINILAKE_ACCOUNT_HOSTS` | unset | Comma-separated hosts (`name` or `name:port`) that answer as a Databricks account console, in addition to any `accounts.*` name. Needed for account-level Terraform resources ([Terraform](terraform.md#account-level-resources)) |
 | `MINILAKE_DUCKDB_EXTENSION_DIR` | unset (`/opt/duckdb-extensions` in the image) | Directory of pre-installed DuckDB extensions. When set, the server only `LOAD`s the `delta` extension and never downloads it, which is what makes the image work with no internet access |
+
+### SQL dialect
+
+`MINILAKE_SQL_DIALECT=duckdb` (the default) runs SQL as DuckDB SQL, with only backticks and the
+Databricks `CREATE TABLE` clauses removed.
+
+`MINILAKE_SQL_DIALECT=databricks` translates every statement first:
+
+- **Functions and syntax:** dates, strings, arrays, maps, structs, JSON, lambdas, window
+  functions, `explode`, `LATERAL VIEW`, `QUALIFY`, `PIVOT`, `js:path`.
+- **Meaning:** `arr[0]` is the first item, NULLs sort first, `1/0` is an error, a timestamp is in
+  UTC, and an unnamed column gets its Databricks name, such as `count(1)`.
+- **Statements:** `INSERT OVERWRITE`, `MERGE`, `CLONE`, SQL functions, `ALTER TABLE`,
+  `SHOW TABLES` and `SHOW SCHEMAS`. `OPTIMIZE`, `VACUUM` and `ANALYZE` only check that the table exists.
+
+These differ from Databricks:
+
+- **Not available, and fail with an error:** time travel, `DESCRIBE HISTORY`, identity and generated
+  columns, `INSERT OVERWRITE ... PARTITION`, `GRANT`, `array_sort` with a comparator, `split`
+  with a limit, `xxhash64`.
+- `hash()` returns other numbers than Databricks does.
+- A decimal division keeps more digits: `10.25 / 3` is `3.416666667`, not `3.416667`.
+- `date - date` is a number of days, not an interval.
+- An unnamed column with a long expression can get a slightly different name. Use `AS`.
+- `UPDATE` and `DELETE` on an EXTERNAL Delta table run in real Spark, so they need no translation.
+- A view keeps the translated SQL. Do not change the setting for a data folder that has views.
 
 ### Persistence
 
