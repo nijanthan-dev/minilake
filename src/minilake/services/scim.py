@@ -16,12 +16,13 @@ The current user from `identity.py` is seeded into the Users store at reset, so
 `Me` and `Users` never disagree about who is signed in.
 
 The same routes also serve the account-level directory
-(`/api/2.0/accounts/{account_id}/scim/v2/...`, see `accounts.py`). `build_router`
+(`/api/2.0/accounts/{account_id}/scim/v2/...`, see `services/accounts/`). `build_router`
 makes one set of routes for a prefix; a `directory` callable picks the store the
 request works on, so the workspace and each account keep separate principals.
 """
 
 import logging
+import random
 import re
 import uuid
 from copy import deepcopy
@@ -95,8 +96,9 @@ _seed_current_user()
 # `Invalid address to set: []string{""}`. Honouring the parameter is what makes
 # `databricks_group` work at all.
 #
-# `id` and `schemas` are always returned, as the spec requires.
-_ALWAYS_RETURNED = {"id", "schemas"}
+# `id` and `schemas` are always returned, as the spec requires. So is `applicationId`: the
+# provider reads a service principal without asking for it, and needs it all the same.
+_ALWAYS_RETURNED = {"id", "schemas", "applicationId"}
 
 
 def _project(record: Dict[str, Any], attributes: Optional[str], excluded: Optional[str]) -> Dict[str, Any]:
@@ -432,7 +434,9 @@ def _store(store: Directory, resource: str, payload: Dict[str, Any]) -> Dict[str
     _model, _schema, unique_attr, _label = _config(resource)
     _unique_check(store, resource, payload.get(unique_attr))
 
-    resource_id = payload.get("id") or str(uuid.uuid4())
+    # A number, as on Databricks. The Terraform provider reads the ID of a principal as an
+    # integer, for example in databricks_mws_permission_assignment.
+    resource_id = payload.get("id") or str(random.randint(10**15, 2**53 - 1))
     payload["id"] = resource_id
     store[resource][resource_id] = payload
 

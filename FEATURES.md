@@ -841,28 +841,46 @@ plus `GET` / `PUT` / `PATCH` / `DELETE` on `/{id}` for each — 18 routes.
 
 ---
 
-### 17a-2. **Account API — Principals & Network Records** ✅
+### 17a-2. **Account API** ✅
 
-**Modules:** `minilake/services/accounts.py`, `minilake/services/scim.py`
-**Endpoints:** under `/api/2.0/accounts/{account_id}`: the SCIM routes of §17a at
-`/scim/v2/...`; `POST` / `GET` / `DELETE` on `/networks` and `/vpc-endpoints`; the same
-plus `PUT` on `/private-access-settings`. Also `GET /.well-known/databricks-config`.
+**Modules:** `minilake/services/accounts/`, `minilake/services/scim.py`
+**Endpoints:** every endpoint that `AccountClient` of the Python SDK calls, under
+`/api/2.0/accounts/{account_id}`, `/api/2.1/accounts/{account_id}` and their `/preview/` forms.
+Also `GET /.well-known/databricks-config`.
+
+| Area | Records |
+|---|---|
+| Workspaces | workspaces, credentials, storage configurations, customer-managed keys, networks, VPC endpoints, private access settings |
+| Unity Catalog | metastores, workspace assignments, storage credentials |
+| Identity | users, groups and service principals (SCIM and the v2 API), service principal secrets, workspace permissions, account rule sets, federation policies, app integrations |
+| Serverless | network connectivity configurations, private endpoint rules, network policies, private network gateways |
+| Account | settings, user preferences, IP access lists, budgets, budget policies, log delivery, usage, failover groups, stable URLs |
 
 **Key Features:**
 
-- ✅ Each account ID has its own users, groups and service principals, separate from the
-  workspace's. An account exists as soon as a client names it
-- ✅ A network record names registered endpoints as `rest_api` and `dataplane_relay`. A network
-  or private access setting that names an unregistered endpoint is rejected with 400
+- ✅ An account exists as soon as a client names it. Its users, groups and service principals are
+  separate from those of the workspace API
+- ✅ A new account has one workspace and one metastore: the ones that the workspace API serves
+- ✅ A record must name other records that exist in the same account, or the answer is 400
+- ✅ A credential, storage configuration, key, network, VPC endpoint or private access setting in
+  use cannot be deleted (409), and neither can the root credential of a metastore
+- ✅ `terraform destroy` deletes a network connectivity configuration or a network policy without
+  a step that takes it off the workspace. MiniLake allows that and clears the workspace
 - ✅ `databricks-config` says `host_type: account` for a host name that starts with
   `accounts.` or is in `MINILAKE_ACCOUNT_HOSTS`, so the Terraform provider accepts
   account-level resources over plain HTTP. Other hosts still get 501
-- ⚠️ Databricks records only: no AWS network or connection is made, and no AWS ID is checked. A
-  network stays `UNATTACHED`, an endpoint is `available` at once, and `use_case` is left out
-- 🚫 Not implemented: workspaces, credentials, storage configurations, metastore
-  assignment, and the GCP and Azure variants. These return 501
+- ✅ `workspace_url` is always the address of this server. Without it, the Terraform provider
+  makes up a `cloud.databricks.com` name
+- ⚠️ These are records. MiniLake creates no workspace, network or key in a cloud, checks no AWS ID
+  and enforces nothing. A new workspace is `RUNNING` at once and shows the same data as the first
+- ⚠️ Usage is empty and the spend of a budget is 0, because nothing here costs money
+- ⚠️ `AccountClient.get_workspace_client()` builds the host from the deployment name and ignores
+  `workspace_url`. Use `WorkspaceClient(host=...)`
+- 🚫 The GCP and Azure forms of these records return 501
 
-**Status:** ✅ Tested — `tests/test_accounts.py`, `tests/test_accounts_persistence.py`
+**Status:** ✅ Tested: `tests/test_accounts.py`, `tests/test_accounts_full.py`,
+`tests/test_accounts_persistence.py`. `tests/test_accounts_coverage.py` reads the SDK and checks
+that every `AccountClient` call has a route.
 
 ---
 

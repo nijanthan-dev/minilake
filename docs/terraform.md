@@ -70,10 +70,20 @@ provider "databricks" {
 }
 ```
 
-With `provider = databricks.account`, these work: `databricks_user`, `databricks_group`,
-`databricks_group_member`, `databricks_service_principal`, `databricks_mws_vpc_endpoint`,
-`databricks_mws_networks` and `databricks_mws_private_access_settings`. The suite tests
-the API through the SDK; `tests/terraform/` does not cover these resources yet.
+With `provider = databricks.account`, the account-level resources for AWS work:
+
+| Area | Resources |
+|---|---|
+| Workspaces | `databricks_mws_workspaces`, `databricks_mws_credentials`, `databricks_mws_storage_configurations`, `databricks_mws_customer_managed_keys`, `databricks_mws_networks`, `databricks_mws_vpc_endpoint`, `databricks_mws_private_access_settings`, `databricks_mws_log_delivery` |
+| Unity Catalog | `databricks_metastore`, `databricks_metastore_assignment`, `databricks_metastore_data_access`, `databricks_storage_credential` |
+| Identity | `databricks_user`, `databricks_group`, `databricks_group_member`, `databricks_service_principal`, their `_role` resources, `databricks_service_principal_secret`, `databricks_mws_permission_assignment`, `databricks_access_control_rule_set` |
+| Sign-in | `databricks_account_federation_policy`, `databricks_service_principal_federation_policy`, `databricks_custom_app_integration` |
+| Serverless | `databricks_mws_network_connectivity_config`, `databricks_mws_ncc_private_endpoint_rule`, `databricks_mws_ncc_binding`, `databricks_account_network_policy`, `databricks_workspace_network_option` |
+| Cost and recovery | `databricks_budget`, `databricks_budget_policy`, `databricks_disaster_recovery_failover_group`, `databricks_disaster_recovery_stable_url` |
+
+These are records: nothing is created in AWS. The `workspace_url` of a new workspace is the address
+of this server, and every workspace shows the same data. The suite tests the API through the SDK.
+`tests/terraform/` does not cover these resources yet.
 
 As on Databricks, `terraform destroy` deactivates an account user or service principal and does
 not delete it. To create the same user again, set `force = true` on `databricks_user`.

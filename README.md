@@ -21,8 +21,9 @@ Docker container. Everything else in the API is either stored and read back, or 
 Website: <https://dmux.github.io/minilake/>
 
 > This is a fork of [dmux/minilake](https://github.com/dmux/minilake). It adds the
-> [Databricks account API](#account-level-resources), for example account users, groups and
-> service principals. It can also [read Databricks SQL](#databricks-sql).
+> [Databricks account API](#account-level-resources): workspaces, credentials, metastores,
+> account users and everything else that `AccountClient` calls. It can also
+> [read Databricks SQL](#databricks-sql).
 
 ## Run it
 
@@ -89,10 +90,25 @@ from databricks.sdk import AccountClient
 
 a = AccountClient(host="http://127.0.0.1:8000", account_id="any-value", token="dev")
 a.groups.create(display_name="platform")
+print([w.workspace_name for w in a.workspaces.list()])
 ```
+
+Every call of `AccountClient` has an answer:
+
+| Area | What works |
+|---|---|
+| Workspaces | workspaces, credentials, storage configurations, customer-managed keys, networks, VPC endpoints, private access settings |
+| Unity Catalog | metastores, workspace assignments, storage credentials |
+| Identity | users, groups, service principals, secrets, workspace permissions, rule sets, federation policies, app integrations |
+| Serverless | network connectivity configurations, private endpoint rules, network policies |
+| Account | settings, IP access lists, budgets, budget policies, log delivery, usage, failover groups |
 
 The same host works for account-level Terraform resources
 ([setup](https://github.com/nijanthan-dev/minilake/blob/main/docs/terraform.md#account-level-resources)).
+
+These are records. MiniLake builds nothing in a cloud and makes no network. It does check that a
+record names other records that exist, and that a record in use is not deleted.
+[Details and limits](https://github.com/nijanthan-dev/minilake/blob/main/FEATURES.md#17a-2-account-api-).
 
 ## Documentation
 
@@ -117,11 +133,11 @@ These are deliberate. MiniLake targets one developer running it locally.
 - **No access control.** The Permissions and Grants APIs store and return what you give
   them, and nothing is enforced. A test that passes here says nothing about grants in a
   real workspace.
-- **The account API is partial, and it stores records only.** Users, groups, service
-  principals, network configurations, VPC endpoint registrations and private access settings
-  work. MiniLake emulates Databricks, not AWS: it makes no network and no connection for them.
-  Workspaces, credentials, storage configurations, metastore assignment, and the GCP and Azure
-  variants return 501.
+- **The account API stores records only.** MiniLake emulates Databricks, not a cloud: it creates
+  no workspace, network or key, and it checks no AWS ID. A new workspace is `RUNNING` at once, and
+  its URL is the same local server with the same data. The GCP and Azure forms return 501.
+- **`AccountClient.get_workspace_client()` can leave your machine.** The Python SDK builds the host
+  from the deployment name and ignores the local URL. Use `WorkspaceClient(host=...)`.
 - **Databricks SQL is a setting, and it is not complete.** With `MINILAKE_SQL_DIALECT=databricks`,
   time travel, table history, identity columns, `GRANT`, and some functions fail with an error.
   A decimal division can return more digits. Without the setting, the dialect is DuckDB's: most

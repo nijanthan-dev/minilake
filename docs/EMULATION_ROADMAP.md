@@ -13,7 +13,7 @@ minilake answers **267 of the 1168 endpoints** the `databricks-sdk` calls — 22
 
 That headline number understates things, and the roadmap used to repeat it without
 the qualification. **604 of the missing endpoints are in blocks this project has
-deliberately decided not to emulate** (MLflow, the Account API, identity v2,
+deliberately decided not to emulate** (MLflow,
 marketplace, Genie, Lakebase, vector search, serving, clean rooms, apps). Against the
 *reachable* surface, coverage is **267 of 564 — about 47%**. That is the number worth
 tracking.
@@ -166,7 +166,6 @@ Recorded with measured counts so the decision is visible, not forgotten.
 | Group | Missing | Why not |
 |---|---:|---|
 | `/api/2.0/mlflow` | 68 | Largest single block. Real MLflow is trivially runnable locally on its own — emulating it buys little. |
-| `/api/2.0/accounts` + `/api/2.1/accounts` | 73 | Account API, not workspace API. Out of scope by design. |
 | `/api/2.0/pipelines` | 13 | DLT. Would need a real declarative-pipeline engine to be anything but a fake state machine. |
 | `/api/2.0/postgres`, `/api/2.0/database` | 40 | Lakebase. |
 | `/api/2.0/vector-search`, `ai-search` | 20 | |

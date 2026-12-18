@@ -10,6 +10,20 @@ this file records what changed between releases.
 
 ## [Unreleased]
 
+### Added
+
+- **The complete account API.** Every call of `AccountClient` in the Python SDK has an answer:
+  workspaces, credentials, storage configurations, customer-managed keys, metastores, the v2
+  identity API, workspace permissions, rule sets, federation, app integrations, serverless
+  networking, settings, budgets, log delivery and disaster recovery. These are records: nothing is
+  created in a cloud. The GCP and Azure forms return 501.
+- `GET /api/2.1/unity-catalog/models` returns an empty list. Current versions of the Terraform
+  provider ask for it when they destroy a schema with `force_destroy`.
+
+### Changed
+
+- The ID of a new user, group or service principal is a number of 16 digits, as on Databricks.
+
 ### Fixed
 
 - The documentation no longer says that this project adds AWS PrivateLink networking. It stores

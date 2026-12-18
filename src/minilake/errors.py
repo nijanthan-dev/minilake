@@ -1,6 +1,7 @@
 """Databricks-compatible error responses."""
 
 import logging
+from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -18,10 +19,12 @@ class DatabricksError(Exception):
         error_code: str,
         message: str,
         status_code: int = 400,
+        details: Optional[List[Dict[str, Any]]] = None,
     ):
         self.error_code = error_code
         self.message = message
         self.status_code = status_code
+        self.details = details
         super().__init__(message)
 
     def dict(self) -> dict:
@@ -64,6 +67,7 @@ def install_exception_handlers(app: FastAPI) -> None:
             content={
                 "error_code": exc.error_code,
                 "message": exc.message,
+                **({"details": exc.details} if exc.details else {}),
             },
         )
 
