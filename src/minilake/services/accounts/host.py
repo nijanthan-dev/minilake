@@ -38,7 +38,8 @@ def workspace_url(request: Request) -> str:
     if name.startswith("accounts.") and not name.endswith("databricks.com"):
         name = name.removeprefix("accounts.")
     elif _is_account_host(host):
-        name = next((n for n in ("localhost", "127.0.0.1") if n not in settings.account_host_set), name)
+        names = [n for n in ("localhost", "127.0.0.1") if not _is_account_host(f"{n}:{port}" if port else n)]
+        name = names[0] if names else name
     return f"{request.url.scheme}://{name}{':' + port if port else ''}"
 
 

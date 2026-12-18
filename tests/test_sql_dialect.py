@@ -113,6 +113,32 @@ def test_functions_written_in_sql(conn):
 
 
 @pytest.mark.parametrize(
+    "sql, row",
+    [
+        (
+            "CAST(CAST(9007199254740993 AS DECIMAL(20, 0)) AS BIGINT), CAST(CAST(-1.9 AS DECIMAL(5, 2)) AS INT)",
+            (9007199254740993, -1),
+        ),
+        ("pmod(7, -3), pmod(-7, 3), pmod(-7, -3)", (1, 2, -1)),
+        ("find_in_set(NULL, 'a,b'), find_in_set('c', 'a,b'), find_in_set('b', 'a,b')", (None, 0, 2)),
+        ("TRY_CAST(v AS INT), TRY_CAST('1.9' AS INT), CAST(' +12 ' AS INT) FROM VALUES ('abc') s(v)", (None, None, 12)),
+        ("array_except(array(1, 2, NULL), array(2)), array_except(NULL, array(1))", ([1, None], None)),
+        ("arrays_overlap(array(1, NULL), array(2)), arrays_overlap(array(1), array(2))", (None, False)),
+        ("arrays_overlap(array(1, NULL), array(1)), arrays_overlap(array(), array(NULL))", (True, False)),
+    ],
+)
+def test_odd_values(conn, sql, row):
+    """NULL, a negative number, a large number and text that is not a number. The rows are the Spark rules."""
+    assert run(conn, f"SELECT {sql}").fetchone() == row
+
+
+@pytest.mark.parametrize("value", ["'1.9'", "'1e2'", "'abc'", "v"])
+def test_text_that_is_not_a_whole_number_is_an_error(conn, value):
+    with pytest.raises(duckdb.Error, match="CAST_INVALID_INPUT"):
+        run(conn, f"SELECT CAST({value} AS INT) FROM VALUES ('1.9') s(v)").fetchall()
+
+
+@pytest.mark.parametrize(
     "sql, names",
     [
         ("SELECT count(*), sum(amt), max(name) FROM t", ["count(1)", "sum(amt)", "max(name)"]),
@@ -173,6 +199,7 @@ def server(request, tmp_path_factory):
                 return json.dumps(response)
             return response.get("result", {}).get("data_array") or []
 
+        execute.client = client
         yield request.param, execute
     _stop_minilake(proc)
 
@@ -213,6 +240,27 @@ def test_statements_through_the_api(server):
     assert "DIVIDE_BY_ZERO" in execute("INSERT OVERWRITE copy SELECT id / 0, n, a, b FROM copy")
     assert execute("SELECT count(*) FROM copy") == [[2]]
     assert "does not exist" in execute("OPTIMIZE no_such_table")
+
+
+def test_function_from_the_catalog_api_uses_the_dialect(server):
+    dialect, execute = server
+    function = {
+        "name": "first_item",
+        "catalog_name": "dev",
+        "schema_name": "raw",
+        "input_params": {"parameters": [{"name": "x", "type_text": "array<int>", "type_name": "ARRAY", "position": 0}]},
+        "data_type": "INT",
+        "full_data_type": "INT",
+        "routine_body": "SQL",
+        "routine_definition": "x[0]",
+    }
+    response = execute.client.post("/api/2.1/unity-catalog/functions", json={"function_info": function})
+    assert response.status_code == 200, response.text
+    # An index counts from 0 on Databricks, and from 1 on DuckDB.
+    if dialect == "databricks":
+        assert execute("SELECT dev.raw.first_item(array(5, 6))") == [[5]]
+    else:
+        assert execute("SELECT dev.raw.first_item([5, 6])") == [[None]]
 
 
 @pytest.mark.parametrize(

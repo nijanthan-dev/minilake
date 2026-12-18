@@ -5,6 +5,7 @@ Driven through the real `AccountClient`, one test for each area of `services/acc
 
 import json
 import urllib.request
+from types import SimpleNamespace
 
 import pytest
 from databricks.sdk import AccountClient
@@ -22,6 +23,9 @@ from databricks.sdk.service import (
     settings,
     settingsv2,
 )
+from starlette.requests import Request
+
+from minilake.services.accounts import host as host_module
 
 A = "11111111-2222-3333-4444-555555555555"  # the account of the `account_client` fixture
 BUILT_IN_WORKSPACE = 1234567890123456
@@ -132,6 +136,31 @@ def test_workspace_url_is_always_this_server(minilake_server: str, host: str, ur
     assert [w["workspace_url"] for w in workspaces] == [url]
 
 
+@pytest.mark.parametrize(
+    ("account_hosts", "host", "url"),
+    [
+        ({"localhost:9000"}, "localhost:9000", "http://127.0.0.1:9000"),
+        ({"127.0.0.1"}, "127.0.0.1:8000", "http://localhost:8000"),
+    ],
+)
+def test_workspace_url_is_not_the_account_console(monkeypatch: pytest.MonkeyPatch, account_hosts, host, url):
+    monkeypatch.setattr(host_module, "settings", SimpleNamespace(account_host_set=account_hosts))
+    scope = {"type": "http", "scheme": "http", "path": "/", "headers": [(b"host", host.encode())]}
+    assert host_module.workspace_url(Request(scope)) == url
+
+
+def test_workspace_can_be_sent_back_whole(acct: AccountClient):
+    workspace = _workspace(acct)
+    path = f"/api/2.0/accounts/{A}/workspaces/{workspace.workspace_id}"
+    body = acct.api_client.do("GET", path)
+    assert body["workspace_url"]
+    body["credentials_id"] = _credentials(acct)
+    acct.api_client.do("PATCH", path, body=body)
+    assert acct.workspaces.get(workspace.workspace_id).credentials_id == body["credentials_id"]
+    with pytest.raises(BadRequest, match="workspace_name"):
+        acct.api_client.do("PATCH", path, body=body | {"workspace_name": "other"})
+
+
 # ---------------------------------------------------------------------------- metastores
 
 
@@ -222,6 +251,19 @@ def test_v2_principals_are_the_scim_principals(acct: AccountClient):
     assert len(parents) == 1
     acct.iam_v2.delete_user(user.user_id)
     assert list(acct.iam_v2.list_direct_group_members(int(group.group_id))) == []
+
+
+def test_v2_update_keeps_a_display_name_of_its_own(acct: AccountClient):
+    user = acct.users.create(
+        user_name="ada@example.com", display_name="Countess Ada", name=iam.Name(given_name="Ada", family_name="King")
+    )
+    body = {"username": "ada@example.com", "full_name": {"given_name": "Ada", "family_name": "Lovelace"}}
+    path = f"/api/2.0/identity/accounts/{A}/users/{user.id}"
+    acct.api_client.do("PATCH", path, query={"update_mask": "external_id"}, body=body | {"external_id": "x"})
+    changed = acct.users.get(user.id)
+    assert (changed.external_id, changed.display_name) == ("x", "Countess Ada")
+    acct.api_client.do("PATCH", path, query={"update_mask": "full_name"}, body=body)
+    assert acct.users.get(user.id).display_name == "Ada Lovelace"
 
 
 def test_names_in_the_v2_identity_api(minilake_server: str, acct: AccountClient):
@@ -415,6 +457,20 @@ def test_setting_with_an_etag(acct: AccountClient):
     assert api.get().disable_legacy_features.value is False
 
 
+def test_setting_becomes_false_when_the_client_leaves_the_value_out(acct: AccountClient):
+    """The Go SDK, and so the Terraform provider, does not send a value that is false."""
+    api = acct.settings.llm_proxy_partner_powered_account
+    wanted = settings.LlmProxyPartnerPoweredAccount(settings.BooleanMessage(value=True), etag=api.get().etag)
+    assert api.update(True, wanted, "boolean_val.value").boolean_val.value is True
+    path = f"/api/2.0/accounts/{A}/settings/types/llm_proxy_partner_powered/names/default"
+    body = {"allow_missing": True, "field_mask": "boolean_val.value"}
+    etag = api.get().etag
+    with pytest.raises(BadRequest, match="boolean_val is required"):
+        acct.api_client.do("PATCH", path, body=body | {"setting": {"etag": etag}})
+    acct.api_client.do("PATCH", path, body=body | {"setting": {"etag": etag, "boolean_val": {}}})
+    assert api.get().boolean_val.value is False
+
+
 def test_settings_by_name(acct: AccountClient):
     with pytest.raises(NotFound):
         acct.settings_v2.get_public_account_setting("some_setting")
@@ -531,6 +587,12 @@ def test_failover_moves_the_stable_url(acct: AccountClient, minilake_server: str
         group.name, "us-west-2", disasterrecovery.FailoverFailoverGroupRequestFailoverType.FORCED
     )
     assert api.get_stable_url(url.name).effective_workspace_id == str(west.workspace_id)
+    for field in ("workspace_sets", "regions"):
+        with pytest.raises(BadRequest, match=field):
+            acct.api_client.do(
+                "PATCH", f"/api/disaster-recovery/v1/{group.name}", query={"update_mask": field}, body={}
+            )
+    assert api.get_failover_group(group.name).regions == ["us-east-1", "us-west-2"]
     api.delete_failover_group(group.name)
     api.delete_stable_url(url.name)
 

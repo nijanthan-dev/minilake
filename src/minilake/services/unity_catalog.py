@@ -1219,11 +1219,15 @@ async def _create_duckdb_macro(function: Dict[str, Any]) -> None:
         return
 
     catalog_name, schema_name = function["catalog_name"], function["schema_name"]
-    signature = _macro_signature(function)
-    sql = f'CREATE OR REPLACE MACRO "{catalog_name}"."{schema_name}".{signature} AS ({definition})'
+    name = f'"{catalog_name}"."{schema_name}".{_macro_signature(function)}'
+    sql = f"CREATE OR REPLACE MACRO {name} AS ({definition})"
     try:
         conn = await pool.get_uc_connection()
         async with await pool.get_uc_lock():
+            if settings.sql_dialect == "databricks":
+                from minilake import sql_dialect  # loads sqlglot, see duckdb_pool.py
+
+                sql = sql_dialect.translate_macro(name, definition)
             conn.execute(sql)
     except Exception as e:
         # The metadata is still registered — a function DuckDB cannot express is a

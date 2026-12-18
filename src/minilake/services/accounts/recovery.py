@@ -7,6 +7,7 @@ between workspaces. A stable URL is the address of this server, as every workspa
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Request
+from pydantic import ValidationError
 
 from minilake.models.accounts import FailoverGroupRequest, FailoverRequest, StableUrlRequest
 from minilake.services.accounts.host import workspace_url
@@ -49,6 +50,11 @@ def _require_new(acct: Account, kind: Kind, record_id: Optional[str]) -> str:
 
 
 def _check_group(acct: Account, account_id: str, group: Record) -> None:
+    try:
+        FailoverGroupRequest.model_validate(group)  # An update can clear or break a field.
+    except ValidationError as error:
+        wrong = {str(e["loc"][0]) for e in error.errors()}
+        raise invalid(f"These fields are required, or have a wrong value: {', '.join(sorted(wrong))}.") from None
     if group["initial_primary_region"] not in group["regions"]:
         raise invalid("initial_primary_region must be one of the regions")
     for workspace_set in group["workspace_sets"]:

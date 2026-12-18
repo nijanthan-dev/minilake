@@ -148,7 +148,7 @@ def _to_scim(kind: str, body: Record, current: Record) -> Record:
     if kind == "users":
         name = result.get("name") or {}
         full = " ".join(n for n in (name.get("givenName"), name.get("familyName")) if n)
-        if full:
+        if full and name != current.get("name"):
             result["displayName"] = full
     return result
 

@@ -30,8 +30,11 @@ _MACROS = (
     """spark_div(a, b) AS CASE WHEN b = 0 THEN error('[DIVIDE_BY_ZERO] Division by zero. Use `try_divide` to tolerate divisor being 0 and return NULL instead.') ELSE a / b END""",
     """spark_int_div(a, b) AS CASE WHEN b = 0 THEN error('[DIVIDE_BY_ZERO] Division by zero. Use `try_divide` to tolerate divisor being 0 and return NULL instead.') ELSE CAST(trunc(a // b) AS BIGINT) END""",
     """spark_mod(a, b) AS CASE WHEN b = 0 THEN error('[REMAINDER_BY_ZERO] Remainder by zero. Use `try_mod` to tolerate divisor being 0 and return NULL instead.') ELSE a % b END""",
-    """spark_trunc(x) AS CASE WHEN typeof(x) IN ('DOUBLE', 'FLOAT') OR typeof(x) LIKE 'DECIMAL%' THEN CAST(trunc(TRY_CAST(x AS DOUBLE)) AS BIGINT) WHEN typeof(x) = 'TIMESTAMP' THEN CAST(floor(epoch(TRY_CAST(x AS TIMESTAMP))) AS BIGINT) ELSE CAST(x AS BIGINT) END""",
-    """pmod(a, b) AS spark_mod(spark_mod(a, b) + b, b)""",
+    # A DECIMAL keeps all its digits, and text must be a whole number.
+    """spark_trunc(x) AS CASE WHEN x IS NULL THEN NULL WHEN typeof(x) LIKE 'DECIMAL%' THEN coalesce(CAST(trunc(TRY_CAST(x AS DECIMAL(38, 18))) AS BIGINT), CAST(trunc(TRY_CAST(x AS DOUBLE)) AS BIGINT)) WHEN typeof(x) IN ('DOUBLE', 'FLOAT') THEN CAST(trunc(TRY_CAST(x AS DOUBLE)) AS BIGINT) WHEN typeof(x) = 'VARCHAR' AND NOT regexp_full_match(CAST(x AS VARCHAR), '\\s*[+-]?[0-9]+\\s*') THEN error('[CAST_INVALID_INPUT] The value ''' || CAST(x AS VARCHAR) || ''' of the type "STRING" cannot be cast to an integer because it is malformed. Use `try_cast` to tolerate malformed input and return NULL instead.') WHEN typeof(x) = 'TIMESTAMP' THEN CAST(floor(epoch(TRY_CAST(x AS TIMESTAMP))) AS BIGINT) ELSE CAST(x AS BIGINT) END""",
+    # For TRY_CAST: the same, with NULL in place of an error.
+    """spark_try_trunc(x) AS CASE WHEN x IS NULL THEN NULL WHEN typeof(x) LIKE 'DECIMAL%' THEN coalesce(TRY_CAST(trunc(TRY_CAST(x AS DECIMAL(38, 18))) AS BIGINT), TRY_CAST(trunc(TRY_CAST(x AS DOUBLE)) AS BIGINT)) WHEN typeof(x) IN ('DOUBLE', 'FLOAT') THEN TRY_CAST(trunc(TRY_CAST(x AS DOUBLE)) AS BIGINT) WHEN typeof(x) = 'VARCHAR' AND NOT regexp_full_match(CAST(x AS VARCHAR), '\\s*[+-]?[0-9]+\\s*') THEN NULL WHEN typeof(x) = 'TIMESTAMP' THEN TRY_CAST(floor(epoch(TRY_CAST(x AS TIMESTAMP))) AS BIGINT) ELSE TRY_CAST(x AS BIGINT) END""",
+    """pmod(a, b) AS CASE WHEN spark_mod(a, b) < 0 THEN spark_mod(spark_mod(a, b) + b, b) ELSE spark_mod(a, b) END""",
     """bround(x) AS round_even(x, 0), (x, d) AS round_even(x, d)""",
     """e() AS exp(1)""",
     """rint(x) AS round_even(x, 0)""",
@@ -57,9 +60,10 @@ _MACROS = (
     """get(x, i) AS CASE WHEN i < 0 THEN NULL ELSE x[i + 1] END""",
     """spark_position(x, v) AS CASE WHEN x IS NULL OR v IS NULL THEN NULL ELSE coalesce(list_position(x, v), 0) END""",
     """spark_distinct(x) AS list_filter(x, lambda v, i: list_position(x, v) = i)""",
-    """spark_intersect(a, b) AS spark_distinct(list_filter(a, lambda v: list_position(b, v) IS NOT NULL))""",
+    """spark_intersect(a, b) AS CASE WHEN a IS NULL OR b IS NULL THEN NULL ELSE spark_distinct(list_filter(a, lambda v: list_position(b, v) IS NOT NULL)) END""",
+    """spark_except(a, b) AS CASE WHEN a IS NULL OR b IS NULL THEN NULL ELSE spark_distinct(list_filter(a, lambda v: list_position(b, v) IS NULL)) END""",
     """array_union(a, b) AS CASE WHEN a IS NULL OR b IS NULL THEN NULL ELSE spark_distinct(list_concat(a, b)) END""",
-    """arrays_overlap(a, b) AS list_has_any(a, b)""",
+    """arrays_overlap(a, b) AS CASE WHEN a IS NULL OR b IS NULL THEN NULL WHEN list_has_any(a, b) THEN true WHEN len(a) > 0 AND len(b) > 0 AND (list_position(a, NULL) IS NOT NULL OR list_position(b, NULL) IS NOT NULL) THEN NULL ELSE false END""",
     """array_repeat(x, n) AS list_transform(range(n), lambda i: x)""",
     """spark_reverse(x VARCHAR) AS reverse(x), (x) AS list_reverse(x)""",
     """spark_or_null(x) AS CASE WHEN x IS NULL OR len(x) = 0 THEN [NULL] ELSE x END""",
@@ -70,7 +74,7 @@ _MACROS = (
     """crc32(x) AS xor(list_reduce(list_transform(range(octet_length(encode(x))), lambda i: CAST('0x' || substr(hex(encode(x)), 2 * i + 1, 2) AS BIGINT)), lambda c, b: list_reduce(range(8), lambda r, k: CASE WHEN r & 1 = 1 THEN xor(r >> 1, 3988292384) ELSE r >> 1 END, xor(c, b)), CAST(4294967295 AS BIGINT)), 4294967295)""",
     """spark_words(x) AS CASE WHEN x IS NULL THEN CAST([] AS VARCHAR[]) WHEN typeof(x) LIKE '%[]' THEN list_filter(TRY_CAST(x AS VARCHAR[]), lambda v: v IS NOT NULL) ELSE [CAST(x AS VARCHAR)] END""",
     """substring_index(s, d, n) AS CASE WHEN n = 0 OR d = '' THEN '' WHEN n > 0 THEN array_to_string(string_split(s, d)[1:n], d) ELSE array_to_string(list_reverse(list_reverse(string_split(s, d))[1:-n]), d) END""",
-    """find_in_set(x, s) AS CASE WHEN contains(x, ',') THEN 0 ELSE coalesce(list_position(string_split(s, ','), x), 0) END""",
+    """find_in_set(x, s) AS CASE WHEN x IS NULL OR s IS NULL THEN NULL WHEN contains(x, ',') THEN 0 ELSE coalesce(list_position(string_split(s, ','), x), 0) END""",
     """spark_overlay(s, r, p) AS left(s, p - 1) || r || substr(s, p + length(r)), (s, r, p, n) AS left(s, p - 1) || r || substr(s, p + n)""",
     """assert_true(x) AS CASE WHEN x THEN NULL ELSE error('[USER_RAISED_EXCEPTION] assert_true failed') END, (x, m) AS CASE WHEN x THEN NULL ELSE error('[USER_RAISED_EXCEPTION] ' || m) END""",
     """spark_typeof(x) AS regexp_replace(regexp_replace(regexp_replace(regexp_replace(lower(typeof(x)), 'varchar', 'string', 'g'), '\\binteger\\b', 'int', 'g'), '\\bblob\\b', 'binary', 'g'), '^([a-z]+)\\[\\]$', 'array<\\1>')""",
@@ -193,9 +197,14 @@ def _rewrite_cast(node: exp.Cast) -> Optional[exp.Expression]:
     if node.to.this in (exp.DataType.Type.TIMESTAMP, *_TIMESTAMPS) and _literal_number(node.this) is not None:
         return _call("timestamp_seconds", node.this)
     if node.to.this in _INTEGERS:
-        if not isinstance(node.this, (exp.Literal, exp.Null)):
-            node.set("this", _call("spark_trunc", node.this))
-        elif node.this.is_number and "." in node.this.name:
+        value = node.this
+        if isinstance(value, exp.Literal) and value.is_string:
+            plain = re.fullmatch(r"\s*[+-]?\d+\s*", value.name) is not None
+        else:
+            plain = isinstance(value, (exp.Literal, exp.Null))
+        if not plain:
+            node.set("this", _call("spark_try_trunc" if isinstance(node, exp.TryCast) else "spark_trunc", value))
+        elif value.is_number and "." in value.name:
             node.set("this", _call("trunc", node.this))
     return None
 
@@ -529,6 +538,7 @@ _REWRITES: Dict[type, Callable[[Any], Optional[exp.Expression]]] = {
     exp.ZipWith: _rewrite_zip_with,
     exp.ArrayDistinct: lambda node: _call("spark_distinct", node.this),
     exp.ArrayIntersect: lambda node: _call("spark_intersect", *(arg.copy() for arg in node.expressions)),
+    exp.ArrayExcept: lambda node: _call("spark_except", node.this, node.expression),
     exp.Reverse: _rewrite_reverse,
     exp.Typeof: lambda node: _call("spark_typeof", node.this),
     exp.Overlay: lambda node: _call(
@@ -800,6 +810,16 @@ def _translate_function(tree: exp.Create) -> str:
     tree.set("expression", body.copy())
     tree.set("properties", None)
     return _write(tree)
+
+
+def translate_macro(signature: str, body: str) -> str:
+    """The DuckDB macro for `signature`, which is in DuckDB SQL, from a Databricks expression or query."""
+    try:
+        tree = sqlglot.parse_one(f"SELECT ({body}) AS result", read="databricks")
+    except SqlglotError as error:
+        raise UnsupportedSQLError(f"[PARSE_SYNTAX_ERROR] {error}") from error
+    _translate_expressions(tree, lambda table: {})
+    return f"CREATE OR REPLACE MACRO {signature} AS {_write(tree.expressions[0].this)}"
 
 
 def _translate_create(tree: exp.Create) -> List[str]:

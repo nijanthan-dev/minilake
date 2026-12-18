@@ -71,12 +71,14 @@ async def update_setting(account_id: str, setting: str, req: UpdateSettingReques
     stored = _setting(account(account_id), setting)
     require_version_etag("setting", setting, stored, req.setting.get("etag"))
     field = _SETTINGS[setting][0]
-    value = masked({field: stored[field]}, req.setting, req.field_mask, {field}).get(field)
+    value = None
+    if isinstance(req.setting.get(field), dict):
+        value = masked({field: stored[field]}, req.setting, req.field_mask, {field}).get(field, {})
+        # A client leaves out a value that is false.
+        value = {k: False for k, default in _SETTINGS[setting][1].items() if isinstance(default, bool)} | value
     if not value:
         raise invalid(f"{field} is required")
-    # A client leaves out a value that is false.
-    default = {k: False for k in ("value", "is_enforced") if isinstance(_SETTINGS[setting][1].get(k), bool)}
-    stored.update({"version": stored["version"] + 1, field: default | value})
+    stored.update({"version": stored["version"] + 1, field: value})
     return _setting_view(setting, stored)
 
 

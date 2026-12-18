@@ -265,7 +265,8 @@ async def update_workspace(
     workspace = get_record(acct, WORKSPACES, workspace_id)
     if not update_mask:
         # Older clients send the whole workspace, so take what can change and leave the rest.
-        body = {k: v for k, v in body.items() if k in _UPDATABLE or workspace.get(k) != v}
+        shown = _workspace_view(request, workspace)
+        body = {k: v for k, v in body.items() if k in _UPDATABLE or shown.get(k) != v}
     updated = masked(workspace, body, update_mask, _UPDATABLE)
     _check_references(acct, updated)
     return _workspace_view(request, put_record(acct, WORKSPACES, workspace_id, _set_status(updated)))
