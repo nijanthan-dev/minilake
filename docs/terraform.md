@@ -50,6 +50,31 @@ Resource types that depend on APIs minilake does not emulate — pipelines/DLT, 
 serving, Lakeview dashboards — fail with `501 NOT_IMPLEMENTED` rather than silently
 succeeding.
 
+### Account-level resources
+
+The provider uses account-level resources only when the host says that it is an account
+console. Give minilake a second name for that, for example with
+`MINILAKE_ACCOUNT_HOSTS=127.0.0.1`, and use one provider block for each:
+
+```hcl
+provider "databricks" {
+  host  = "http://localhost:8000"
+  token = "dev"
+}
+
+provider "databricks" {
+  alias      = "account"
+  host       = "http://127.0.0.1:8000"
+  account_id = "00000000-0000-0000-0000-000000000000" # any value
+  token      = "dev"
+}
+```
+
+With `provider = databricks.account`, these work: `databricks_user`, `databricks_group`,
+`databricks_group_member`, `databricks_service_principal`, `databricks_mws_vpc_endpoint`,
+`databricks_mws_networks` and `databricks_mws_private_access_settings`. The suite tests
+the API through the SDK; `tests/terraform/` does not cover these resources yet.
+
 > Nothing Terraform creates here is enforced. A `databricks_grants` block is stored and
 > read back faithfully, but no privilege is ever checked; the same goes for secret ACLs,
 > cluster policies and IP access lists. A plan that applies cleanly against minilake

@@ -83,6 +83,11 @@ class Settings(BaseSettings):
     # Comma-separated Subject Alternative Names baked into the auto-generated cert.
     tls_san: str = os.getenv("MINILAKE_TLS_SAN", "localhost,127.0.0.1,0.0.0.0")
 
+    # Host header values (`host` or `host:port`, comma separated) that minilake answers as an
+    # account console, in addition to any name that starts with `accounts.`. The Terraform
+    # provider asks the host which kind it is before it uses account-level resources.
+    account_hosts: str = os.getenv("MINILAKE_ACCOUNT_HOSTS", "")
+
     # MCP server — exposes minilake's capabilities to LLM agents over Streamable HTTP at
     # `mcp_path`. Off by default: the tools execute SQL and spawn Docker containers, and
     # minilake has no auth, so enabling it on a published port hands out near-shell access.

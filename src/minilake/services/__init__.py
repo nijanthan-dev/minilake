@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 SERVICE_REGISTRY = {
     "identity": "minilake.services.identity",
     "scim": "minilake.services.scim",
+    "accounts": "minilake.services.accounts",
     "tokens": "minilake.services.tokens",
     "dbfs": "minilake.services.dbfs",
     "files": "minilake.services.files",

@@ -14,15 +14,20 @@ enough for code that reads it, resolves a group's members, or asserts on a
 
 The current user from `identity.py` is seeded into the Users store at reset, so
 `Me` and `Users` never disagree about who is signed in.
+
+The same routes also serve the account-level directory
+(`/api/2.0/accounts/{account_id}/scim/v2/...`, see `accounts.py`). `build_router`
+makes one set of routes for a prefix; a `directory` callable picks the store the
+request works on, so the workspace and each account keep separate principals.
 """
 
 import logging
 import re
 import uuid
 from copy import deepcopy
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi import Query as QueryParam
 
 from minilake.errors import DatabricksError
@@ -40,11 +45,16 @@ from minilake.services import identity
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/2.0/preview/scim/v2", tags=["scim"])
+# A directory is {"Users": {id: record}, "Groups": {...}, "ServicePrincipals": {...}}.
+Directory = Dict[str, Dict[str, Any]]
+
+
+def new_directory() -> Directory:
+    return {"Users": {}, "Groups": {}, "ServicePrincipals": {}}
 
 
 def _new_store() -> Dict[str, Any]:
-    return {"Users": {}, "Groups": {}, "ServicePrincipals": {}}
+    return new_directory()
 
 
 _state: Dict[str, Any] = _new_store()
@@ -104,8 +114,8 @@ def _config(resource: str) -> Tuple[Any, str, str, str]:
     return _RESOURCES[resource]
 
 
-def _get_or_404(resource: str, resource_id: str) -> Dict[str, Any]:
-    stored = _state[resource].get(resource_id)
+def _get_or_404(store: Directory, resource: str, resource_id: str) -> Dict[str, Any]:
+    stored = store[resource].get(resource_id)
     if stored is None:
         _model, _schema, _unique, label = _config(resource)
         raise DatabricksError(
@@ -116,12 +126,12 @@ def _get_or_404(resource: str, resource_id: str) -> Dict[str, Any]:
     return stored
 
 
-def _unique_check(resource: str, value: Optional[str], exclude_id: Optional[str] = None) -> None:
+def _unique_check(store: Directory, resource: str, value: Optional[str], exclude_id: Optional[str] = None) -> None:
     """Reject a duplicate userName / displayName / applicationId, as SCIM does."""
     _model, _schema, unique_attr, label = _config(resource)
     if not value:
         return
-    for stored in _state[resource].values():
+    for stored in store[resource].values():
         if stored.get(unique_attr) == value and stored.get("id") != exclude_id:
             raise DatabricksError(
                 error_code="RESOURCE_ALREADY_EXISTS",
@@ -195,6 +205,7 @@ def _matches_filter(stored: Dict[str, Any], scim_filter: Optional[str]) -> bool:
 
 
 def _list(
+    store: Directory,
     resource: str,
     scim_filter: Optional[str],
     start_index: Optional[int],
@@ -203,7 +214,7 @@ def _list(
     attributes: Optional[str] = None,
     excluded: Optional[str] = None,
 ) -> ListResponse:
-    entries = [s for s in _state[resource].values() if _matches_filter(s, scim_filter)]
+    entries = [s for s in store[resource].values() if _matches_filter(s, scim_filter)]
 
     if sort_by:
         entries.sort(key=lambda s: str(s.get(sort_by, "")))
@@ -229,7 +240,7 @@ def _list(
 _PATH_FILTER_RE = re.compile(r'^(?P<attr>\w+)\[\s*(?P<key>\w+)\s+eq\s+"?(?P<value>[^"\]]*)"?\s*\]$', re.I)
 
 
-def _apply_patch(stored: Dict[str, Any], req: PatchRequest, resource: str) -> Dict[str, Any]:
+def _apply_patch(store: Directory, stored: Dict[str, Any], req: PatchRequest, resource: str) -> Dict[str, Any]:
     """Build a validated PATCH result without mutating the stored resource.
 
     Supports the operations clients actually send: `replace` on a named attribute or
@@ -292,14 +303,14 @@ def _apply_patch(stored: Dict[str, Any], req: PatchRequest, resource: str) -> Di
         else:
             candidate[path] = value
 
-    _unique_check(resource, candidate.get(_config(resource)[2]), exclude_id=stored.get("id"))
+    _unique_check(store, resource, candidate.get(_config(resource)[2]), exclude_id=stored.get("id"))
     return _prune_empty(candidate)
 
 
-def _patch_resource(resource: str, resource_id: str, req: PatchRequest) -> Dict[str, Any]:
+def _patch_resource(store: Directory, resource: str, resource_id: str, req: PatchRequest) -> Dict[str, Any]:
     """Commit a PATCH result only after all operations and uniqueness checks pass."""
-    candidate = _apply_patch(_get_or_404(resource, resource_id), req, resource)
-    _state[resource][resource_id] = candidate
+    candidate = _apply_patch(store, _get_or_404(store, resource, resource_id), req, resource)
+    store[resource][resource_id] = candidate
     return candidate
 
 
@@ -309,200 +320,115 @@ def _as_list(value: Any) -> List[Any]:
     return value if isinstance(value, list) else [value]
 
 
-# ------------------------------------------------------------------------- Users
+# ------------------------------------------------------------------------ routes
+
+_LIST_PARAMS = ("filter", "startIndex", "count", "sortBy", "attributes", "excludedAttributes")
 
 
-@router.post("/Users", response_model=None)
-async def create_user(user: User) -> Dict[str, Any]:
-    """Create a user."""
-    return _create("Users", user)
+def build_router(prefix: str, directory: Callable[[Request], Directory], tag: str) -> APIRouter:
+    """Make the SCIM routes under `prefix`, working on the store `directory` returns.
 
-
-@router.get("/Users", response_model=None)
-async def list_users(
-    filter: Optional[str] = QueryParam(None),
-    startIndex: Optional[int] = QueryParam(None),
-    count: Optional[int] = QueryParam(None),
-    sortBy: Optional[str] = QueryParam(None),
-    attributes: Optional[str] = QueryParam(None),
-    excludedAttributes: Optional[str] = QueryParam(None),
-) -> Dict[str, Any]:
-    """List, honouring SCIM filtering and attribute projection."""
-    return _list("Users", filter, startIndex, count, sortBy, attributes, excludedAttributes).model_dump(by_alias=True)
-
-
-@router.get("/Users/{user_id}", response_model=None)
-async def get_user(
-    user_id: str,
-    attributes: Optional[str] = QueryParam(None),
-    excludedAttributes: Optional[str] = QueryParam(None),
-) -> Dict[str, Any]:
-    """Get by ID, honouring SCIM attribute projection."""
-    return _project(_get_or_404("Users", user_id), attributes, excludedAttributes)
-
-
-@router.put("/Users/{user_id}", response_model=None)
-async def update_user(user_id: str, user: User) -> Dict[str, Any]:
-    """Replace a user."""
-    return _replace("Users", user_id, user)
-
-
-@router.patch("/Users/{user_id}", response_model=None)
-async def patch_user(user_id: str, req: PatchRequest) -> Dict[str, Any]:
-    """Patch a user."""
-    return _patch_resource("Users", user_id, req)
-
-
-@router.delete("/Users/{user_id}")
-async def delete_user(user_id: str) -> dict:
-    """Delete a user."""
-    return _delete("Users", user_id)
-
-
-# ------------------------------------------------------------------------ Groups
-
-
-@router.post("/Groups", response_model=None)
-async def create_group(group: Group) -> Dict[str, Any]:
-    """Create a group."""
-    return _create("Groups", group)
-
-
-@router.get("/Groups", response_model=None)
-async def list_groups(
-    filter: Optional[str] = QueryParam(None),
-    startIndex: Optional[int] = QueryParam(None),
-    count: Optional[int] = QueryParam(None),
-    sortBy: Optional[str] = QueryParam(None),
-    attributes: Optional[str] = QueryParam(None),
-    excludedAttributes: Optional[str] = QueryParam(None),
-) -> Dict[str, Any]:
-    """List, honouring SCIM filtering and attribute projection."""
-    return _list("Groups", filter, startIndex, count, sortBy, attributes, excludedAttributes).model_dump(by_alias=True)
-
-
-@router.get("/Groups/{group_id}", response_model=None)
-async def get_group(
-    group_id: str,
-    attributes: Optional[str] = QueryParam(None),
-    excludedAttributes: Optional[str] = QueryParam(None),
-) -> Dict[str, Any]:
-    """Get by ID, honouring SCIM attribute projection."""
-    return _project(_get_or_404("Groups", group_id), attributes, excludedAttributes)
-
-
-@router.put("/Groups/{group_id}", response_model=None)
-async def update_group(group_id: str, group: Group) -> Dict[str, Any]:
-    """Replace a group."""
-    return _replace("Groups", group_id, group)
-
-
-@router.patch("/Groups/{group_id}", response_model=None)
-async def patch_group(group_id: str, req: PatchRequest) -> Dict[str, Any]:
-    """Patch a group — this is how members are added and removed."""
-    return _patch_resource("Groups", group_id, req)
-
-
-@router.delete("/Groups/{group_id}")
-async def delete_group(group_id: str) -> dict:
-    """Delete a group."""
-    return _delete("Groups", group_id)
-
-
-# ------------------------------------------------------------ Service principals
-
-
-@router.post("/ServicePrincipals", response_model=None)
-async def create_service_principal(sp: ServicePrincipal) -> Dict[str, Any]:
-    """Create a service principal.
-
-    `applicationId` is client-assigned in the real API but optional; when it is
-    omitted we mint one, because everything downstream addresses a service
-    principal by it.
+    Users, Groups and ServicePrincipals share one shape of CRUD; only the request
+    model and the service-principal `applicationId` default differ.
     """
-    payload = _dump(sp, "ServicePrincipals")
-    payload.setdefault("applicationId", str(uuid.uuid4()))
-    return _store("ServicePrincipals", payload)
+    router = APIRouter(prefix=prefix, tags=[tag])
+
+    for resource, (model, _schema, _unique, _label) in _RESOURCES.items():
+        _add_routes(router, resource, model, directory)
+
+    return router
 
 
-@router.get("/ServicePrincipals", response_model=None)
-async def list_service_principals(
-    filter: Optional[str] = QueryParam(None),
-    startIndex: Optional[int] = QueryParam(None),
-    count: Optional[int] = QueryParam(None),
-    sortBy: Optional[str] = QueryParam(None),
-    attributes: Optional[str] = QueryParam(None),
-    excludedAttributes: Optional[str] = QueryParam(None),
-) -> Dict[str, Any]:
-    """List, honouring SCIM filtering and attribute projection."""
-    return _list("ServicePrincipals", filter, startIndex, count, sortBy, attributes, excludedAttributes).model_dump(
-        by_alias=True
-    )
+def _add_routes(router: APIRouter, resource: str, model: Any, directory: Callable[[Request], Directory]) -> None:
+    async def create(request: Request, body: model) -> Dict[str, Any]:  # type: ignore[valid-type]
+        return _create(directory(request), resource, body)
+
+    async def list_(
+        request: Request,
+        filter: Optional[str] = QueryParam(None),
+        startIndex: Optional[int] = QueryParam(None),
+        count: Optional[int] = QueryParam(None),
+        sortBy: Optional[str] = QueryParam(None),
+        attributes: Optional[str] = QueryParam(None),
+        excludedAttributes: Optional[str] = QueryParam(None),
+    ) -> Dict[str, Any]:
+        """List, honouring SCIM filtering and attribute projection."""
+        return _list(
+            directory(request), resource, filter, startIndex, count, sortBy, attributes, excludedAttributes
+        ).model_dump(by_alias=True)
+
+    async def get(
+        request: Request,
+        resource_id: str,
+        attributes: Optional[str] = QueryParam(None),
+        excludedAttributes: Optional[str] = QueryParam(None),
+    ) -> Dict[str, Any]:
+        """Get by ID, honouring SCIM attribute projection."""
+        return _project(_get_or_404(directory(request), resource, resource_id), attributes, excludedAttributes)
+
+    async def replace(request: Request, resource_id: str, body: model) -> Dict[str, Any]:  # type: ignore[valid-type]
+        return _replace(directory(request), resource, resource_id, body)
+
+    async def patch(request: Request, resource_id: str, req: PatchRequest) -> Dict[str, Any]:
+        """Patch — for Groups, this is how members are added and removed."""
+        return _patch_resource(directory(request), resource, resource_id, req)
+
+    async def delete(request: Request, resource_id: str) -> dict:
+        return _delete(directory(request), resource, resource_id)
+
+    router.add_api_route(f"/{resource}", create, methods=["POST"], response_model=None)
+    router.add_api_route(f"/{resource}", list_, methods=["GET"], response_model=None)
+    router.add_api_route(f"/{resource}/{{resource_id}}", get, methods=["GET"], response_model=None)
+    router.add_api_route(f"/{resource}/{{resource_id}}", replace, methods=["PUT"], response_model=None)
+    router.add_api_route(f"/{resource}/{{resource_id}}", patch, methods=["PATCH"], response_model=None)
+    router.add_api_route(f"/{resource}/{{resource_id}}", delete, methods=["DELETE"])
 
 
-@router.get("/ServicePrincipals/{sp_id}", response_model=None)
-async def get_service_principal(
-    sp_id: str,
-    attributes: Optional[str] = QueryParam(None),
-    excludedAttributes: Optional[str] = QueryParam(None),
-) -> Dict[str, Any]:
-    """Get by ID, honouring SCIM attribute projection."""
-    return _project(_get_or_404("ServicePrincipals", sp_id), attributes, excludedAttributes)
-
-
-@router.put("/ServicePrincipals/{sp_id}", response_model=None)
-async def update_service_principal(sp_id: str, sp: ServicePrincipal) -> Dict[str, Any]:
-    """Replace a service principal."""
-    return _replace("ServicePrincipals", sp_id, sp)
-
-
-@router.patch("/ServicePrincipals/{sp_id}", response_model=None)
-async def patch_service_principal(sp_id: str, req: PatchRequest) -> Dict[str, Any]:
-    """Patch a service principal."""
-    return _patch_resource("ServicePrincipals", sp_id, req)
-
-
-@router.delete("/ServicePrincipals/{sp_id}")
-async def delete_service_principal(sp_id: str) -> dict:
-    """Delete a service principal."""
-    return _delete("ServicePrincipals", sp_id)
+# The workspace directory. `_state` is rebound by `reset()`, so read it at call time.
+router = build_router("/api/2.0/preview/scim/v2", lambda request: _state, "scim")
 
 
 # ------------------------------------------------------------ shared CRUD helpers
 
 
-def _create(resource: str, model: Any) -> Dict[str, Any]:
-    return _store(resource, _dump(model, resource))
+def _create(store: Directory, resource: str, model: Any) -> Dict[str, Any]:
+    payload = _dump(model, resource)
+    if resource == "ServicePrincipals":
+        # `applicationId` is client-assigned in the real API but optional; when it is
+        # omitted we mint one, because everything downstream addresses a service
+        # principal by it.
+        payload.setdefault("applicationId", str(uuid.uuid4()))
+    return _store(store, resource, payload)
 
 
-def _store(resource: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+def _store(store: Directory, resource: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     _model, _schema, unique_attr, _label = _config(resource)
-    _unique_check(resource, payload.get(unique_attr))
+    _unique_check(store, resource, payload.get(unique_attr))
 
     resource_id = payload.get("id") or str(uuid.uuid4())
     payload["id"] = resource_id
-    _state[resource][resource_id] = payload
+    store[resource][resource_id] = payload
 
     logger.info(f"Created {resource[:-1]}: {resource_id} ({payload.get(unique_attr)})")
     return payload
 
 
-def _replace(resource: str, resource_id: str, model: Any) -> Dict[str, Any]:
-    _get_or_404(resource, resource_id)
+def _replace(store: Directory, resource: str, resource_id: str, model: Any) -> Dict[str, Any]:
+    _get_or_404(store, resource, resource_id)
     _model, _schema, unique_attr, _label = _config(resource)
 
     payload = _dump(model, resource)
-    _unique_check(resource, payload.get(unique_attr), exclude_id=resource_id)
+    _unique_check(store, resource, payload.get(unique_attr), exclude_id=resource_id)
 
     payload["id"] = resource_id
-    _state[resource][resource_id] = payload
+    store[resource][resource_id] = payload
     logger.info(f"Replaced {resource[:-1]}: {resource_id}")
     return payload
 
 
-def _delete(resource: str, resource_id: str) -> dict:
-    _get_or_404(resource, resource_id)
-    del _state[resource][resource_id]
+def _delete(store: Directory, resource: str, resource_id: str) -> dict:
+    _get_or_404(store, resource, resource_id)
+    del store[resource][resource_id]
     logger.info(f"Deleted {resource[:-1]}: {resource_id}")
     return {}
 

@@ -8,6 +8,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
+## [Unreleased]
+
+### Added
+
+- **Account API.** Users, groups and service principals for each account, plus network
+  configurations, VPC endpoints and private access settings (AWS PrivateLink), under
+  `/api/2.0/accounts/{account_id}`. `GET /.well-known/databricks-config` answers as an
+  account console for hosts named `accounts.*` or listed in `MINILAKE_ACCOUNT_HOSTS`.
+
 ## [1.9.3] — 2026-11-05
 
 Lets a job task install Python packages and call minilake back with the Databricks SDK.
