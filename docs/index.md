@@ -1,6 +1,6 @@
 # minilake documentation
 
-A local Databricks API emulator — real SQL, real Delta Lake, real Spark job execution, on
+A local Databricks API emulator: real SQL, real Delta Lake, real Spark job execution, on
 your machine, with no account and no cloud bill.
 
 Start at [Getting Started](getting-started.md) if you just want it running. If you already
@@ -17,7 +17,7 @@ know what you need, use the map below.
 
 | Page | What's in it |
 |---|---|
-| [Web UI](ui.md) | The built-in SQL workspace at `/ui` — query editor, data catalog, saved queries, history |
+| [Web UI](ui.md) | The built-in SQL workspace at `/ui`: query editor, data catalog, saved queries, history |
 | [Databricks SDK](databricks-sdk.md) | Python `WorkspaceClient` against minilake: Unity Catalog, warehouses, SQL, jobs |
 | [Terraform & Asset Bundles](terraform.md) | The `databricks` provider, and `bundle deploy` / `bundle run` end to end |
 | [Spark & Delta Lake](spark-and-delta.md) | EXTERNAL Delta tables, the write-with-Spark/read-with-SQL loop, `spark.table()` by name, JupyterLab |

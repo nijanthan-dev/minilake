@@ -1,4 +1,4 @@
-# minilake — Project Guidelines
+# minilake: Project Guidelines
 
 Project instructions for Claude Code when working on the minilake repository.
 
@@ -19,9 +19,9 @@ docker compose -f docker-compose.test.yml up --abort-on-container-exit --exit-co
 docker compose -f docker-compose.test.yml down -v
 ```
 
-`tests/conftest.py` detects Docker Compose mode via `MINILAKE_DATA_DIR=/data` (set in `docker-compose.test.yml`) and points the SDK at `http://minilake-test-server:8000` instead of spawning a local `uv run minilake` subprocess. This is also the only mode where Spark/Delta-backed tests (`docker_executor`, job tasks, `test_delta_tables.py`) have real Docker-socket access to spawn sibling containers — running pytest locally without Docker silently degrades or fails those tests.
+`tests/conftest.py` detects Docker Compose mode via `MINILAKE_DATA_DIR=/data` (set in `docker-compose.test.yml`) and points the SDK at `http://minilake-test-server:8000` instead of spawning a local `uv run minilake` subprocess. This is also the only mode where Spark/Delta-backed tests (`docker_executor`, job tasks, `test_delta_tables.py`) have real Docker-socket access to spawn sibling containers: running pytest locally without Docker silently degrades or fails those tests.
 
-Always rebuild the image (`docker compose -f docker-compose.test.yml build`) before running when source under `src/minilake/` changed — the image bakes in the source at build time, so a stale image silently tests old code.
+Always rebuild the image (`docker compose -f docker-compose.test.yml build`) before running when source under `src/minilake/` changed: the image bakes in the source at build time, so a stale image silently tests old code.
 
 ### All Features Must Have Tests Using databricks-sdk
 
@@ -29,7 +29,7 @@ Every API feature/endpoint implemented in minilake **must** have an accompanying
 
 1. **Uses the real `databricks-sdk` client** (`WorkspaceClient` or `AccountClient`)
 2. **Points the SDK at the local minilake server** (via `host="http://localhost:PORT"`)
-3. **Treats the SDK behavior as the source of truth** — the test verifies that minilake correctly emulates what the real Databricks API would do
+3. **Treats the SDK behavior as the source of truth**: the test verifies that minilake correctly emulates what the real Databricks API would do
 
 ### Why?
 
@@ -87,9 +87,9 @@ async def test_create_and_query_table(workspace_client: WorkspaceClient):
 
 `tests/conftest.py` provides:
 
-1. **`minilake_server`** — Session-scoped fixture that starts uvicorn subprocess on port 8123
-2. **`workspace_client`** — Function-scoped fixture returning `WorkspaceClient(host="http://localhost:8123", ...)`
-3. **`reset_state`** — Autouse fixture calling `POST /_minilake/reset` between tests
+1. **`minilake_server`**: Session-scoped fixture that starts uvicorn subprocess on port 8123
+2. **`workspace_client`**: Function-scoped fixture returning `WorkspaceClient(host="http://localhost:8123", ...)`
+3. **`reset_state`**: Autouse fixture calling `POST /_minilake/reset` between tests
 
 ### Test File Organization
 
@@ -113,7 +113,7 @@ tests/
 │   ├── conftest.py                  # UC-specific fixtures (catalog_fixture, schema_fixture, etc)
 │   ├── test_catalogs.py             # Create, get, list, delete, duplicate error
 │   ├── test_schemas.py              # Same pattern as catalogs
-│   ├── test_tables.py               # Create, get, list, delete (more complex — columns, types)
+│   ├── test_tables.py               # Create, get, list, delete (more complex: columns, types)
 │   └── test_volumes.py              # Create, get, list, delete
 └── error_handling/
     ├── test_400_bad_request.py      # Invalid params, missing required fields
@@ -220,7 +220,7 @@ Optional layer (`MINILAKE_MCP=1`, extra `minilake[mcp]`) exposing minilake to LL
 `/mcp`. Conventions to preserve when touching it:
 
 - **One tool module per service group** in `mcp/tools/`, each exporting
-  `register(mcp, client)` — mirrors the `services/` contract. Register it in
+  `register(mcp, client)`: mirrors the `services/` contract. Register it in
   `_TOOL_MODULES` in `mcp/server.py` keyed by its owning service, so `MINILAKE_SERVICES`
   filtering is honoured automatically.
 - **SDK names stay in `server.py` and `client.py` only.** Tool modules touch `@mcp.tool()`
@@ -237,7 +237,7 @@ Optional layer (`MINILAKE_MCP=1`, extra `minilake[mcp]`) exposing minilake to LL
   and how PySpark addresses tables. `tests/mcp_server/test_capabilities.py` asserts none are
   blank and names are unique (the SDK drops duplicate registrations silently).
 
-Tests live in `tests/mcp_server/` — *not* `tests/mcp/`, which would shadow the SDK's
+Tests live in `tests/mcp_server/`, *not* `tests/mcp/`, which would shadow the SDK's
 top-level `mcp` package. They drive a real MCP `ClientSession` over Streamable HTTP and use
 `pytest.mark.anyio` rather than `pytest.mark.asyncio`: pytest-asyncio finalizes
 async-generator fixtures in a different task than it creates them in, which trips the MCP
@@ -255,7 +255,7 @@ them fail in ways that point nowhere near the cause:
   `Upgrade: h2c`; the default `httptools` parser drops the request body when it sees that,
   so every POST arrives empty. Do not "simplify" this back to the default.
 - **Job containers join minilake's network** (`docker_executor._resolve_network`), or the
-  connector cannot reach the API — `java.net.ConnectException`.
+  connector cannot reach the API: `java.net.ConnectException`.
 
 Pinned by `tests/unity_catalog/test_spark_catalog_protocol.py` (cheap, no JVM) and
 `tests/mcp_server/test_job_tools.py::test_spark_resolves_a_table_by_three_part_name`
@@ -263,7 +263,7 @@ Pinned by `tests/unity_catalog/test_spark_catalog_protocol.py` (cheap, no JVM) a
 
 Only **EXTERNAL Delta** tables are visible to Spark, and that is deliberate. Unity
 Catalog's own managed tables use the `catalogManaged` Delta feature, whose commit log
-lives partly in the catalog — `delta_scan` refuses them outright. Keeping MANAGED tables
+lives partly in the catalog: `delta_scan` refuses them outright. Keeping MANAGED tables
 on DuckDB is what preserves the fast SQL path. Do not "complete" this without discussion.
 
 The connector is also version-locked: `unitycatalog-spark_2.12` stops at **0.2.1**
@@ -349,7 +349,7 @@ uv sync
 # Run server (dev)
 uv run minilake --port 8000
 
-# Run tests (always via Docker — see Testing Requirements above)
+# Run tests (always via Docker: see Testing Requirements above)
 docker compose -f docker-compose.test.yml build
 docker compose -f docker-compose.test.yml up --abort-on-container-exit --exit-code-from test-runner
 docker compose -f docker-compose.test.yml down -v
@@ -388,7 +388,7 @@ Reference the feature/task being worked on, not implementation details.
 
 - DuckDB allows only one active writer per database file
 - Use `asyncio.Lock` per warehouse/UC connection (see `duckdb_pool.py`)
-- This is a **known limitation** — acceptable for MVP (single-client dev/test use case)
+- This is a **known limitation**: acceptable for MVP (single-client dev/test use case)
 
 ### State Management
 

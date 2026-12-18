@@ -26,7 +26,7 @@ Add the MCP extra if you want the agent interface: `pip install 'minilake[mcp]'`
 docker run -p 8000:8000 ghcr.io/dmux/minilake:latest
 ```
 
-The published image already contains the MCP extra — you only need to set the flag.
+The published image already contains the MCP extra: you only need to set the flag.
 
 For Jobs to execute on real Spark, mount the Docker socket so minilake can spawn sibling
 containers, and give it a volume so data survives a restart:
@@ -64,8 +64,8 @@ docker pull apache/spark:3.5.3-scala2.12-java17-python3-ubuntu
 ```
 
 Then set `MINILAKE_SPARK_PREWARM=0` to stop minilake from re-checking for it at startup.
-Libraries you supply yourself — a task's `libraries` (Maven coordinates, PyPI requirements),
-or `packages=[...]` on the MCP job tool — are still fetched on first use.
+Libraries you supply yourself (a task's `libraries`, with Maven coordinates or PyPI requirements,
+or `packages=[...]` on the MCP job tool) are still fetched on first use.
 
 ## Verify
 
@@ -140,11 +140,11 @@ curl http://localhost:8000/_minilake/services
 a clean workspace without restarting the container.
 
 > **What reset does not do:** it drops in-memory metadata, and detaches and deletes each
-> catalog's DuckDB file. Files written outside a catalog — Workspace, DBFS, EXTERNAL Delta
-> data under `storage_location` — survive on disk, because minilake never owned them.
+> catalog's DuckDB file. Files written outside a catalog (Workspace, DBFS, EXTERNAL Delta
+> data under `storage_location`) survive on disk, because minilake never owned them.
 
 ## Where to next
 
-- [Configuration](configuration.md) — persistence, TLS, restricting which services load
-- [Spark & Delta Lake](spark-and-delta.md) — real Delta files and real Spark jobs
-- [MCP overview](mcp/index.md) — hand the whole thing to an LLM agent
+- [Configuration](configuration.md): persistence, TLS, restricting which services load
+- [Spark & Delta Lake](spark-and-delta.md): real Delta files and real Spark jobs
+- [MCP overview](mcp/index.md): hand the whole thing to an LLM agent

@@ -31,8 +31,8 @@ removes them.
 
 This is **tested, not asserted**: `tests/terraform/` runs the real provider through
 `apply` → `plan` → `destroy` against a 15-resource config on every suite run, and fails
-if the second plan is not empty. Permanent drift — a resource minilake accepts but
-reports back differently — is worse than a 501, because it looks like it works until
+if the second plan is not empty. Permanent drift (a resource minilake accepts but
+reports back differently) is worse than a 501, because it looks like it works until
 someone runs `plan` twice.
 
 Resources covered by that test, and therefore known to work:
@@ -46,8 +46,8 @@ Resources covered by that test, and therefore known to work:
 | Compute | `databricks_cluster_policy`, `databricks_instance_pool` |
 | Workspace | `databricks_git_credential` |
 
-Resource types that depend on APIs minilake does not emulate — pipelines/DLT, model
-serving, Lakeview dashboards — fail with `501 NOT_IMPLEMENTED` rather than silently
+Resource types that depend on APIs minilake does not emulate (pipelines/DLT, model
+serving, Lakeview dashboards) fail with `501 NOT_IMPLEMENTED` rather than silently
 succeeding.
 
 ### Account-level resources
@@ -93,8 +93,8 @@ not delete it. To create the same user again, set `force = true` on `databricks_
 > cluster policies and IP access lists. A plan that applies cleanly against minilake
 > says the *shape* of your config is right, not that its access control is.
 
-> The Databricks CLI and provider prefer an `https://` host. minilake can serve TLS itself
-> — see [Configuration → Native HTTPS](configuration.md#native-https).
+> The Databricks CLI and provider prefer an `https://` host. minilake can serve TLS itself.
+> See [Configuration → Native HTTPS](configuration.md#native-https).
 
 ## Databricks Asset Bundles
 
@@ -118,7 +118,7 @@ databricks bundle deploy -t dev
 databricks bundle run my_job -t dev
 ```
 
-**Job** resources deploy *and execute for real* — a `spark_python_task` runs on real Spark
+**Job** resources deploy *and execute for real*: a `spark_python_task` runs on real Spark
 in a sibling container, and `bundle run` returns its actual output. Other resource types
 (pipelines/DLT, serving, ...) depend on APIs minilake does not emulate and are not
 supported.

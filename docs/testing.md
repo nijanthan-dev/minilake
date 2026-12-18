@@ -2,7 +2,7 @@
 
 ## Running the suite
 
-**Tests run against the Dockerized stack.** This is not a preference — several suites need
+**Tests run against the Dockerized stack.** This is not a preference: several suites need
 a real Docker socket to spawn sibling Spark containers, and a bare `pytest` silently
 degrades or fails them.
 
@@ -29,7 +29,7 @@ Or the wrapper: `bash scripts/run-tests-docker.sh`.
 ### The web UI
 
 `minilake-test-server` is built from the main `Dockerfile`, which includes the frontend
-stage — so `tests/test_ui_assets.py` exercises the real, served `/ui`. (`Dockerfile.test`
+stage, so `tests/test_ui_assets.py` exercises the real, served `/ui`. (`Dockerfile.test`
 has no Node stage; those tests skip if the mount is missing rather than failing.)
 
 The UI's own checks are separate and do not need Docker:
@@ -77,7 +77,7 @@ def test_table_metadata_survives_the_round_trip(catalog_and_schema, workspace_cl
     assert [c.name for c in fetched.columns] == ["id", "nome"]
 ```
 
-Tests in `tests/mcp_server/` use `pytest.mark.anyio`, not `pytest.mark.asyncio` —
+Tests in `tests/mcp_server/` use `pytest.mark.anyio`, not `pytest.mark.asyncio`:
 pytest-asyncio finalizes async-generator fixtures in a different task than it creates them
 in, which trips the MCP client's task group. They live in `mcp_server/`, not `mcp/`, because
 the latter would shadow the SDK's top-level `mcp` package.
@@ -93,8 +93,8 @@ Both run in CI on every push and PR.
 
 ## Adding an API group
 
-1. `services/<name>.py` — a router plus `get_state()` / `restore_state()` / `reset()`
-2. `models/<name>.py` — Pydantic request/response models (not co-located with the service)
+1. `services/<name>.py`: a router plus `get_state()` / `restore_state()` / `reset()`
+2. `models/<name>.py`: Pydantic request/response models (not co-located with the service)
 3. Register in `SERVICE_REGISTRY` in `services/__init__.py`
 4. Implement the endpoints
 5. `tests/test_<name>.py` with the real SDK
@@ -119,7 +119,7 @@ installed **skips** these tests rather than failing; without the mirror, `init` 
 back to the registry, which works but needs network.
 
 Both versions are pinned. A conformance test is only meaningful if it keeps testing the
-same provider — a floating version turns an upstream release into a mysterious CI
+same provider: a floating version turns an upstream release into a mysterious CI
 failure.
 
 The empty second plan is the assertion that earns its keep. A resource minilake accepts

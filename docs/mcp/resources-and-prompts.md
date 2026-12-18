@@ -10,7 +10,7 @@ Four carry documentation; four are templates that read live state.
 ### `minilake://capabilities`
 
 What is really emulated, what is faked, and what returns `NOT_IMPLEMENTED`. Read this
-before assuming an API exists — the not-implemented list is long and no amount of retrying
+before assuming an API exists: the not-implemented list is long and no amount of retrying
 changes it.
 
 ### `minilake://sql-dialect`
@@ -23,8 +23,8 @@ Databricks SQL instead.
 
 ### `minilake://pyspark-guide`
 
-How to write PySpark that runs here. Covers both ways of addressing a table — by path (the
-default, needs nothing extra) and by three-part name through the Unity Catalog connector —
+How to write PySpark that runs here. Covers both ways of addressing a table, by path (the
+default, needs nothing extra) and by three-part name through the Unity Catalog connector,
 plus the `delta=True` requirement and the session configs that go with it.
 
 ### `minilake://catalogs`
@@ -65,5 +65,5 @@ An agent driving minilake without these gets two things wrong, reliably:
 2. It assumes an API exists because Databricks has one.
 
 Both produce errors that read like minilake being broken. The resources turn them into
-errors that read like instructions — which is the difference between an agent that
+errors that read like instructions, which is the difference between an agent that
 recovers and one that loops.

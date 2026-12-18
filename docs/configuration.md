@@ -11,12 +11,12 @@ Everything is set through environment variables. Nothing needs a config file.
 | `MINILAKE_PORT` | `8000` | HTTP port |
 | `MINILAKE_BIND_HOST` | `127.0.0.1` | Bind address. The Docker image sets `0.0.0.0` so the port is reachable from outside the container |
 | `MINILAKE_DATA_DIR` | `./data` | Where catalogs, workspace files, DBFS and Delta data live |
-| `MINILAKE_VERBOSE` | unset | `1` for full `INFO` logs (per-request access logs, SQL and job traces). Off by default — only the startup banner and warnings appear |
+| `MINILAKE_VERBOSE` | unset | `1` for full `INFO` logs (per-request access logs, SQL and job traces). Off by default, only the startup banner and warnings appear |
 | `MINILAKE_SERVICES` | (all) | Comma-separated allowlist, e.g. `unity_catalog,sql_statements,sql_warehouses` |
 | `MINILAKE_DUCKDB_MEMORY_LIMIT` | `4GB` | DuckDB `memory_limit`, applied to every connection. Each database (the shared Unity Catalog one and each warehouse) gets its own limit. An invalid value stops startup |
 | `MINILAKE_SQL_DIALECT` | `duckdb` | `databricks` translates each SQL statement from Databricks SQL ([SQL dialect](#sql-dialect)). Any other value stops startup |
 | `MINILAKE_STATEMENT_CACHE_SIZE` | `500` | How many executed statements to keep. Backs both `GET /statements/{id}` and query history; the oldest lose their rows first, then their metadata |
-| `MINILAKE_DEV_CORS` | unset | `1` allows cross-origin API access, for running the web UI's Next.js dev server on another port. Leave off otherwise — minilake has no authentication ([Web UI](ui.md#development)) |
+| `MINILAKE_DEV_CORS` | unset | `1` allows cross-origin API access, for running the web UI's Next.js dev server on another port. Leave off otherwise: minilake has no authentication ([Web UI](ui.md#development)) |
 | `MINILAKE_CORS_ORIGINS` | unset | Comma-separated browser origins allowed to call the API cross-origin, e.g. `http://localhost:3000` (`*` allows any). Also answers Chrome Private Network Access preflights. Use it to let an external web app such as OpenArchFlow reach minilake. minilake has no authentication, so only list origins you trust |
 | `MINILAKE_ACCOUNT_HOSTS` | unset | Comma-separated hosts (`name` or `name:port`) that answer as a Databricks account console, in addition to any `accounts.*` name. Needed for account-level Terraform resources ([Terraform](terraform.md#account-level-resources)) |
 | `MINILAKE_DUCKDB_EXTENSION_DIR` | unset (`/opt/duckdb-extensions` in the image) | Directory of pre-installed DuckDB extensions. When set, the server only `LOAD`s the `delta` extension and never downloads it, which is what makes the image work with no internet access |
@@ -66,7 +66,7 @@ These differ from Databricks:
 | `MINILAKE_DOCKER_VOLUME` | unset | Named volume backing `MINILAKE_DATA_DIR`, shared with spawned job containers. Falls back to introspecting minilake's own mounts |
 | `MINILAKE_DOCKER_NETWORK` | unset | Network to attach job containers to, so a task can call back into the API. Falls back to introspection when minilake is on exactly one network |
 | `MINILAKE_IVY_SEED` | unset (`/opt/ivy-cache` in the image) | Pre-resolved Delta / Unity Catalog jars, copied onto the shared data volume on first job run so `spark-submit --packages` resolves without Maven Central |
-| `MINILAKE_SPARK_PREWARM` | unset | `0` skips the best-effort `docker pull` of the Spark image at startup — worth setting on a machine with no network, where the attempt only costs a timeout. Also silences the "Docker is not reachable" warning on a machine without Docker |
+| `MINILAKE_SPARK_PREWARM` | unset | `0` skips the best-effort `docker pull` of the Spark image at startup: worth setting on a machine with no network, where the attempt only costs a timeout. Also silences the "Docker is not reachable" warning on a machine without Docker |
 
 ### TLS
 
@@ -89,7 +89,7 @@ These differ from Databricks:
 | Variable | Default | Purpose |
 |---|---|---|
 | `MINILAKE_NOTEBOOK` | `1` | `0` disables the embedded JupyterLab and unmounts `/jupyter` |
-| `MINILAKE_NOTEBOOK_PATH` | `/jupyter` | Where the notebook server is proxied. Must stay same-origin — see below |
+| `MINILAKE_NOTEBOOK_PATH` | `/jupyter` | Where the notebook server is proxied. Must stay same-origin, see below |
 | `MINILAKE_NOTEBOOK_PORT` | `0` (any free port) | Loopback port for the JupyterLab process. Pin it only to make debugging easier |
 | `MINILAKE_NOTEBOOK_DIR` | `<MINILAKE_DATA_DIR>/notebooks` | Where JupyterLab opens. Seeded once with the bundled quickstart, which is never overwritten afterwards |
 
@@ -109,7 +109,7 @@ Covered in [MCP overview](mcp/index.md#configuration).
 
 ## Surviving a restart
 
-By default every piece of metadata — catalogs, jobs, secrets, clusters — lives in memory
+By default every piece of metadata (catalogs, jobs, secrets, clusters) lives in memory
 and is gone when the process stops. Real files always survive; the metadata describing them
 does not. `MINILAKE_PERSIST=1` closes that gap, provided `MINILAKE_DATA_DIR` also points at
 something durable:
@@ -132,13 +132,13 @@ docker run -p 8000:8000 \
   ghcr.io/dmux/minilake:latest
 ```
 
-The MCP server honours the same filter — tool modules for disabled services are not
+The MCP server honours the same filter: tool modules for disabled services are not
 registered, so an agent never sees a tool that cannot work.
 
 ## Job execution modes
 
 `notebook_task` and `spark_python_task` run for real in a **sibling** Docker container from
-an Apache Spark image — the same pattern LocalStack uses for Lambda. That needs the host's
+an Apache Spark image: the same pattern LocalStack uses for Lambda. That needs the host's
 Docker socket:
 
 ```bash
@@ -147,14 +147,14 @@ docker run -p 8000:8000 \
   ghcr.io/dmux/minilake:latest
 ```
 
-Where no socket is available — restricted CI runners, mostly — `MINILAKE_JOB_EXECUTOR=subprocess`
+Where no socket is available (restricted CI runners, mostly) `MINILAKE_JOB_EXECUTOR=subprocess`
 runs task scripts as plain local subprocesses instead. No Docker needed, at the cost of not
 being a real Spark runtime: there is no `pyspark` in the minilake image, so anything
 importing it fails fast rather than pretending.
 
 The spawned container inherits two things from minilake automatically: its **data volume**,
 so the task sees workspace files and Delta data; and its **Docker network**, so the task can
-call minilake's own API back — which is what makes `spark.table("cat.sch.tbl")` resolvable.
+call minilake's own API back, which is what makes `spark.table("cat.sch.tbl")` resolvable.
 See [Spark & Delta Lake](spark-and-delta.md#reading-by-name-with-unity-catalog).
 
 ## Native HTTPS
@@ -173,13 +173,13 @@ Two certificate modes:
 
 | Mode | How | Trusting it on the client |
 |---|---|---|
-| **Auto self-signed** (default with TLS on) | Generated once at `<data_dir>/certs/minilake.crt` | **macOS:** import into the keychain — `security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db <cert>`. **Linux:** `export SSL_CERT_FILE=<data_dir>/certs/minilake.crt` |
+| **Auto self-signed** (default with TLS on) | Generated once at `<data_dir>/certs/minilake.crt` | **macOS:** import into the keychain: `security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db <cert>`. **Linux:** `export SSL_CERT_FILE=<data_dir>/certs/minilake.crt` |
 | **Bring your own** | `MINILAKE_SSL_CERTFILE` + `MINILAKE_SSL_KEYFILE` | Nothing extra, if the issuing CA is already trusted |
 
 The generated certificate is kept under 398 days so macOS accepts it, and is regenerated
 automatically as it nears expiry.
 
-> **macOS:** the Databricks CLI is written in Go and ignores `SSL_CERT_FILE` there — it
+> **macOS:** the Databricks CLI is written in Go and ignores `SSL_CERT_FILE` there: it
 > trusts only the system keychain. Use the keychain import or bring your own cert;
 > `SSL_CERT_FILE` is the Linux/CI route.
 

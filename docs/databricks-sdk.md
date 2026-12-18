@@ -9,7 +9,7 @@ from databricks.sdk import WorkspaceClient
 w = WorkspaceClient(host="http://localhost:8000", token="dev")
 ```
 
-There is no authentication — the token is ignored, and there is exactly one user.
+There is no authentication: the token is ignored, and there is exactly one user.
 
 ## Unity Catalog
 
@@ -40,16 +40,16 @@ table = w.tables.create(
 
 Two things worth knowing:
 
-**Types are translated.** Databricks spellings map to DuckDB — `STRING`→`VARCHAR`,
+**Types are translated.** Databricks spellings map to DuckDB: `STRING`→`VARCHAR`,
 `LONG`→`BIGINT`, `BYTE`→`TINYINT`, `TIMESTAMP_NTZ`→`TIMESTAMP`, and the complex types
 `ARRAY<T>`, `MAP<K,V>`, `STRUCT<a:T,...>` recursively. DuckDB's own spellings work too. An
 unsupported type is rejected with `INVALID_REQUEST` listing what is accepted, rather than
 surfacing a raw parser error. Either `type_text` or `type_name` is enough; you do not have
 to send both.
 
-**Metadata round-trips.** `w.tables.get(...)` returns the full `ColumnInfo` contract —
+**Metadata round-trips.** `w.tables.get(...)` returns the full `ColumnInfo` contract:
 `type_name`, `type_text`, `type_precision`/`type_scale`, `type_json`, `position`, `nullable`,
-`comment` — plus the table's `comment`, `properties` and stable timestamps.
+`comment`, plus the table's `comment`, `properties` and stable timestamps.
 
 ```python
 fetched = w.tables.get(full_name="vendas.loja.pedidos")
@@ -61,7 +61,7 @@ for column in fetched.columns:
 # tags    ColumnTypeName.ARRAY    array<string>
 ```
 
-The types reported are the **physical** ones — read from `information_schema` for MANAGED
+The types reported are the **physical** ones: read from `information_schema` for MANAGED
 tables and from the Delta log for EXTERNAL ones. A declared type that disagrees with the
 files loses, so the mismatch is visible instead of believed.
 
@@ -70,7 +70,7 @@ files loses, so the mismatch is visible instead of believed.
 - `tables.create()` requires `table_type`, `data_source_format` and `storage_location` as
   positional arguments even for MANAGED tables, where the last two mean nothing here.
 - `tables.create()` has no `comment` parameter, and `tables.update()` exposes only `owner`.
-  minilake's REST endpoints accept `comment` and `properties` on both — use `requests` if
+  minilake's REST endpoints accept `comment` and `properties` on both: use `requests` if
   you need them.
 - Import `ColumnInfo` from `databricks.sdk.service.catalog`, not `...service.sql`. The
   latter is the statement-execution column type; it happens to serialize compatibly, which
@@ -96,7 +96,7 @@ print(result.result.data_array)
 ```
 
 Statements execute synchronously against real DuckDB. `cluster_size` is decorative, and
-start/stop are state flags — statements run regardless.
+start/stop are state flags: statements run regardless.
 
 > **This is DuckDB, not Spark SQL.** See [Troubleshooting](mcp/troubleshooting.md#sql-that-works-on-databricks-fails-here)
 > for the translation table, or set
@@ -164,7 +164,7 @@ Variables set in the task's `spark_env_vars` take precedence. See `MINILAKE_JOB_
 
 ## Errors
 
-minilake returns the Databricks error shape — `{"error_code": ..., "message": ...}` — so the
+minilake returns the Databricks error shape (`{"error_code": ..., "message": ...}`) so the
 SDK raises its normal typed exceptions:
 
 ```python

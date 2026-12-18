@@ -1,6 +1,6 @@
 # Contributing to minilake
 
-Thanks for wanting to contribute. minilake emulates the Databricks REST API for a single developer running it locally — real SQL via DuckDB, real Delta Lake, real Job execution, no cloud, no fake auth. Each API group is one service module plus one models module; adding a new endpoint or fixing a bug should take minutes, not hours.
+Thanks for wanting to contribute. minilake emulates the Databricks REST API for a single developer running it locally: real SQL via DuckDB, real Delta Lake, real Job execution, no cloud, no fake auth. Each API group is one service module plus one models module; adding a new endpoint or fixing a bug should take minutes, not hours.
 
 ## Project Structure
 
@@ -33,17 +33,17 @@ minilake/
 
 ## For infrastructure changes (Dockerfiles, CI/CD workflows, pyproject, dependencies), open an issue first. PRs containing such changes without a prior issue will be rejected.
 
-## For New API Groups — Open an Issue First
+## For New API Groups: Open an Issue First
 
 > **This section applies only when you are adding a brand-new Databricks API group** (a new module under `src/minilake/services/`).
 
 **Before writing any code for a new API group, open a GitHub issue.** Use the `enhancement` label and describe:
 
 1. **Which Databricks API group** (e.g. `Repos`, `Model Registry`, `Query History`) and its base path (e.g. `/api/2.0/repos`).
-2. **Which operations** you actually need — not the full API surface. minilake favors the operations real `databricks-sdk`/Terraform-provider users actually hit over wire-format completeness for every action.
-3. **A real use case** — what SDK call, Terraform resource, or CI workflow drove the need. "I want full parity with Databricks" is not a use case.
-4. **Real vs. state-machine vs. stub** — per this project's "fail loudly, don't fake it" philosophy (see `.claude/CLAUDE.md`), be explicit about what will actually execute for real (like SQL/Delta/Jobs do today) versus what will be metadata-only. It's fine to ship a real state machine with no backing compute (like Clusters); it's not fine to ship 20 endpoints that silently return empty/fake data with no indication.
-5. **Scope boundaries** — what's explicitly out for the first PR.
+2. **Which operations** you actually need, not the full API surface. minilake favors the operations real `databricks-sdk`/Terraform-provider users actually hit over wire-format completeness for every action.
+3. **A real use case**: what SDK call, Terraform resource, or CI workflow drove the need. "I want full parity with Databricks" is not a use case.
+4. **Real vs. state-machine vs. stub**: per this project's "fail loudly, don't fake it" philosophy (see `.claude/CLAUDE.md`), be explicit about what will actually execute for real (like SQL/Delta/Jobs do today) versus what will be metadata-only. It's fine to ship a real state machine with no backing compute (like Clusters); it's not fine to ship 20 endpoints that silently return empty/fake data with no indication.
+5. **Scope boundaries**: what's explicitly out for the first PR.
 
 A maintainer will confirm the scope and point you at the right pattern (synchronous DuckDB-backed, real-file-backed, or state-machine) before you write code. This avoids large PRs that get rejected for scope drift or for faking behavior the project deliberately avoids.
 
@@ -57,7 +57,7 @@ Every service follows the same pattern (see `.claude/CLAUDE.md` for the authorit
 
 ### 1. Create `src/minilake/models/myservice.py`
 
-Pydantic request/response models only — no business logic here.
+Pydantic request/response models only, no business logic here.
 
 ```python
 from pydantic import BaseModel
@@ -131,7 +131,7 @@ SERVICE_REGISTRY = {
 
 ### 4. Write tests in `tests/test_myservice.py`
 
-Tests **must** use the real `databricks-sdk` `WorkspaceClient`/`AccountClient` pointed at the local server — the SDK is the source of truth, not a mock:
+Tests **must** use the real `databricks-sdk` `WorkspaceClient`/`AccountClient` pointed at the local server: the SDK is the source of truth, not a mock:
 
 ```python
 import pytest
@@ -148,7 +148,7 @@ Use `@pytest.mark.serial` for tests that mutate workspace-wide state and can't r
 
 ### 5. Update `FEATURES.md`
 
-Add an entry under the right section (Fully Implemented / Not Implemented) with the endpoint list and status — this file is the single source of truth for what's actually built.
+Add an entry under the right section (Fully Implemented / Not Implemented) with the endpoint list and status: this file is the single source of truth for what's actually built.
 
 ---
 
@@ -172,15 +172,15 @@ uv run pytest tests/ --cov=minilake --cov-report=html
 
 ## Code Conventions
 
-(See `.claude/CLAUDE.md` for the full, authoritative set of project rules — this is a summary.)
+(See `.claude/CLAUDE.md` for the full, authoritative set of project rules: this is a summary.)
 
-- **Services own routes + state; models own shapes** — never define Pydantic models inside a service module.
-- **`get_state()` / `restore_state()` / `reset()`** — every service exposes these three, called by `/_minilake/reset` and (if `MINILAKE_PERSIST=1`) by shutdown/startup snapshotting.
-- **Real execution where feasible** — SQL against real DuckDB, files as real files, Jobs as real subprocesses/containers. Don't add a fake response where a real one is achievable.
-- **Fail loudly on unsupported features** — return `501 {"error_code": "NOT_IMPLEMENTED", ...}` for out-of-scope APIs. Never silently accept and fake a response.
-- **No real auth** — parse auth headers for routing only, never verify signatures. This is intentional (see [Known Gaps](README.md#known-gaps)), not a TODO.
-- **Tests are real, not mocked** — every feature needs a `tests/test_<service>.py` using the real SDK client against a real running server.
-- **Lint/format** — `ruff check` / `ruff format` via pre-commit (`uv run pre-commit install` after cloning; CI runs the same hooks).
+- **Services own routes + state; models own shapes**: never define Pydantic models inside a service module.
+- **`get_state()` / `restore_state()` / `reset()`**: every service exposes these three, called by `/_minilake/reset` and (if `MINILAKE_PERSIST=1`) by shutdown/startup snapshotting.
+- **Real execution where feasible**: SQL against real DuckDB, files as real files, Jobs as real subprocesses/containers. Don't add a fake response where a real one is achievable.
+- **Fail loudly on unsupported features**: return `501 {"error_code": "NOT_IMPLEMENTED", ...}` for out-of-scope APIs. Never silently accept and fake a response.
+- **No real auth**: parse auth headers for routing only, never verify signatures. This is intentional (see [Known Gaps](README.md#known-gaps)), not a TODO.
+- **Tests are real, not mocked**: every feature needs a `tests/test_<service>.py` using the real SDK client against a real running server.
+- **Lint/format**: `ruff check` / `ruff format` via pre-commit (`uv run pre-commit install` after cloning; CI runs the same hooks).
 
 ---
 
@@ -200,10 +200,10 @@ uv run pytest tests/ --cov=minilake --cov-report=html
 
 High-value contributions right now (see `FEATURES.md`'s Roadmap for the full picture):
 
-- **Test coverage for existing modules** — `jobs.py`, `sql_statements.py`, and `unity_catalog.py` are covered mostly on happy paths; edge cases and error branches need more tests.
-- **Secrets ACLs** (`secrets/acls/*`) — scope/secret CRUD is real, ACL endpoints don't exist yet.
+- **Test coverage for existing modules**: `jobs.py`, `sql_statements.py`, and `unity_catalog.py` are covered mostly on happy paths; edge cases and error branches need more tests.
+- **Secrets ACLs** (`secrets/acls/*`): scope/secret CRUD is real, ACL endpoints don't exist yet.
 - **DBT task / pipeline task execution** in Jobs.
-- **Real Unity Catalog REST protocol for native Spark catalog resolution** — see FEATURES.md Roadmap Phase 7 for what this actually involves; it's a materially larger effort, discuss scope in an issue first.
+- **Real Unity Catalog REST protocol for native Spark catalog resolution**: see FEATURES.md Roadmap Phase 7 for what this actually involves; it's a materially larger effort, discuss scope in an issue first.
 
 ---
 

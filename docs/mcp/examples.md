@@ -1,7 +1,7 @@
 # Examples
 
 Complete walkthroughs, in the order an agent actually works. Every output below was
-produced by running these against minilake — none of it is illustrative.
+produced by running these against minilake: none of it is illustrative.
 
 ## 1. A seeded table, in three calls
 
@@ -47,7 +47,7 @@ run_sql({
 ```
 
 Three calls instead of eight. `seed_table` creates the catalog and schema if they are
-missing, so step 1 is optional — it earns its place when you want the `warehouse_id` back
+missing, so step 1 is optional: it earns its place when you want the `warehouse_id` back
 or want to `reset` first.
 
 **Types.** Databricks spellings work and are translated: `STRING`, `BIGINT`, `TIMESTAMP`,
@@ -69,7 +69,7 @@ describe_catalog_tree({ "catalog": "vendas" })
 One request for the whole tree. Prefer it over walking `list_schemas` → `list_tables` →
 `describe_table`, which on a catalog with a few schemas is dozens of round trips.
 
-For EXTERNAL tables the entry also carries `storage_location` — deliberately, because that
+For EXTERNAL tables the entry also carries `storage_location`: deliberately, because that
 is the path PySpark needs.
 
 ## 3. Writing Delta with real Spark, reading it with SQL
@@ -81,7 +81,7 @@ them, and both see the same bytes.
 
 > Write a Delta table with PySpark and read it back via SQL.
 
-**Step 1 — write by path.** Note `delta=True`: the base Spark image ships no Delta jars.
+**Step 1: write by path.** Note `delta=True`: the base Spark image ships no Delta jars.
 
 ```python
 run_python_script({
@@ -113,7 +113,7 @@ spark.stop()
 // → {"succeeded": true, "logs": "...\nROWS 3\n...", "logs_truncated": true}
 ```
 
-**Step 2 — register it**, so SQL can address it by name:
+**Step 2: register it**, so SQL can address it by name:
 
 ```jsonc
 create_table({
@@ -130,7 +130,7 @@ CREATE TABLE vendas.loja.devolucoes (id BIGINT, pedido_id BIGINT, quantidade BIG
 USING DELTA LOCATION '/data/delta/vendas/loja/devolucoes'
 ```
 
-**Step 3 — query it, joined against a MANAGED table:**
+**Step 3: query it, joined against a MANAGED table:**
 
 ```jsonc
 run_sql({ "statement": "\
@@ -145,12 +145,12 @@ A Delta table and a DuckDB table joined in one query.
 ### Declared types do not win over real ones
 
 If you register `id` as `INTEGER` but the Delta log says `long`, `describe_table` reports
-**`LONG`**. Column types come from the physical schema — the Delta log for EXTERNAL tables,
-`information_schema` for MANAGED — so a wrong declaration is visible instead of believed.
+**`LONG`**. Column types come from the physical schema (the Delta log for EXTERNAL tables,
+`information_schema` for MANAGED) so a wrong declaration is visible instead of believed.
 
 ## 4. `spark.table()` by three-part name
 
-When the point is that the job's code is the code that would run on Databricks — no paths
+When the point is that the job's code is the code that would run on Databricks, no paths
 anywhere.
 
 ```python
@@ -201,5 +201,5 @@ setup_fixture({ "catalog": "vendas", "reset": true })
 ```
 
 `reset` drops all metadata and deletes each catalog's DuckDB file. Files written outside a
-catalog — workspace files, DBFS, EXTERNAL Delta data — survive, because minilake never
+catalog (workspace files, DBFS, EXTERNAL Delta data) survive, because minilake never
 owned them. If you need those gone too, remove the volume.

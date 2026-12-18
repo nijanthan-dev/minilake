@@ -6,8 +6,8 @@ minilake stores two kinds of table, and the difference decides everything else:
 |---|---|---|
 | Backed by | A real DuckDB table | Real Delta files (parquet + `_delta_log/`) at `storage_location` |
 | Read by SQL | Natively | Through DuckDB's `delta_scan()` |
-| Written by SQL | Directly, fast | Intercepted and run as a real Spark job — correct, and seconds not milliseconds |
-| Visible to Spark | **No** — there are no files | Yes |
+| Written by SQL | Directly, fast | Intercepted and run as a real Spark job: correct, and seconds not milliseconds |
+| Visible to Spark | **No**: there are no files | Yes |
 
 MANAGED is the fast path for test data. EXTERNAL is how you get real Delta semantics and
 anything Spark should see.
@@ -34,7 +34,7 @@ spark.createDataFrame([(1, "a"), (2, "b")], ["id", "nome"]) \
     .write.format("delta").mode("overwrite").save(path)
 ```
 
-Paths must be under `/data/` — the volume both minilake and the Spark container see.
+Paths must be under `/data/`: the volume both minilake and the Spark container see.
 
 **2. Register it once**, so SQL can address it by three-part name:
 
@@ -55,7 +55,7 @@ CREATE TABLE vendas.loja.eventos (id BIGINT, nome STRING)
 USING DELTA LOCATION '/data/delta/vendas/loja/eventos'
 ```
 
-**3. Query it** — including joined against MANAGED tables:
+**3. Query it**, also joined against MANAGED tables:
 
 ```sql
 SELECT e.nome, p.cliente
@@ -65,7 +65,7 @@ FROM vendas.loja.eventos e JOIN vendas.loja.pedidos p ON p.id = e.id
 ### Column types come from the files
 
 `tables.get()` reports the schema in the Delta log, not the one you declared. Register `id`
-as `INTEGER` over a log that says `long` and you get back `LONG` — the declaration loses,
+as `INTEGER` over a log that says `long` and you get back `LONG`: the declaration loses,
 because the physical type is what a query will actually return.
 
 ## Running Spark
@@ -80,7 +80,7 @@ Anything touching Delta needs the jars, which the base image does not ship. Over
 is `delta=True`; over the Jobs API it is a `libraries` entry with the Maven coordinate
 `io.delta:delta-spark_2.12:3.2.1`.
 
-Those jars — and the Unity Catalog connector's — are resolved when the minilake image is
+Those jars (and the Unity Catalog connector's) are resolved when the minilake image is
 built and copied onto the shared data volume on the first job run, so `--packages` resolves
 from the local Ivy cache and no job needs Maven Central. Any *other* coordinate you pass
 still does.
@@ -89,7 +89,7 @@ still does.
 
 `spark.table("catalog.schema.table")` resolves against minilake. Spark's
 `io.unitycatalog.spark.UCSingleCatalog` connector calls minilake's Unity Catalog endpoints,
-gets the `storage_location`, and reads the Delta files directly — the same protocol it
+gets the `storage_location`, and reads the Delta files directly: the same protocol it
 speaks to a real workspace.
 
 ```python
@@ -124,7 +124,7 @@ data in and out, by path is fewer moving parts.
 - **EXTERNAL Delta tables only.** MANAGED tables have no files for Spark to read.
 - **The connector is version-locked.** `unitycatalog-spark_2.12` stops at `0.2.1`
   (Spark 3.5.3, Delta 3.2.1). Later releases require Spark 4 + Scala 2.13, which brings the
-  `catalogManaged` Delta feature — and DuckDB's `delta_scan` cannot read those tables at
+  `catalogManaged` Delta feature, and DuckDB's `delta_scan` cannot read those tables at
   all, because their commit log lives partly in the catalog. Staying on this line is what
   keeps the write-with-Spark/read-with-SQL loop working.
 - **No credential vending semantics.** minilake returns an empty credential set, which is
@@ -138,19 +138,19 @@ framed by the UI at `/ui/notebooks`. Two notebooks are seeded into the notebook 
 first start; both reach the minilake that launched them at `http://localhost:8000`.
 
 `minilake_quickstart.ipynb` registers an EXTERNAL Delta table, writes to it with real Spark,
-and reads the same rows back through minilake's SQL API — the same loop as above,
+and reads the same rows back through minilake's SQL API: the same loop as above,
 interactively.
 
 `minilake_delta_optimize_vacuum.ipynb` takes that further into Delta operations: fifty
 micro-batch appends to manufacture a small-files problem, `OPTIMIZE` (including `ZORDER BY`)
-to compact it, and `VACUUM` to reclaim the tombstoned files. Every measurement — file
-counts, and a replay of the `_delta_log` itself — runs through minilake's SQL API, so the
+to compact it, and `VACUUM` to reclaim the tombstoned files. Every measurement (file
+counts, and a replay of the `_delta_log` itself) runs through minilake's SQL API, so the
 effect of each Delta operation is visible from the Databricks side. `OPTIMIZE`, `VACUUM`,
 `DESCRIBE HISTORY` and `VERSION AS OF` are Delta protocol operations and run in Spark; they
 are not part of minilake's DuckDB SQL dialect, and the notebook says so rather than hiding
 it.
 
-**The kernel has no `pyspark`, deliberately** — the image carries no second Spark. Both
+**The kernel has no `pyspark`, deliberately**: the image carries no second Spark. Both
 notebooks submit their Spark work through the Jobs API, into the same sibling containers a
 job task uses, with the `run_python_script` helper from the recipe above. A bare
 `SparkSession` in a cell will fail, and `pip install delta` installs an unrelated PyPI
@@ -161,7 +161,7 @@ PySpark and `delta-spark` preinstalled, sharing the same data volume:
 
 ```bash
 docker compose --profile notebook up -d
-# http://localhost:8888 — everything under notebooks/ is pre-loaded
+# http://localhost:8888: everything under notebooks/ is pre-loaded
 ```
 
 There it is `minilake_delta_quickstart.ipynb`, and minilake is at `http://minilake:8000`

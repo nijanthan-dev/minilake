@@ -43,6 +43,12 @@ RUN for jar in /opt/ivy/jars/*.jar; do \
     done && \
     test -z "$(find /opt/ivy/jars -type f)"
 
+# pyproject.toml with a fixed version number. Each release changes the version, and without
+# this stage every release would install and publish all Python packages again.
+FROM python:3.14-slim AS dependencies
+COPY pyproject.toml /
+RUN sed -i 's/^version = .*/version = "0"/' /pyproject.toml
+
 FROM python:3.14-slim
 
 WORKDIR /opt/minilake
@@ -69,7 +75,7 @@ ENV MINILAKE_IVY_SEED=/opt/ivy-cache
 #
 # The install is editable and needs only a package folder, so the source code can come
 # later, in its own small layer.
-COPY pyproject.toml ./
+COPY --from=dependencies /pyproject.toml ./
 RUN mkdir -p src/minilake && touch src/minilake/__init__.py README.md && \
     pip install --no-cache-dir --only-binary :all: -e ".[mcp,notebook]"
 
@@ -87,8 +93,11 @@ RUN python -c "import duckdb, os; duckdb.connect(config={'extension_directory': 
 # which is also where the wheel's force-include puts it — so the container and a
 # `pip install minilake` resolve the UI the same way.
 COPY --from=frontend-builder /app/ui/out /opt/minilake/src/minilake/ui_static
-COPY README.md ./
+COPY README.md pyproject.toml ./
 COPY src/ src/
+
+# Install the package itself again, now with its real version, which the server reports.
+RUN pip install --no-cache-dir --no-deps -e .
 
 # Create data directory
 RUN mkdir -p /data
