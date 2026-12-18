@@ -75,6 +75,9 @@ With `provider = databricks.account`, these work: `databricks_user`, `databricks
 `databricks_mws_networks` and `databricks_mws_private_access_settings`. The suite tests
 the API through the SDK; `tests/terraform/` does not cover these resources yet.
 
+As on Databricks, `terraform destroy` deactivates an account user or service principal and does
+not delete it. To create the same user again, set `force = true` on `databricks_user`.
+
 > Nothing Terraform creates here is enforced. A `databricks_grants` block is stored and
 > read back faithfully, but no privilege is ever checked; the same goes for secret ACLs,
 > cluster policies and IP access lists. A plan that applies cleanly against minilake

@@ -126,6 +126,11 @@ def _get_or_404(store: Directory, resource: str, resource_id: str) -> Dict[str, 
     return stored
 
 
+# The real API's words. The Terraform provider compares them, so that `force = true` can
+# take over a principal that already exists.
+_UNIQUE_LABELS = {"userName": "username", "displayName": "name", "applicationId": "application ID"}
+
+
 def _unique_check(store: Directory, resource: str, value: Optional[str], exclude_id: Optional[str] = None) -> None:
     """Reject a duplicate userName / displayName / applicationId, as SCIM does."""
     _model, _schema, unique_attr, label = _config(resource)
@@ -135,7 +140,7 @@ def _unique_check(store: Directory, resource: str, value: Optional[str], exclude
         if stored.get(unique_attr) == value and stored.get("id") != exclude_id:
             raise DatabricksError(
                 error_code="RESOURCE_ALREADY_EXISTS",
-                message=f"{label} with {unique_attr} {value} already exists",
+                message=f"{label} with {_UNIQUE_LABELS[unique_attr]} {value} already exists.",
                 status_code=409,
             )
 
@@ -293,7 +298,7 @@ def _apply_patch(store: Directory, stored: Dict[str, Any], req: PatchRequest, re
                 for key in value:
                     candidate.pop(key, None)
             else:
-                candidate.update(value)
+                candidate.update({key: _single_value(key, item) for key, item in value.items()})
             continue
 
         if op == "remove":
@@ -301,7 +306,7 @@ def _apply_patch(store: Directory, stored: Dict[str, Any], req: PatchRequest, re
         elif op == "add" and isinstance(candidate.get(path), list):
             candidate[path] = list(candidate[path]) + _as_list(value)
         else:
-            candidate[path] = value
+            candidate[path] = _single_value(path, value)
 
     _unique_check(store, resource, candidate.get(_config(resource)[2]), exclude_id=stored.get("id"))
     return _prune_empty(candidate)
@@ -312,6 +317,28 @@ def _patch_resource(store: Directory, resource: str, resource_id: str, req: Patc
     candidate = _apply_patch(store, _get_or_404(store, resource, resource_id), req, resource)
     store[resource][resource_id] = candidate
     return candidate
+
+
+def _single_value(attr: str, value: Any) -> Any:
+    """Read `active` from each form that clients send, and return any other value as it is.
+
+    The Terraform provider deactivates an account principal with `[{"value": "false"}]`.
+    """
+    if attr != "active":
+        return value
+    if isinstance(value, list) and len(value) == 1:
+        value = value[0]
+    if isinstance(value, dict):
+        value = value.get("value")
+    if isinstance(value, str) and value.lower() in {"true", "false"}:
+        value = value.lower() == "true"
+    if not isinstance(value, bool):
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE",
+            message="active must be true or false",
+            status_code=400,
+        )
+    return value
 
 
 def _as_list(value: Any) -> List[Any]:

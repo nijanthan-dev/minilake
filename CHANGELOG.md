@@ -20,6 +20,14 @@ this file records what changed between releases.
   they run on DuckDB. The default, `duckdb`, has not changed. The tests compare 476 statements
   with results from Apache Spark 4.0.
 
+### Fixed
+
+- A SCIM PATCH of `active` now stores a boolean. The Terraform provider sends
+  `[{"value": "false"}]` when it destroys an account user or service principal, and could not
+  read the stored list back.
+- The "already exists" errors for principals now use the words of the real API, so `force = true`
+  works in Terraform.
+
 ### Changed
 
 - **The image is about half the size.** It has no compiler, and it stores each Spark jar once. A

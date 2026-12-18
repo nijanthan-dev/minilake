@@ -124,6 +124,8 @@ These are deliberate. MiniLake targets one developer running it locally.
   A decimal division can return more digits. Without the setting, the dialect is DuckDB's: most
   Spark-only syntax fails, and `arr[0]`, `ORDER BY` with NULLs, and `split` give other results.
 - **Clusters are a state machine.** There is no Spark on them; Spark runs through Jobs.
+- **A notebook job is a plain Python script.** The notebook path must end in `.py`, and the script
+  must create its own `SparkSession`: there is no `spark` variable.
 - **MANAGED tables are DuckDB tables with no files**, so Spark cannot see them. Use EXTERNAL
   Delta tables when Spark has to read the data.
 - **Single process.** DuckDB is single-writer, so concurrent load serializes on a lock.

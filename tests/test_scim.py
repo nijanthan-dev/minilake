@@ -7,10 +7,12 @@ SDK an object with every field `None`. So every assertion here reads a field bac
 through the SDK rather than off the raw JSON.
 """
 
+import uuid
+
 import pytest
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import DatabricksError
-from databricks.sdk.service.iam import ComplexValue, Patch, PatchOp
+from databricks.sdk.service.iam import ComplexValue, Patch, PatchOp, PatchSchema
 
 _PATCH_ATOMICITY_CASES = [
     (
@@ -276,3 +278,45 @@ def test_list_and_delete_service_principal(workspace_client: WorkspaceClient):
     workspace_client.service_principals.delete(id=created.id)
     with pytest.raises(DatabricksError):
         workspace_client.service_principals.get(id=created.id)
+
+
+@pytest.mark.crud
+@pytest.mark.parametrize("value", [[{"value": "false"}], "False", False])
+def test_patch_active_is_stored_as_a_boolean(workspace_client: WorkspaceClient, value):
+    """The Terraform provider sends a list when it deactivates a principal."""
+    user = workspace_client.users.create(user_name=f"active-{uuid.uuid4().hex}@example.com")
+
+    # Not `users.patch`: the SDK leaves out a value that is False.
+    workspace_client.api_client.do(
+        "PATCH",
+        f"/api/2.0/preview/scim/v2/Users/{user.id}",
+        body={"Operations": [{"op": "replace", "path": "active", "value": value}]},
+    )
+
+    assert workspace_client.users.get(id=user.id).active is False
+
+
+@pytest.mark.crud
+def test_patch_active_rejects_another_value(workspace_client: WorkspaceClient):
+    user = workspace_client.users.create(user_name=f"active-{uuid.uuid4().hex}@example.com")
+
+    with pytest.raises(DatabricksError, match="active must be true or false"):
+        workspace_client.users.patch(
+            id=user.id,
+            operations=[Patch(op=PatchOp.REPLACE, path="active", value="maybe")],
+            schemas=[PatchSchema.URN_IETF_PARAMS_SCIM_API_MESSAGES_2_0_PATCH_OP],
+        )
+
+    assert workspace_client.users.get(id=user.id).active is True
+
+
+@pytest.mark.crud
+def test_duplicate_user_error_has_the_words_of_the_real_api(workspace_client: WorkspaceClient):
+    """The Terraform provider compares this text before `force = true` takes over a user."""
+    name = f"dup-{uuid.uuid4().hex}@example.com"
+    workspace_client.users.create(user_name=name)
+
+    with pytest.raises(DatabricksError) as exc:
+        workspace_client.users.create(user_name=name)
+
+    assert str(exc.value).startswith(f"User with username {name} already exists.")
