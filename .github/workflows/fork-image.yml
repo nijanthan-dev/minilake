@@ -1,12 +1,12 @@
 name: Fork image
 
 # Publishes a container image of this fork to GHCR, and nothing else: no PyPI upload and
-# no GitHub Release. Push a tag such as `v1.9.3-account.1`. release.yml ignores tags with
-# a suffix, so the two workflows never run for the same tag.
+# no GitHub Release. Set the version in pyproject.toml, run `uv lock`, and push the tag
+# `vX.Y.Z`. release.yml runs only in the original project.
 on:
   push:
     tags:
-      - "v*-account.*"
+      - "v[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
   contents: read
@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check that the tag is the packaged version
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" pyproject.toml
       - name: Run test suite in Docker
         run: docker compose -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from test-runner
 

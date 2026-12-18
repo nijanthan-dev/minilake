@@ -30,13 +30,15 @@ Website: <https://dmux.github.io/minilake/>
 docker run -p 8000:8000 \
   -e MINILAKE_ACCOUNT_HOSTS=127.0.0.1 \
   -e MINILAKE_SQL_DIALECT=databricks \
-  ghcr.io/nijanthan-dev/minilake:1.9.3-account.2
+  ghcr.io/nijanthan-dev/minilake:1.10.0
 
 curl http://localhost:8000/_minilake/health
 ```
 
 The image needs Docker 23 or later, or Podman. `pip install minilake` installs the original
 project, without the account API and without `MINILAKE_SQL_DIALECT`.
+Version 1.10.0 of this fork is the original 1.9.3 plus the changes in the
+[changelog](https://github.com/nijanthan-dev/minilake/blob/main/CHANGELOG.md).
 
 The web SQL editor is at <http://localhost:8000/ui/>. Any token is accepted. The image
 downloads nothing at runtime, so it also works offline

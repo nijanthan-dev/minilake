@@ -10,6 +10,11 @@ this file records what changed between releases.
 
 ## [Unreleased]
 
+## [1.10.0] — 2026-12-18
+
+A release of the `nijanthan-dev/minilake` fork, as a container image only. Adds the account
+API and Databricks SQL, and makes the image smaller.
+
 ### Added
 
 - **Account API.** Users, groups and service principals for each account, plus network
@@ -588,6 +593,7 @@ server — all working and tested, with `MINILAKE_PERSIST` wired in.
 
 See [FEATURES.md](FEATURES.md) for the full per-feature status of this release.
 
+[1.10.0]: https://github.com/nijanthan-dev/minilake/compare/dmux:v1.9.3...v1.10.0
 [1.8.0]: https://github.com/dmux/minilake/compare/v1.7.8...v1.8.0
 [1.7.8]: https://github.com/dmux/minilake/compare/v1.7.7...v1.7.8
 [1.7.7]: https://github.com/dmux/minilake/compare/v1.7.6...v1.7.7
