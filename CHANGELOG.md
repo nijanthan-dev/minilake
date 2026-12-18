@@ -10,6 +10,8 @@ this file records what changed between releases.
 
 ## [Unreleased]
 
+## [1.10.1] — 2026-12-18
+
 ### Fixed
 
 - **A `notebook_task` runs a normal Databricks Python notebook.** The path needs no `.py`, and
@@ -600,6 +602,7 @@ server — all working and tested, with `MINILAKE_PERSIST` wired in.
 
 See [FEATURES.md](FEATURES.md) for the full per-feature status of this release.
 
+[1.10.1]: https://github.com/nijanthan-dev/minilake/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/nijanthan-dev/minilake/compare/dmux:v1.9.3...v1.10.0
 [1.8.0]: https://github.com/dmux/minilake/compare/v1.7.8...v1.8.0
 [1.7.8]: https://github.com/dmux/minilake/compare/v1.7.7...v1.7.8
