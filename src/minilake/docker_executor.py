@@ -657,18 +657,23 @@ def _seed_ivy_cache(ivy_home: Path) -> None:
         shutil.copytree(seed_path, ivy_home, dirs_exist_ok=True)
         # The Spark image runs as uid 185 and Ivy writes into this tree. ensure_writable_dir
         # only walks from a leaf up to data_dir, so the copied subtree needs its own pass.
-        for root, dirs, files in os.walk(ivy_home):
-            for name in dirs:
-                _chmod_quietly(Path(root) / name, 0o777)
-            for name in files:
-                _chmod_quietly(Path(root) / name, 0o666)
+        make_tree_writable(ivy_home)
         marker.touch()
         logger.info(f"Seeded Ivy cache at {ivy_home} from {seed_path}")
     except OSError as e:
         logger.warning(f"Could not seed the Ivy cache from {seed_path} (non-critical): {e}")
 
 
-def _chmod_quietly(path: Path, mode: int) -> None:
+def make_tree_writable(root: Path) -> None:
+    """Let containers with another user change everything below `root`."""
+    for folder, dirs, files in os.walk(root):
+        for name in dirs:
+            chmod_quietly(Path(folder) / name, 0o777)
+        for name in files:
+            chmod_quietly(Path(folder) / name, 0o666)
+
+
+def chmod_quietly(path: Path, mode: int) -> None:
     try:
         path.chmod(mode)
     except OSError:

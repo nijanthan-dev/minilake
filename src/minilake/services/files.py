@@ -12,7 +12,8 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Query, Request, Response
 
-from minilake.config import settings
+from minilake import docker_executor
+from minilake.config import ensure_writable_dir, settings
 from minilake.errors import DatabricksError
 from minilake.services.volume_paths import path_errors, reject_volume_root, resolve_volume_path
 
@@ -66,8 +67,10 @@ async def upload_file(file_path: str, request: Request, overwrite: Optional[bool
             error_code="RESOURCE_ALREADY_EXISTS", message=f"Path '{normalized}' already exists", status_code=400
         )
     with path_errors():
-        target.parent.mkdir(parents=True, exist_ok=True)
+        # Spark runs as another user and can replace the file, as on Databricks.
+        ensure_writable_dir(target.parent)
         target.write_bytes(body)
+        docker_executor.chmod_quietly(target, 0o666)
     return Response(status_code=204)
 
 
@@ -128,7 +131,7 @@ async def create_directory(directory_path: str) -> Response:
     """Create a real directory (idempotent, like mkdir -p)."""
     normalized = _normalize("/" + directory_path)
     with path_errors():
-        _resolve(normalized).mkdir(parents=True, exist_ok=True)
+        ensure_writable_dir(_resolve(normalized))
     return Response(status_code=204)
 
 

@@ -37,7 +37,7 @@ def api(minilake_server):
         def call(method, path, expect=200, **kwargs):
             response = client.request(method, path, **kwargs)
             assert response.status_code == expect, response.text
-            return response.json()
+            return response.json() if response.content else {}
 
         call("POST", "/_minilake/reset")
         yield call
@@ -229,6 +229,16 @@ def test_external_table_and_volume_paths(api, python, schema):
     catalog, name = schema.split(".")
     volume = {"catalog_name": catalog, "schema_name": name, "name": "files", "volume_type": "MANAGED"}
     api("POST", "/api/2.1/unity-catalog/volumes", json=volume)
+    api("PUT", f"/api/2.0/fs/files/Volumes/{catalog}/{name}/files/in/data.csv", content=b"a\n1\n", expect=204)
+    assert (
+        python(f"""
+        path = "/Volumes/{catalog}/{name}/files/in/data.csv"
+        with open(path, "a") as f:
+            f.write("2\\n")
+        print(spark.read.option("header", True).csv(path).count())
+    """)
+        == "2"
+    )
     out = python(f"""
         import os
         path = "/Volumes/{catalog}/{name}/files/data.csv"

@@ -41,6 +41,18 @@ spark = SparkSession.builder.remote("sc://localhost:15002").getOrCreate()
 
 Python functions (UDFs) run in the engine, so your Python must have the same minor version, 3.12.
 
+### VS Code in WSL
+
+1. In the WSL terminal, check that `docker ps` works. Use Docker in that distribution, or turn on its
+   WSL integration in Docker Desktop.
+2. Start MiniLake and create an instance, with the commands above.
+3. Open your project with `code .` in the same terminal, so that VS Code runs in WSL.
+4. Make a Python 3.12 environment, install `pyspark-client==4.3.0`, and select it as the interpreter.
+5. Connect to `sc://localhost:15002`.
+
+If the address does not answer, work in the container: "Dev Containers: Attach to Running Container"
+in VS Code, then choose `minilake-serverless-6`. All libraries are there.
+
 | Command | Purpose |
 |---|---|
 | `minilake serverless create --version 5 --name test --port 15010` | Choose the version, the name and the port |
@@ -104,6 +116,8 @@ table in Spark, or make it an EXTERNAL table.
   than on Databricks. The Spark client needs that.
 - `dbutils`, `%pip`, `%sql`, permanent views, `project_environment` and `base_environment` do not work.
 - There are no limits on memory or time as on real serverless, and no usage costs.
+- The local engine accepts some code that Databricks refuses: `CACHE TABLE`, global temporary views, and
+  streams with a `processingTime` trigger. A local pass does not prove that such code works there.
 
 ## Images
 

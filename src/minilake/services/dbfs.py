@@ -18,7 +18,8 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, Query
 
-from minilake.config import settings
+from minilake import docker_executor
+from minilake.config import ensure_writable_dir, settings
 from minilake.errors import DatabricksError
 from minilake.models.dbfs import (
     AddBlockRequest,
@@ -198,7 +199,7 @@ async def close_handle(req: CloseHandleRequest) -> dict:
     file_path = _resolve(entry["path"])
     content = bytes(entry["buffer"])
     with path_errors():
-        file_path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_writable_dir(file_path.parent)
     try:
         if entry["overwrite"]:
             with path_errors():
@@ -211,6 +212,7 @@ async def close_handle(req: CloseHandleRequest) -> dict:
             message=f"Path '{entry['path']}' already exists",
             status_code=400,
         ) from None
+    docker_executor.chmod_quietly(file_path, 0o666)
     _state["handles"].pop(req.handle)
     logger.info(f"DBFS wrote {len(entry['buffer'])} bytes to {entry['path']}")
     return {}
@@ -229,8 +231,9 @@ async def put_file(req: PutDbfsRequest) -> dict:
         )
     content = _b64_decode(req.contents) if req.contents else b""
     with path_errors():
-        file_path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_writable_dir(file_path.parent)
         file_path.write_bytes(content)
+    docker_executor.chmod_quietly(file_path, 0o666)
     return {}
 
 
@@ -283,7 +286,7 @@ async def list_files(path: str = Query(...)) -> ListDbfsResponse:
 async def mkdirs(req: MkdirsDbfsRequest) -> dict:
     """Create a real directory (and parents)."""
     with path_errors():
-        _resolve(req.path).mkdir(parents=True, exist_ok=True)
+        ensure_writable_dir(_resolve(req.path))
     return {}
 
 
@@ -321,7 +324,7 @@ async def move_path(req: MoveDbfsRequest) -> dict:
         )
     reject_volume_root(source)
     with path_errors():
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        ensure_writable_dir(destination.parent)
     try:
         _rename_without_replace(source, destination)
     except FileExistsError:

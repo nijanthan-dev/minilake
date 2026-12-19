@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from minilake import docker_executor
 from minilake.config import ensure_writable_dir, settings
 
 
@@ -112,3 +113,13 @@ def test_delta_write_keeps_the_permissions_of_a_users_table(monkeypatch, tmp_pat
     _ensure_delta_tree_writable(str(table))
 
     assert [stat.S_IMODE(p.stat().st_mode) for p in (table, log, commit)] == [dir_mode, dir_mode, file_mode]
+
+
+def test_make_tree_writable(tmp_path):
+    (tmp_path / "cat" / "schema").mkdir(parents=True, mode=0o755)
+    file = tmp_path / "cat" / "schema" / "data.csv"
+    file.write_text("a")
+    file.chmod(0o644)
+    docker_executor.make_tree_writable(tmp_path)
+    assert stat.S_IMODE(file.parent.stat().st_mode) == 0o777
+    assert stat.S_IMODE(file.stat().st_mode) == 0o666

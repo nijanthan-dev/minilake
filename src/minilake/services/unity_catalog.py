@@ -1197,7 +1197,7 @@ async def create_volume(req: CreateVolumeRequest) -> VolumeInfo:
             message=f"Volume '{full_name}' already exists",
             status_code=409,
         )
-    vol_dir.mkdir(parents=True, exist_ok=True)
+    ensure_writable_dir(vol_dir)
 
     now_ms = _now_ms()
     volume = {

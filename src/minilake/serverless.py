@@ -193,6 +193,8 @@ def container_options(environment: Environment) -> Dict[str, Any]:
     """The Docker options that every serverless container needs."""
     ensure_writable_dir(settings.data_dir)
     ensure_writable_dir(settings.data_dir / external_tables.MANAGED_TABLES_DIRNAME)
+    # Older versions made volumes that only MiniLake itself can write to.
+    docker_executor.make_tree_writable(settings.data_dir / "volumes")
     api = docker_executor._job_api_env(in_container=True)
     options: Dict[str, Any] = {
         "volumes": docker_executor._resolve_volume_mount(),
