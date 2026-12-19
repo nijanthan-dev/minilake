@@ -100,9 +100,42 @@ spark = DatabricksSession.builder.serverless().getOrCreate()
 spark.sql("SELECT 1").show()
 ```
 
-Jobs with an `environment_key` run in the same images. The engine is open source Spark, so features that
-only Databricks has are not there.
+Jobs with an `environment_key` run in the same images.
 [More about serverless](https://github.com/nijanthan-dev/minilake/blob/main/docs/serverless.md).
+
+### Compared with Databricks serverless
+
+| | MiniLake | Databricks |
+|---|---|---|
+| Python, and the libraries of each version | The same, with a few newer versions in 5 | |
+| Job definition with `environment_key` and `dependencies` | The same | |
+| Engine | Open source Spark 4.3 and Delta Lake 4.5, in one container | Databricks engine with Photon, scales by itself |
+| `dbutils`, `%pip`, `%sql`, Auto Loader, `ai_query` | Not available | Available |
+| `CACHE TABLE`, global temporary views, `processingTime` streams | Accepted | Refused |
+| Access | No password, only from your machine | Unity Catalog permissions |
+
+Test your logic here, and run it once on Databricks before you depend on it.
+
+### Connect from VS Code in WSL
+
+1. In the WSL terminal, check that `docker ps` works. With Docker Desktop, turn on its WSL integration.
+2. Start MiniLake and create an instance, with the commands above.
+3. In your project folder, install the client. Then run `code .` and select `.venv` as the interpreter.
+
+   ```bash
+   uv venv --python 3.12 && uv pip install "pyspark-client==4.3.0"
+   ```
+
+4. Connect:
+
+   ```python
+   from pyspark.sql import SparkSession
+
+   spark = SparkSession.builder.remote("sc://localhost:15002").getOrCreate()
+   ```
+
+If `localhost` does not answer, use "Dev Containers: Attach to Running Container" in VS Code, and choose
+`minilake-serverless-6`. The same steps work on Linux and macOS without WSL.
 
 ## Account-level resources
 
