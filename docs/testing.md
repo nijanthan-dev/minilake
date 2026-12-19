@@ -56,10 +56,21 @@ tests/
 │   ├── test_delta_tables.py     # real Delta files
 │   └── test_spark_catalog_protocol.py   # the wire contract Spark's connector needs
 ├── error_handling/              # 400 / 404 / 501 shapes
-└── mcp_server/                  # drives a real MCP ClientSession over Streamable HTTP
+├── mcp_server/                  # drives a real MCP ClientSession over Streamable HTTP
+├── serverless/                  # live tests against a serverless image, off by default
+├── terraform/                   # the real Databricks Terraform provider
+├── test_databricks_cli.py       # the real `databricks` CLI, and a bundle
+└── test_project_rules.py        # the rules of this page, as tests
 ```
 
-Markers: `serial` (mutates global state or spawns containers), `crud`, `workflow`, `error`.
+Each test needs one of these markers: `crud`, `workflow` (more than one step), `error`, `smoke`,
+or `serial` (mutates global state or spawns containers). `test_project_rules.py` fails if a test
+has none.
+
+| Variable | Effect |
+|---|---|
+| `MINILAKE_TEST_PORT` | The port of the server that the tests start outside Compose. The default is 8123. |
+| `MINILAKE_TEST_SERVERLESS` | `4`, `5` or `6`: also run the live tests in `tests/serverless/`. They start containers. |
 
 ## Every feature gets an SDK test
 
@@ -89,16 +100,26 @@ uv run ruff format src/ tests/
 uv run ruff check src/ tests/
 ```
 
-Both run in CI on every push and PR.
+CI runs them through pre-commit on every push and PR, with more file checks. To run the same
+hooks: `uv run pre-commit run --all-files`.
 
 ## Adding an API group
 
-1. `services/<name>.py`: a router plus `get_state()` / `restore_state()` / `reset()`
-2. `models/<name>.py`: Pydantic request/response models (not co-located with the service)
-3. Register in `SERVICE_REGISTRY` in `services/__init__.py`
-4. Implement the endpoints
+1. `services/<name>.py`: a `router`, or a list `routers`. Keep the state in a dict named `_state`.
+   The registry adds `get_state()`, `restore_state()` and `reset()` for it. Write your own only if
+   your state needs more than a copy.
+2. For an API that only stores objects and gives them back, use `add_routes` of
+   `services/records.py`. It makes create, list, get, update and delete, and needs no models.
+   `services/compute_policies.py` is a short example.
+3. For other APIs, put the Pydantic request and response models in `models/<name>.py`, not in the service.
+4. Register in `SERVICE_REGISTRY` in `services/__init__.py`, and give it a name in
+   `_SERVICE_DISPLAY_NAMES` in `app.py`
 5. `tests/test_<name>.py` with the real SDK
-6. Update [FEATURES.md](../FEATURES.md)
+6. Update [FEATURES.md](../FEATURES.md), [CHANGELOG.md](../CHANGELOG.md) and the page in `docs/`
+
+To see which SDK routes have an answer, start a server and run
+`uv run python scripts/cli_coverage.py --host http://localhost:8000`. It writes
+[CLI_COVERAGE.md](CLI_COVERAGE.md).
 
 If it should also be agent-reachable, add `mcp/tools/<name>.py` exporting
 `register(mcp, client)` and key it into `_TOOL_MODULES` in `mcp/server.py` under its owning
@@ -109,7 +130,7 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) for the PR checklist.
 ## Terraform conformance
 
 `tests/terraform/` runs the **real** Databricks Terraform provider against minilake:
-`apply` → `plan` → `destroy` over a realistic 15-resource config, asserting that the
+`apply` → `plan` → `destroy` over a realistic config with 19 resources, asserting that the
 second plan is empty.
 
 It needs two things the test image bakes in (see `Dockerfile.test`): the `terraform`

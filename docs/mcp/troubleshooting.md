@@ -34,8 +34,9 @@ Three different causes, same symptom:
 1. **The table has no files yet.** Registering a table in Unity Catalog does not create it.
    Write the Delta files first: the error is about the path being empty, not the name
    being unresolvable.
-2. **It is a MANAGED table.** Those are DuckDB tables with no files at all. Spark cannot
-   read them by name or by path; use `run_sql`.
+2. **It is a MANAGED table that SQL created.** Those are DuckDB tables with no files at all. Spark
+   cannot read them by name or by path; use `run_sql`. A managed table that
+   [serverless Spark](../serverless.md) created is different: it has Delta files.
 3. **The catalog connector is not configured.** Without it, Spark never asks minilake
    anything. See [Examples §4](examples.md#4-sparktable-by-three-part-name).
 
@@ -54,7 +55,10 @@ means the jars are there but the session configs are missing. You need both:
 
 ## `java.net.ConnectException` from a job
 
-The job container cannot reach minilake's API. It normally joins minilake's Docker network
+The most common cause is `localhost` in the script: in a job, `localhost` is the job container. Use the
+address that MiniLake gives each job, `os.environ["DATABRICKS_HOST"]`.
+
+If the script uses that address and still fails, the job container cannot reach MiniLake. It normally joins minilake's Docker network
 automatically, but the introspection is skipped when minilake is attached to more than one
 network: there is no basis to pick. Set it explicitly:
 
@@ -78,11 +82,10 @@ resource, neither truncates.
 
 ## `NOT_IMPLEMENTED` on an API Databricks has
 
-Expected, and retrying will not help. Not emulated: billing, usage, ml, model_registry,
-vectorsearch, feature_store, dataquality, qualitymonitor, dashboards, marketplace, sharing,
-provisioning, settings, networking, cleanrooms, apps, agentbricks, pipelines (DLT), serving,
-disasterrecovery, postgres, oauth2. Also Secrets
-ACLs, Repos/Git, `.ipynb` and non-Python notebooks, and dbt/pipeline job tasks.
+Expected, and retrying will not help. Not emulated: Repos and Git folders, pipelines (DLT), MLflow
+and the older model registry, feature store, model serving, vector and AI search, Genie and agents,
+marketplace, clean rooms, apps and Lakebase. Also, Scala and R notebooks, dbt tasks and pipeline tasks
+do not run.
 
 Check `list_services` first: the instance may also be running a subset via
 `MINILAKE_SERVICES`. `minilake://capabilities` has the authoritative list.
@@ -116,7 +119,7 @@ For `INSERT`, the optional extra `delta-writer` needs no container. See [Spark &
 ## A query returned fewer rows than expected
 
 `run_sql` caps rows at `MINILAKE_MCP_MAX_ROWS` (default 200) and says so in the result. Add
-an explicit `LIMIT` for predictable output, raise the cap, or aggregate in SQL instead of
+an explicit `LIMIT` for predictable output, pass `max_rows` to raise the cap for one call, or aggregate in SQL instead of
 pulling rows into the context.
 
 ## Something looks like a genuine bug

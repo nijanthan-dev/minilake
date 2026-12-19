@@ -53,7 +53,8 @@ It has its own section:
 
 Worth reading before you invest in it. These are deliberate, not a backlog:
 
-- **No authentication.** Any token is accepted, and there is exactly one user.
+- **No authentication.** Any token is accepted, and each request acts as the same user. Users, groups
+  and service principals are records.
 - **No access control.** The Permissions API is real CRUD and always allows everything, so
   a test that passes here says nothing about grants in a real workspace.
 - **No Spark compute for Clusters.** The cluster lifecycle is a state machine; real Spark

@@ -11,10 +11,10 @@ Note on the answered count: `services/permissions.py` registers a single wildcar
 | | Count |
 |---|---:|
 | Endpoints the `databricks-sdk` calls | 1261 |
-| Answered by minilake | 496 |
-| Returning `501 NOT_IMPLEMENTED` | 765 |
-| **Coverage** | **39.3%** |
-| Routes registered in `src/minilake/services/` | 453 |
+| Answered by minilake | 750 |
+| Returning `501 NOT_IMPLEMENTED` | 511 |
+| **Coverage** | **59.5%** |
+| Routes registered in `src/minilake/services/` | 698 |
 
 ## CLI command groups
 
@@ -49,7 +49,7 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 | `instance-profiles` | 4 | `databricks instance-profiles list` | ✅ works |
 | `libraries` | 3 | - | not probed |
 | `policy-compliance-for-clusters` | 3 | - | not probed |
-| `policy-families` | 2 | `databricks policy-families list` | 🚫 501 |
+| `policy-families` | 2 | `databricks policy-families list` | ✅ works |
 
 ### Lakeflow
 
@@ -105,7 +105,7 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 | `service-principals-v2` | 6 | `databricks service-principals-v2 list` | ✅ works |
 | `users` | 9 | `databricks users list` | ✅ works |
 | `users-v2` | 9 | `databricks users-v2 list` | ✅ works |
-| `workspace-iam-v2` | 34 | `databricks workspace-iam-v2 list-groups-proxy` | 🚫 501 |
+| `workspace-iam-v2` | 34 | `databricks workspace-iam-v2 list-groups-proxy` | ✅ works |
 
 ### Databricks SQL
 
@@ -113,7 +113,7 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 |---|---:|---|---|
 | `alerts` | 5 | `databricks alerts list` | ✅ works |
 | `alerts-legacy` | 5 | `databricks alerts-legacy list` | ✅ works |
-| `alerts-v2` | 3 | `databricks alerts-v2 list-alerts` | 🚫 501 |
+| `alerts-v2` | 3 | `databricks alerts-v2 list-alerts` | ✅ works |
 | `dashboards` | 5 | `databricks dashboards list` | ✅ works |
 | `data-sources` | 1 | `databricks data-sources list` | ✅ works |
 | `queries` | 5 | `databricks queries list` | ✅ works |
@@ -127,7 +127,7 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 | Command group | Subcommands | Probe | Result |
 |---|---:|---|---|
 | `genie` | 27 | `databricks genie list-spaces` | 🚫 501 |
-| `lakeview` | 17 | `databricks lakeview list` | 🚫 501 |
+| `lakeview` | 17 | `databricks lakeview list` | ✅ works |
 | `lakeview-embedded` | 0 | - | not probed |
 
 ### Unity Catalog
@@ -137,12 +137,12 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 | `ai-gateway` | 22 | `databricks ai-gateway list-mcp-services` | 🚫 501 |
 | `artifact-allowlists` | 2 | - | not probed |
 | `catalogs` | 5 | `databricks catalogs list` | ✅ works |
-| `connections` | 5 | `databricks connections list` | 🚫 501 |
+| `connections` | 5 | `databricks connections list` | ✅ works |
 | `credentials` | 6 | `databricks credentials list-credentials` | ✅ works |
 | `entity-tag-assignments` | 5 | - | not probed |
 | `external-lineage` | 1 | `databricks external-lineage list-external-lineage-relationships` | ⚠️ reaches minilake, errors |
 | `external-locations` | 5 | `databricks external-locations list` | ✅ works |
-| `external-metadata` | 2 | `databricks external-metadata list-external-metadata` | 🚫 501 |
+| `external-metadata` | 2 | `databricks external-metadata list-external-metadata` | ✅ works |
 | `functions` | 5 | - | not probed |
 | `grants` | 4 | - | not probed |
 | `metastores` | 10 | `databricks metastores list` | ✅ works |
@@ -154,7 +154,7 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 | `resource-quotas` | 1 | - | not probed |
 | `rfa` | 2 | - | not probed |
 | `schemas` | 5 | - | not probed |
-| `secrets-uc` | 2 | `databricks secrets-uc list-secrets` | 🚫 501 |
+| `secrets-uc` | 2 | `databricks secrets-uc list-secrets` | ✅ works |
 | `software-artifacts` | 7 | - | not probed |
 | `storage-credentials` | 6 | `databricks storage-credentials list` | ✅ works |
 | `system-schemas` | 3 | - | not probed |
@@ -170,11 +170,11 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 
 | Command group | Subcommands | Probe | Result |
 |---|---:|---|---|
-| `providers` | 6 | `databricks providers list` | 🚫 501 |
+| `providers` | 6 | `databricks providers list` | ✅ works |
 | `recipient-activation` | 1 | - | not probed |
 | `recipient-federation-policies` | 3 | - | not probed |
-| `recipients` | 6 | `databricks recipients list` | 🚫 501 |
-| `shares` | 7 | `databricks shares list` | 🚫 501 |
+| `recipients` | 6 | `databricks recipients list` | ✅ works |
+| `shares` | 7 | `databricks shares list` | ✅ works |
 
 ### Settings
 
@@ -183,7 +183,7 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 | `ip-access-lists` | 6 | `databricks ip-access-lists list` | ✅ works |
 | `notification-destinations` | 5 | `databricks notification-destinations list` | ✅ works |
 | `settings` | 13 | - | not probed |
-| `token-management` | 8 | `databricks token-management list` | 🚫 501 |
+| `token-management` | 8 | `databricks token-management list` | ✅ works |
 | `tokens` | 4 | `databricks tokens list` | ✅ works |
 | `workspace-conf` | 2 | - | not probed |
 | `workspace-settings-v2` | 2 | - | not probed |
@@ -224,7 +224,7 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 
 | Command group | Subcommands | Probe | Result |
 |---|---:|---|---|
-| `quality-monitor-v2` | 2 | `databricks quality-monitor-v2 list-quality-monitor` | 🚫 501 |
+| `quality-monitor-v2` | 2 | `databricks quality-monitor-v2 list-quality-monitor` | ✅ works |
 
 ### Data Classification
 
@@ -311,19 +311,16 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 | API group | Answered | Missing | minilake service |
 |---|---:|---:|---|
-| `/api/2.1/unity-catalog` | 50 | 105 | `grants`, `uc_storage`, `unity_catalog` |
 | `/api/2.0/mlflow` | 0 | 74 | - |
-| `/api/2.0/settings` | 0 | 42 | - |
 | `/api/2.0/genie` | 0 | 35 | - |
 | `/api/2.0/feature-engineering` | 0 | 33 | - |
 | `/api/2.0/postgres` | 0 | 30 | - |
 | `/api/2.0/database` | 0 | 24 | - |
 | `/api/2.0/agents` | 0 | 22 | - |
-| `/api/2.0/identity` | 44 | 22 | `accounts` |
 | `/api/2.0/clean-rooms` | 0 | 21 | - |
-| `/api/2.0/lakeview` | 0 | 20 | - |
 | `/api/2.0/marketplace-provider` | 0 | 20 | - |
 | `/api/2.0/vector-search` | 0 | 20 | - |
+| `/api/2.1/unity-catalog` | 135 | 20 | `grants`, `sharing`, `uc_governance`, `uc_models`, `uc_storage`, `uc_tables`, `unity_catalog` |
 | `/api/2.1/marketplace-consumer` | 0 | 17 | - |
 | `/api/2.0/serving-endpoints` | 0 | 16 | - |
 | `/api/2.0/apps` | 0 | 15 | - |
@@ -334,175 +331,68 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 | `/api/2.0/marketplace-exchange` | 0 | 13 | - |
 | `/api/2.0/pipelines` | 0 | 13 | - |
 | `/api/2.0/migrations` | 0 | 12 | - |
-| `/api/2.0/policies` | 5 | 12 | `cluster_policies` |
-| `/api/2.0/sql` | 21 | 11 | `alerts`, `saved_queries`, `sql_statements`, `sql_warehouses` |
-| `/api/2.0/lineage-tracking` | 0 | 9 | - |
 | `/api/2.0/ai-functions` | 0 | 8 | - |
 | `/api/2.0/sandbox-files` | 0 | 7 | - |
 | `/api/2.0/app-spaces` | 0 | 6 | - |
 | `/api/2.0/custom-llms` | 0 | 6 | - |
+| `/api/2.0/identity` | 60 | 6 | `accounts`, `workspace_identity` |
 | `/api/2.0/access-control` | 0 | 5 | - |
-| `/api/2.0/alerts` | 0 | 5 | - |
 | `/api/2.0/apps-settings` | 0 | 5 | - |
-| `/api/2.0/entity-tag-assignments` | 0 | 5 | - |
-| `/api/2.0/quality-monitors` | 0 | 5 | - |
 | `/api/2.0/repos` | 0 | 5 | - |
-| `/api/2.0/token-management` | 0 | 5 | - |
-| `/api/2.1/tag-policies` | 0 | 5 | - |
-| `/api/2.0/data-sharing` | 0 | 4 | - |
-| `/api/2.0/libraries` | 0 | 4 | - |
 | `/api/2.1/data-sharing` | 0 | 4 | - |
-| `/api/1.2/commands` | 0 | 3 | - |
-| `/api/1.2/contexts` | 0 | 3 | - |
 | `/api/2.0/online-tables` | 0 | 3 | - |
-| `/api/2.0/preview` | 48 | 3 | `accounts`, `identity`, `preview_sql`, `scim` |
-| `/api/2.0/unity-catalog` | 0 | 3 | - |
-| `/api/3.0/rfa` | 0 | 3 | - |
 | `/api/2.0/automl` | 0 | 2 | - |
 | `/api/2.0/domains` | 0 | 2 | - |
-| `/api/2.0/fs` | 6 | 2 | `files` |
-| `/api/2.0/policy-families` | 0 | 2 | - |
 | `/api/2.0/sandbox-exec` | 0 | 2 | - |
 | `/api/2.0/sandboxes` | 0 | 2 | - |
 | `/api/2.1/knowledge-assistants` | 0 | 2 | - |
-| `/api/2.1/settings` | 0 | 2 | - |
 | `/api/2.1/supervisor-agents` | 0 | 2 | - |
-| `/api/2.2/jobs` | 14 | 2 | `jobs` |
 | `/api/2.0/credentials-manager` | 0 | 1 | - |
 | `/api/2.0/external-function` | 0 | 1 | - |
+| `/api/2.0/lakeview` | 19 | 1 | `dashboards` |
 | `/api/2.0/permissionmigration` | 0 | 1 | - |
 | `/api/2.0/redash-v2` | 0 | 1 | - |
-| `/api/2.0/serverless-compute` | 0 | 1 | - |
-| `/api/2.0/token` | 3 | 1 | `tokens` |
 | `/api/2.1/quality-monitoring` | 0 | 1 | - |
-| `/api/2.1/settings-metadata` | 0 | 1 | - |
-| `/api/3.0/workspace` | 0 | 1 | - |
+| `/api/1.2/commands` | 3 | 0 | `command_execution` |
+| `/api/1.2/contexts` | 3 | 0 | `command_execution` |
 | `/api/2.0/accounts` | 141 | 0 | `accounts` |
+| `/api/2.0/alerts` | 5 | 0 | `alerts_v2` |
+| `/api/2.0/data-sharing` | 4 | 0 | `sharing` |
 | `/api/2.0/dbfs` | 10 | 0 | `dbfs` |
+| `/api/2.0/entity-tag-assignments` | 5 | 0 | `uc_governance` |
+| `/api/2.0/fs` | 8 | 0 | `files` |
 | `/api/2.0/git-credentials` | 5 | 0 | `workspace_admin` |
 | `/api/2.0/global-init-scripts` | 5 | 0 | `workspace_admin` |
 | `/api/2.0/instance-pools` | 5 | 0 | `instance_pools` |
 | `/api/2.0/instance-profiles` | 4 | 0 | `workspace_admin` |
 | `/api/2.0/ip-access-lists` | 6 | 0 | `workspace_admin` |
+| `/api/2.0/libraries` | 4 | 0 | `libraries` |
+| `/api/2.0/lineage-tracking` | 9 | 0 | `uc_governance` |
 | `/api/2.0/notification-destinations` | 5 | 0 | `workspace_admin` |
 | `/api/2.0/permissions` | 72 | 0 | `permissions` |
+| `/api/2.0/policies` | 17 | 0 | `cluster_policies`, `compute_policies`, `policy_compliance` |
+| `/api/2.0/policy-families` | 2 | 0 | `policy_compliance` |
+| `/api/2.0/preview` | 51 | 0 | `accounts`, `identity`, `preview_sql`, `scim` |
+| `/api/2.0/quality-monitors` | 5 | 0 | `uc_governance` |
 | `/api/2.0/secrets` | 11 | 0 | `secrets` |
+| `/api/2.0/serverless-compute` | 1 | 0 | `compute_policies` |
+| `/api/2.0/settings` | 42 | 0 | `workspace_settings` |
+| `/api/2.0/sql` | 32 | 0 | `alerts`, `saved_queries`, `sql_statements`, `sql_warehouses`, `visualizations` |
+| `/api/2.0/token` | 4 | 0 | `tokens` |
+| `/api/2.0/token-management` | 5 | 0 | `tokens` |
+| `/api/2.0/unity-catalog` | 3 | 0 | `unity_catalog` |
 | `/api/2.0/workspace` | 6 | 0 | `workspace` |
 | `/api/2.0/workspace-conf` | 2 | 0 | `workspace_admin` |
 | `/api/2.1/accounts` | 16 | 0 | `accounts` |
 | `/api/2.1/clusters` | 17 | 0 | `clusters` |
+| `/api/2.1/settings` | 2 | 0 | `workspace_settings` |
+| `/api/2.1/settings-metadata` | 1 | 0 | `workspace_settings` |
+| `/api/2.1/tag-policies` | 5 | 0 | `uc_governance` |
+| `/api/2.2/jobs` | 16 | 0 | `jobs` |
+| `/api/3.0/rfa` | 3 | 0 | `uc_governance` |
+| `/api/3.0/workspace` | 1 | 0 | `workspace` |
 
 ## Missing endpoints, by group
-
-<details><summary><code>/api/2.1/unity-catalog</code>: 105 missing</summary>
-
-- `DELETE /api/2.1/unity-catalog/__probe__`
-- `DELETE /api/2.1/unity-catalog/__probe__/user-credentials`
-- `DELETE /api/2.1/unity-catalog/connections/__probe__`
-- `DELETE /api/2.1/unity-catalog/constraints/__probe__`
-- `DELETE /api/2.1/unity-catalog/entity-tag-assignments/__probe__/__probe__/tags/__probe__`
-- `DELETE /api/2.1/unity-catalog/metastores/__probe__`
-- `DELETE /api/2.1/unity-catalog/metastores/__probe__/systemschemas/__probe__`
-- `DELETE /api/2.1/unity-catalog/models/__probe__`
-- `DELETE /api/2.1/unity-catalog/models/__probe__/aliases/__probe__`
-- `DELETE /api/2.1/unity-catalog/models/__probe__/versions/__probe__`
-- `DELETE /api/2.1/unity-catalog/policies/__probe__/__probe__/__probe__`
-- `DELETE /api/2.1/unity-catalog/providers/__probe__`
-- `DELETE /api/2.1/unity-catalog/recipients/__probe__`
-- `DELETE /api/2.1/unity-catalog/secrets/__probe__`
-- `DELETE /api/2.1/unity-catalog/shares/__probe__`
-- `DELETE /api/2.1/unity-catalog/tables/__probe__/monitor`
-- `DELETE /api/2.1/unity-catalog/workspaces/__probe__/metastore`
-- `GET /api/2.1/unity-catalog/__probe__`
-- `GET /api/2.1/unity-catalog/__probe__/user-credentials`
-- `GET /api/2.1/unity-catalog/__probe__/versions`
-- `GET /api/2.1/unity-catalog/artifact-allowlists/__probe__`
-- `GET /api/2.1/unity-catalog/bindings/__probe__/__probe__`
-- `GET /api/2.1/unity-catalog/connections`
-- `GET /api/2.1/unity-catalog/connections/__probe__`
-- `GET /api/2.1/unity-catalog/effective-privilege-assignments/__probe__/__probe__`
-- `GET /api/2.1/unity-catalog/entity-tag-assignments/__probe__/__probe__/tags`
-- `GET /api/2.1/unity-catalog/entity-tag-assignments/__probe__/__probe__/tags/__probe__`
-- `GET /api/2.1/unity-catalog/mcp-services`
-- `GET /api/2.1/unity-catalog/metastores/__probe__/systemschemas`
-- `GET /api/2.1/unity-catalog/model-provider-services`
-- `GET /api/2.1/unity-catalog/model-services`
-- `GET /api/2.1/unity-catalog/models/__probe__`
-- `GET /api/2.1/unity-catalog/models/__probe__/aliases/__probe__`
-- `GET /api/2.1/unity-catalog/models/__probe__/versions`
-- `GET /api/2.1/unity-catalog/models/__probe__/versions/__probe__`
-- `GET /api/2.1/unity-catalog/policies/__probe__/__probe__`
-- `GET /api/2.1/unity-catalog/policies/__probe__/__probe__/__probe__`
-- `GET /api/2.1/unity-catalog/privilege-assignments/__probe__/__probe__`
-- `GET /api/2.1/unity-catalog/providers`
-- `GET /api/2.1/unity-catalog/providers/__probe__`
-- `GET /api/2.1/unity-catalog/providers/__probe__/shares`
-- `GET /api/2.1/unity-catalog/public/data_sharing_activation/__probe__`
-- `GET /api/2.1/unity-catalog/public/data_sharing_activation_info/__probe__`
-- `GET /api/2.1/unity-catalog/recipients`
-- `GET /api/2.1/unity-catalog/recipients/__probe__`
-- `GET /api/2.1/unity-catalog/recipients/__probe__/share-permissions`
-- `GET /api/2.1/unity-catalog/resource-quotas/__probe__/__probe__/__probe__`
-- `GET /api/2.1/unity-catalog/resource-quotas/all-resource-quotas`
-- `GET /api/2.1/unity-catalog/secrets`
-- `GET /api/2.1/unity-catalog/secrets/__probe__`
-- `GET /api/2.1/unity-catalog/shares`
-- `GET /api/2.1/unity-catalog/shares/__probe__`
-- `GET /api/2.1/unity-catalog/shares/__probe__/permissions`
-- `GET /api/2.1/unity-catalog/skills`
-- `GET /api/2.1/unity-catalog/software-artifacts`
-- `GET /api/2.1/unity-catalog/table-summaries`
-- `GET /api/2.1/unity-catalog/tables/__probe__/monitor`
-- `GET /api/2.1/unity-catalog/tables/__probe__/monitor/refreshes`
-- `GET /api/2.1/unity-catalog/tables/__probe__/monitor/refreshes/__probe__`
-- `GET /api/2.1/unity-catalog/workspace-bindings/catalogs/__probe__`
-- `PATCH /api/2.1/unity-catalog/__probe__`
-- `PATCH /api/2.1/unity-catalog/bindings/__probe__/__probe__`
-- `PATCH /api/2.1/unity-catalog/connections/__probe__`
-- `PATCH /api/2.1/unity-catalog/entity-tag-assignments/__probe__/__probe__/tags/__probe__`
-- `PATCH /api/2.1/unity-catalog/metastores/__probe__`
-- `PATCH /api/2.1/unity-catalog/models/__probe__`
-- `PATCH /api/2.1/unity-catalog/models/__probe__/versions/__probe__`
-- `PATCH /api/2.1/unity-catalog/policies/__probe__/__probe__/__probe__`
-- `PATCH /api/2.1/unity-catalog/providers/__probe__`
-- `PATCH /api/2.1/unity-catalog/recipients/__probe__`
-- `PATCH /api/2.1/unity-catalog/secrets/__probe__`
-- `PATCH /api/2.1/unity-catalog/shares/__probe__`
-- `PATCH /api/2.1/unity-catalog/shares/__probe__/permissions`
-- `PATCH /api/2.1/unity-catalog/workspace-bindings/catalogs/__probe__`
-- `PATCH /api/2.1/unity-catalog/workspaces/__probe__/metastore`
-- `POST /api/2.1/unity-catalog/__probe__/finalize`
-- `POST /api/2.1/unity-catalog/__probe__/refresh-global-distribution`
-- `POST /api/2.1/unity-catalog/__probe__/user-credentials`
-- `POST /api/2.1/unity-catalog/__probe__/versions:resolve`
-- `POST /api/2.1/unity-catalog/connections`
-- `POST /api/2.1/unity-catalog/constraints`
-- `POST /api/2.1/unity-catalog/entity-tag-assignments`
-- `POST /api/2.1/unity-catalog/mcp-services`
-- `POST /api/2.1/unity-catalog/metastores`
-- `POST /api/2.1/unity-catalog/metastores:undropById`
-- `POST /api/2.1/unity-catalog/model-provider-services`
-- `POST /api/2.1/unity-catalog/model-services`
-- `POST /api/2.1/unity-catalog/models`
-- `POST /api/2.1/unity-catalog/policies`
-- `POST /api/2.1/unity-catalog/providers`
-- `POST /api/2.1/unity-catalog/recipients`
-- `POST /api/2.1/unity-catalog/recipients/__probe__/rotate-token`
-- `POST /api/2.1/unity-catalog/secrets`
-- `POST /api/2.1/unity-catalog/shares`
-- `POST /api/2.1/unity-catalog/skills`
-- `POST /api/2.1/unity-catalog/tables/__probe__/monitor`
-- `POST /api/2.1/unity-catalog/tables/__probe__/monitor/refreshes`
-- `POST /api/2.1/unity-catalog/tables/__probe__/monitor/refreshes/__probe__/cancel`
-- `POST /api/2.1/unity-catalog/temporary-service-credentials`
-- `POST /api/2.1/unity-catalog/validate-credentials`
-- `PUT /api/2.1/unity-catalog/artifact-allowlists/__probe__`
-- `PUT /api/2.1/unity-catalog/metastores/__probe__/systemschemas/__probe__`
-- `PUT /api/2.1/unity-catalog/models/__probe__/aliases/__probe__`
-- `PUT /api/2.1/unity-catalog/tables/__probe__/monitor`
-- `PUT /api/2.1/unity-catalog/workspaces/__probe__/metastore`
-
-</details>
 
 <details><summary><code>/api/2.0/mlflow</code>: 74 missing</summary>
 
@@ -580,53 +470,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 - `POST /api/2.0/mlflow/transition-requests/approve`
 - `POST /api/2.0/mlflow/transition-requests/create`
 - `POST /api/2.0/mlflow/transition-requests/reject`
-
-</details>
-
-<details><summary><code>/api/2.0/settings</code>: 42 missing</summary>
-
-- `DELETE /api/2.0/settings/types/aibi_dash_embed_ws_acc_policy/names/default`
-- `DELETE /api/2.0/settings/types/aibi_dash_embed_ws_apprvd_domains/names/default`
-- `DELETE /api/2.0/settings/types/dashboard_email_subscriptions/names/default`
-- `DELETE /api/2.0/settings/types/default_namespace_ws/names/default`
-- `DELETE /api/2.0/settings/types/default_warehouse_id/names/default`
-- `DELETE /api/2.0/settings/types/disable_legacy_access/names/default`
-- `DELETE /api/2.0/settings/types/disable_legacy_dbfs/names/default`
-- `DELETE /api/2.0/settings/types/llm_proxy_partner_powered/names/default`
-- `DELETE /api/2.0/settings/types/restrict_workspace_admins/names/default`
-- `DELETE /api/2.0/settings/types/sql_results_download/names/default`
-- `GET /api/2.0/settings/types/aibi_dash_embed_ws_acc_policy/names/default`
-- `GET /api/2.0/settings/types/aibi_dash_embed_ws_apprvd_domains/names/default`
-- `GET /api/2.0/settings/types/automatic_cluster_update/names/default`
-- `GET /api/2.0/settings/types/dashboard_email_subscriptions/names/default`
-- `GET /api/2.0/settings/types/default_namespace_ws/names/default`
-- `GET /api/2.0/settings/types/default_warehouse_id/names/default`
-- `GET /api/2.0/settings/types/disable_legacy_access/names/default`
-- `GET /api/2.0/settings/types/disable_legacy_dbfs/names/default`
-- `GET /api/2.0/settings/types/enable-export-notebook/names/default`
-- `GET /api/2.0/settings/types/enable-notebook-table-clipboard/names/default`
-- `GET /api/2.0/settings/types/enable-results-downloading/names/default`
-- `GET /api/2.0/settings/types/llm_proxy_partner_powered/names/default`
-- `GET /api/2.0/settings/types/restrict_workspace_admins/names/default`
-- `GET /api/2.0/settings/types/shield_csp_enablement_ws_db/names/default`
-- `GET /api/2.0/settings/types/shield_esm_enablement_ws_db/names/default`
-- `GET /api/2.0/settings/types/sql_results_download/names/default`
-- `PATCH /api/2.0/settings/types/aibi_dash_embed_ws_acc_policy/names/default`
-- `PATCH /api/2.0/settings/types/aibi_dash_embed_ws_apprvd_domains/names/default`
-- `PATCH /api/2.0/settings/types/automatic_cluster_update/names/default`
-- `PATCH /api/2.0/settings/types/dashboard_email_subscriptions/names/default`
-- `PATCH /api/2.0/settings/types/default_namespace_ws/names/default`
-- `PATCH /api/2.0/settings/types/default_warehouse_id/names/default`
-- `PATCH /api/2.0/settings/types/disable_legacy_access/names/default`
-- `PATCH /api/2.0/settings/types/disable_legacy_dbfs/names/default`
-- `PATCH /api/2.0/settings/types/enable-export-notebook/names/default`
-- `PATCH /api/2.0/settings/types/enable-notebook-table-clipboard/names/default`
-- `PATCH /api/2.0/settings/types/enable-results-downloading/names/default`
-- `PATCH /api/2.0/settings/types/llm_proxy_partner_powered/names/default`
-- `PATCH /api/2.0/settings/types/restrict_workspace_admins/names/default`
-- `PATCH /api/2.0/settings/types/shield_csp_enablement_ws_db/names/default`
-- `PATCH /api/2.0/settings/types/shield_esm_enablement_ws_db/names/default`
-- `PATCH /api/2.0/settings/types/sql_results_download/names/default`
 
 </details>
 
@@ -799,33 +642,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 </details>
 
-<details><summary><code>/api/2.0/identity</code>: 22 missing</summary>
-
-- `DELETE /api/2.0/identity/__probe__`
-- `DELETE /api/2.0/identity/workspace-assignment-details/__probe__`
-- `GET /api/2.0/identity/__probe__`
-- `GET /api/2.0/identity/__probe__/direct-members`
-- `GET /api/2.0/identity/__probe__/transitive-parent-groups`
-- `GET /api/2.0/identity/groups`
-- `GET /api/2.0/identity/service-principals`
-- `GET /api/2.0/identity/users`
-- `GET /api/2.0/identity/workspace-assignment-details`
-- `GET /api/2.0/identity/workspace-assignment-details/__probe__`
-- `GET /api/2.0/identity/workspace-assignments`
-- `PATCH /api/2.0/identity/__probe__`
-- `PATCH /api/2.0/identity/workspace-assignment-details/__probe__`
-- `POST /api/2.0/identity/__probe__/direct-members`
-- `POST /api/2.0/identity/groups`
-- `POST /api/2.0/identity/groups/resolve-by-external-id`
-- `POST /api/2.0/identity/service-principals`
-- `POST /api/2.0/identity/service-principals/resolve-by-external-id`
-- `POST /api/2.0/identity/users`
-- `POST /api/2.0/identity/users/resolve-by-external-id`
-- `POST /api/2.0/identity/workspace-assignment-details`
-- `POST /api/2.0/identity/workspace-assignments`
-
-</details>
-
 <details><summary><code>/api/2.0/clean-rooms</code>: 21 missing</summary>
 
 - `DELETE /api/2.0/clean-rooms/__probe__`
@@ -849,31 +665,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 - `POST /api/2.0/clean-rooms/__probe__/assets/__probe__/__probe__/reviews`
 - `POST /api/2.0/clean-rooms/__probe__/auto-approval-rules`
 - `POST /api/2.0/clean-rooms/__probe__/output-catalogs`
-
-</details>
-
-<details><summary><code>/api/2.0/lakeview</code>: 20 missing</summary>
-
-- `DELETE /api/2.0/lakeview/dashboards/__probe__`
-- `DELETE /api/2.0/lakeview/dashboards/__probe__/published`
-- `DELETE /api/2.0/lakeview/dashboards/__probe__/schedules/__probe__`
-- `DELETE /api/2.0/lakeview/dashboards/__probe__/schedules/__probe__/subscriptions/__probe__`
-- `GET /api/2.0/lakeview/dashboards`
-- `GET /api/2.0/lakeview/dashboards/__probe__`
-- `GET /api/2.0/lakeview/dashboards/__probe__/published`
-- `GET /api/2.0/lakeview/dashboards/__probe__/published/tokeninfo`
-- `GET /api/2.0/lakeview/dashboards/__probe__/schedules`
-- `GET /api/2.0/lakeview/dashboards/__probe__/schedules/__probe__`
-- `GET /api/2.0/lakeview/dashboards/__probe__/schedules/__probe__/subscriptions`
-- `GET /api/2.0/lakeview/dashboards/__probe__/schedules/__probe__/subscriptions/__probe__`
-- `PATCH /api/2.0/lakeview/dashboards/__probe__`
-- `POST /api/2.0/lakeview/dashboards`
-- `POST /api/2.0/lakeview/dashboards/__probe__/published`
-- `POST /api/2.0/lakeview/dashboards/__probe__/revert`
-- `POST /api/2.0/lakeview/dashboards/__probe__/schedules`
-- `POST /api/2.0/lakeview/dashboards/__probe__/schedules/__probe__/subscriptions`
-- `POST /api/2.0/lakeview/dashboards/migrate`
-- `PUT /api/2.0/lakeview/dashboards/__probe__/schedules/__probe__`
 
 </details>
 
@@ -924,6 +715,31 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 - `POST /api/2.0/vector-search/indexes/__probe__/scan`
 - `POST /api/2.0/vector-search/indexes/__probe__/sync`
 - `POST /api/2.0/vector-search/indexes/__probe__/upsert-data`
+
+</details>
+
+<details><summary><code>/api/2.1/unity-catalog</code>: 20 missing</summary>
+
+- `DELETE /api/2.1/unity-catalog/__probe__`
+- `DELETE /api/2.1/unity-catalog/__probe__/user-credentials`
+- `GET /api/2.1/unity-catalog/__probe__`
+- `GET /api/2.1/unity-catalog/__probe__/user-credentials`
+- `GET /api/2.1/unity-catalog/__probe__/versions`
+- `GET /api/2.1/unity-catalog/mcp-services`
+- `GET /api/2.1/unity-catalog/model-provider-services`
+- `GET /api/2.1/unity-catalog/model-services`
+- `GET /api/2.1/unity-catalog/skills`
+- `GET /api/2.1/unity-catalog/software-artifacts`
+- `PATCH /api/2.1/unity-catalog/__probe__`
+- `POST /api/2.1/unity-catalog/__probe__/finalize`
+- `POST /api/2.1/unity-catalog/__probe__/refresh-global-distribution`
+- `POST /api/2.1/unity-catalog/__probe__/user-credentials`
+- `POST /api/2.1/unity-catalog/__probe__/versions:resolve`
+- `POST /api/2.1/unity-catalog/mcp-services`
+- `POST /api/2.1/unity-catalog/metastores:undropById`
+- `POST /api/2.1/unity-catalog/model-provider-services`
+- `POST /api/2.1/unity-catalog/model-services`
+- `POST /api/2.1/unity-catalog/skills`
 
 </details>
 
@@ -1116,53 +932,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 </details>
 
-<details><summary><code>/api/2.0/policies</code>: 12 missing</summary>
-
-- `DELETE /api/2.0/policies/compute/__probe__`
-- `GET /api/2.0/policies/clusters/get-compliance`
-- `GET /api/2.0/policies/clusters/list-compliance`
-- `GET /api/2.0/policies/compute`
-- `GET /api/2.0/policies/compute/__probe__`
-- `GET /api/2.0/policies/jobs/get-compliance`
-- `GET /api/2.0/policies/jobs/list-compliance`
-- `PATCH /api/2.0/policies/compute/__probe__`
-- `POST /api/2.0/policies/clusters/enforce-compliance`
-- `POST /api/2.0/policies/clusters:cancelPendingClusterEnforcement`
-- `POST /api/2.0/policies/compute`
-- `POST /api/2.0/policies/jobs/enforce-compliance`
-
-</details>
-
-<details><summary><code>/api/2.0/sql</code>: 11 missing</summary>
-
-- `DELETE /api/2.0/sql/visualizations/__probe__`
-- `GET /api/2.0/sql/config/warehouses`
-- `GET /api/2.0/sql/queries/__probe__/visualizations`
-- `GET /api/2.0/sql/warehouses/__probe__/statements/__probe__`
-- `GET /api/2.0/sql/warehouses/__probe__/statements/__probe__/result/chunks/__probe__`
-- `PATCH /api/2.0/sql/visualizations/__probe__`
-- `POST /api/2.0/sql/visualizations`
-- `POST /api/2.0/sql/warehouses/__probe__/edit`
-- `POST /api/2.0/sql/warehouses/__probe__/statements`
-- `POST /api/2.0/sql/warehouses/__probe__/statements/__probe__/cancel`
-- `PUT /api/2.0/sql/config/warehouses`
-
-</details>
-
-<details><summary><code>/api/2.0/lineage-tracking</code>: 9 missing</summary>
-
-- `DELETE /api/2.0/lineage-tracking/external-lineage`
-- `DELETE /api/2.0/lineage-tracking/external-metadata/__probe__`
-- `GET /api/2.0/lineage-tracking/external-lineage`
-- `GET /api/2.0/lineage-tracking/external-metadata`
-- `GET /api/2.0/lineage-tracking/external-metadata/__probe__`
-- `PATCH /api/2.0/lineage-tracking/external-lineage`
-- `PATCH /api/2.0/lineage-tracking/external-metadata/__probe__`
-- `POST /api/2.0/lineage-tracking/external-lineage`
-- `POST /api/2.0/lineage-tracking/external-metadata`
-
-</details>
-
 <details><summary><code>/api/2.0/ai-functions</code>: 8 missing</summary>
 
 - `GET /api/2.0/ai-functions/batches`
@@ -1210,6 +979,17 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 </details>
 
+<details><summary><code>/api/2.0/identity</code>: 6 missing</summary>
+
+- `DELETE /api/2.0/identity/__probe__`
+- `GET /api/2.0/identity/__probe__`
+- `GET /api/2.0/identity/__probe__/direct-members`
+- `GET /api/2.0/identity/__probe__/transitive-parent-groups`
+- `PATCH /api/2.0/identity/__probe__`
+- `POST /api/2.0/identity/__probe__/direct-members`
+
+</details>
+
 <details><summary><code>/api/2.0/access-control</code>: 5 missing</summary>
 
 - `DELETE /api/2.0/access-control/__probe__`
@@ -1217,16 +997,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 - `GET /api/2.0/access-control/check-policy-v2`
 - `GET /api/2.0/access-control/restricted-sharing-groups`
 - `POST /api/2.0/access-control/restricted-sharing-groups`
-
-</details>
-
-<details><summary><code>/api/2.0/alerts</code>: 5 missing</summary>
-
-- `DELETE /api/2.0/alerts/__probe__`
-- `GET /api/2.0/alerts`
-- `GET /api/2.0/alerts/__probe__`
-- `PATCH /api/2.0/alerts/__probe__`
-- `POST /api/2.0/alerts`
 
 </details>
 
@@ -1240,26 +1010,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 </details>
 
-<details><summary><code>/api/2.0/entity-tag-assignments</code>: 5 missing</summary>
-
-- `DELETE /api/2.0/entity-tag-assignments/__probe__/__probe__/tags/__probe__`
-- `GET /api/2.0/entity-tag-assignments/__probe__/__probe__/tags`
-- `GET /api/2.0/entity-tag-assignments/__probe__/__probe__/tags/__probe__`
-- `PATCH /api/2.0/entity-tag-assignments/__probe__/__probe__/tags/__probe__`
-- `POST /api/2.0/entity-tag-assignments`
-
-</details>
-
-<details><summary><code>/api/2.0/quality-monitors</code>: 5 missing</summary>
-
-- `DELETE /api/2.0/quality-monitors/__probe__/__probe__`
-- `GET /api/2.0/quality-monitors`
-- `GET /api/2.0/quality-monitors/__probe__/__probe__`
-- `POST /api/2.0/quality-monitors`
-- `PUT /api/2.0/quality-monitors/__probe__/__probe__`
-
-</details>
-
 <details><summary><code>/api/2.0/repos</code>: 5 missing</summary>
 
 - `DELETE /api/2.0/repos/__probe__`
@@ -1267,44 +1017,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 - `GET /api/2.0/repos/__probe__`
 - `PATCH /api/2.0/repos/__probe__`
 - `POST /api/2.0/repos`
-
-</details>
-
-<details><summary><code>/api/2.0/token-management</code>: 5 missing</summary>
-
-- `DELETE /api/2.0/token-management/tokens/__probe__`
-- `GET /api/2.0/token-management/tokens`
-- `GET /api/2.0/token-management/tokens/__probe__`
-- `PATCH /api/2.0/token-management/tokens/__probe__`
-- `POST /api/2.0/token-management/on-behalf-of/tokens`
-
-</details>
-
-<details><summary><code>/api/2.1/tag-policies</code>: 5 missing</summary>
-
-- `DELETE /api/2.1/tag-policies/__probe__`
-- `GET /api/2.1/tag-policies`
-- `GET /api/2.1/tag-policies/__probe__`
-- `PATCH /api/2.1/tag-policies/__probe__`
-- `POST /api/2.1/tag-policies`
-
-</details>
-
-<details><summary><code>/api/2.0/data-sharing</code>: 4 missing</summary>
-
-- `DELETE /api/2.0/data-sharing/recipients/__probe__/federation-policies/__probe__`
-- `GET /api/2.0/data-sharing/recipients/__probe__/federation-policies`
-- `GET /api/2.0/data-sharing/recipients/__probe__/federation-policies/__probe__`
-- `POST /api/2.0/data-sharing/recipients/__probe__/federation-policies`
-
-</details>
-
-<details><summary><code>/api/2.0/libraries</code>: 4 missing</summary>
-
-- `GET /api/2.0/libraries/all-cluster-statuses`
-- `GET /api/2.0/libraries/cluster-status`
-- `POST /api/2.0/libraries/install`
-- `POST /api/2.0/libraries/uninstall`
 
 </details>
 
@@ -1317,51 +1029,11 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 </details>
 
-<details><summary><code>/api/1.2/commands</code>: 3 missing</summary>
-
-- `GET /api/1.2/commands/status`
-- `POST /api/1.2/commands/cancel`
-- `POST /api/1.2/commands/execute`
-
-</details>
-
-<details><summary><code>/api/1.2/contexts</code>: 3 missing</summary>
-
-- `GET /api/1.2/contexts/status`
-- `POST /api/1.2/contexts/create`
-- `POST /api/1.2/contexts/destroy`
-
-</details>
-
 <details><summary><code>/api/2.0/online-tables</code>: 3 missing</summary>
 
 - `DELETE /api/2.0/online-tables/__probe__`
 - `GET /api/2.0/online-tables/__probe__`
 - `POST /api/2.0/online-tables`
-
-</details>
-
-<details><summary><code>/api/2.0/preview</code>: 3 missing</summary>
-
-- `GET /api/2.0/preview/sql/permissions/__probe__/__probe__`
-- `POST /api/2.0/preview/sql/permissions/__probe__/__probe__`
-- `POST /api/2.0/preview/sql/permissions/__probe__/__probe__/transfer`
-
-</details>
-
-<details><summary><code>/api/2.0/unity-catalog</code>: 3 missing</summary>
-
-- `POST /api/2.0/unity-catalog/temporary-path-credentials`
-- `POST /api/2.0/unity-catalog/temporary-table-credentials`
-- `POST /api/2.0/unity-catalog/temporary-volume-credentials`
-
-</details>
-
-<details><summary><code>/api/3.0/rfa</code>: 3 missing</summary>
-
-- `GET /api/3.0/rfa/destinations/__probe__/__probe__`
-- `PATCH /api/3.0/rfa/destinations`
-- `POST /api/3.0/rfa/requests`
 
 </details>
 
@@ -1376,20 +1048,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 - `GET /api/2.0/domains`
 - `POST /api/2.0/domains`
-
-</details>
-
-<details><summary><code>/api/2.0/fs</code>: 2 missing</summary>
-
-- `HEAD /api/2.0/fs/directories/__probe__`
-- `HEAD /api/2.0/fs/files/__probe__`
-
-</details>
-
-<details><summary><code>/api/2.0/policy-families</code>: 2 missing</summary>
-
-- `GET /api/2.0/policy-families`
-- `GET /api/2.0/policy-families/__probe__`
 
 </details>
 
@@ -1414,24 +1072,10 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 </details>
 
-<details><summary><code>/api/2.1/settings</code>: 2 missing</summary>
-
-- `GET /api/2.1/settings/__probe__`
-- `PATCH /api/2.1/settings/__probe__`
-
-</details>
-
 <details><summary><code>/api/2.1/supervisor-agents</code>: 2 missing</summary>
 
 - `GET /api/2.1/supervisor-agents`
 - `POST /api/2.1/supervisor-agents`
-
-</details>
-
-<details><summary><code>/api/2.2/jobs</code>: 2 missing</summary>
-
-- `POST /api/2.2/jobs/runs/cancel-all`
-- `POST /api/2.2/jobs/runs/repair`
 
 </details>
 
@@ -1447,6 +1091,12 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 </details>
 
+<details><summary><code>/api/2.0/lakeview</code>: 1 missing</summary>
+
+- `GET /api/2.0/lakeview/dashboards/__probe__/published/tokeninfo`
+
+</details>
+
 <details><summary><code>/api/2.0/permissionmigration</code>: 1 missing</summary>
 
 - `POST /api/2.0/permissionmigration`
@@ -1459,33 +1109,9 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 </details>
 
-<details><summary><code>/api/2.0/serverless-compute</code>: 1 missing</summary>
-
-- `GET /api/2.0/serverless-compute`
-
-</details>
-
-<details><summary><code>/api/2.0/token</code>: 1 missing</summary>
-
-- `PATCH /api/2.0/token/__probe__`
-
-</details>
-
 <details><summary><code>/api/2.1/quality-monitoring</code>: 1 missing</summary>
 
 - `POST /api/2.1/quality-monitoring/tables/__probe__/monitor/dashboard`
-
-</details>
-
-<details><summary><code>/api/2.1/settings-metadata</code>: 1 missing</summary>
-
-- `GET /api/2.1/settings-metadata`
-
-</details>
-
-<details><summary><code>/api/3.0/workspace</code>: 1 missing</summary>
-
-- `GET /api/3.0/workspace/list`
 
 </details>
 

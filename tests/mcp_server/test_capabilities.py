@@ -34,7 +34,7 @@ async def test_server_initializes_and_lists_tools(mcp_session):
 async def test_tool_names_are_unique(mcp_session):
     """Duplicate registrations are dropped silently by the SDK, so assert on the count.
 
-    With ~70 tools across 11 modules, a copy-paste collision would otherwise only show up
+    With ~70 tools across 12 modules, a copy-paste collision would otherwise only show up
     as a log warning and a mysteriously absent tool.
     """
     result = await mcp_session.list_tools()

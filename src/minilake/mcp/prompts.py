@@ -40,8 +40,8 @@ whether this works:
   the Unity Catalog connector from the guide. By path needs no connector.
 - Touching Delta? Pass `delta=True` **and** set the two Delta session configs from the
   guide's template. Missing either one fails, with different errors.
-- Build your own session with `SparkSession.builder.getOrCreate()`; there is no `spark`
-  global.
+- Build your own session with `SparkSession.builder.getOrCreate()`. A script that uses `spark`
+  without it gets a plain session, without the Delta configs.
 
 Then:
 1. Call run_python_script with the complete script. Print the results you care about:

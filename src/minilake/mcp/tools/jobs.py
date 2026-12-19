@@ -35,9 +35,10 @@ def register(mcp: Any, client: MinilakeClient) -> None:
     ) -> dict[str, Any]:
         """Create a job definition.
 
-        Supported task types execute for real: `notebook_task`, `spark_python_task` (both
-        via spark-submit in a sibling Spark container) and `sql_task` (`file`, `query` or
-        `alert`). Other types (`dbt_task`, `pipeline_task`) are reported SKIPPED, not faked.
+        These task types execute for real: `notebook_task`, `spark_python_task` (both via
+        spark-submit in a sibling Spark container), `sql_task` (`file`, `query`, `alert` or
+        `dashboard`), `alert_task`, `dashboard_task`, `condition_task`, `for_each_task` and
+        `run_job_task`. Other types (`dbt_task`, `pipeline_task`) are reported SKIPPED, not faked.
         `depends_on` and `run_if` are honoured: independent branches run in parallel.
 
         A task with an `environment_key` runs on local serverless compute instead, and then
@@ -145,7 +146,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
            `DATA_SOURCE_NOT_FOUND`. It also needs the two Delta session configs shown in
            minilake://pyspark-guide.
         3. **Build your own SparkSession** (`SparkSession.builder.getOrCreate()`); there is
-           no injected `spark` global.
+           a script without it gets a plain `spark`, with no Delta configs.
 
         Requires the Docker executor. Under MINILAKE_JOB_EXECUTOR=subprocess there is no
         pyspark available and this fails fast rather than at `import pyspark`.

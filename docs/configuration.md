@@ -71,7 +71,7 @@ Changes to that service are not saved until a reset.
 | `MINILAKE_JOB_EXECUTOR` | `docker` | `subprocess` runs task scripts locally instead of in a Spark container |
 | `MINILAKE_SPARK_IMAGE` | `apache/spark:3.5.3-scala2.12-java17-python3-ubuntu` | Image used for `notebook_task` / `spark_python_task` |
 | `MINILAKE_DELTA_PACKAGE` | `io.delta:delta-spark_2.12:3.2.1` | Maven coordinate for the Delta jars. Must match the Spark version in the image |
-| `MINILAKE_JOB_API_URL` | derived | Address job tasks use to reach this minilake. Injected into every task as `DATABRICKS_HOST`, so `WorkspaceClient()` works with no arguments. Derived from minilake's own address on the job container's network (`http://127.0.0.1:<port>` with `MINILAKE_JOB_EXECUTOR=subprocess`); nothing is injected if it cannot be determined. Set it when minilake is not itself in Docker or sits behind a different address |
+| `MINILAKE_JOB_API_URL` | derived | Address job tasks use to reach this minilake. Injected into every task as `DATABRICKS_HOST`, so `WorkspaceClient()` works with no arguments. Derived from minilake's own address on the job container's network (`http://127.0.0.1:<port>` with `MINILAKE_JOB_EXECUTOR=subprocess`); when minilake runs outside Docker, tasks use `host.docker.internal`. Set it when minilake sits behind a different address |
 | `MINILAKE_JOB_TOKEN` | `dapi-minilake` | Value injected into tasks as `DATABRICKS_TOKEN`. minilake has no auth, so any value works |
 | `MINILAKE_DOCKER_VOLUME` | unset | Named volume backing `MINILAKE_DATA_DIR`, shared with spawned job containers. Falls back to introspecting minilake's own mounts |
 | `MINILAKE_DOCKER_NETWORK` | unset | Network to attach job containers to, so a task can call back into the API. Falls back to introspection when minilake is on exactly one network |
@@ -109,8 +109,7 @@ Changes to that service are not saved until a reset.
 
 JupyterLab runs as a child process bound to **127.0.0.1** and is reachable only through
 minilake's own proxy, so it is exposed exactly as far as minilake is and no further. It
-needs the `notebook` extra (`pip install "minilake[notebook]"`); the Docker image bundles
-it. Serving it same-origin is load-bearing, not cosmetic: jupyter-server sends
+needs the `notebook` extra; the Docker image bundles it. Serving it same-origin is load-bearing, not cosmetic: jupyter-server sends
 `Content-Security-Policy: frame-ancestors 'self'`, so the UI could not embed a notebook
 server running on its own port without weakening that policy.
 
@@ -160,7 +159,7 @@ something durable:
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_PERSIST=1 \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.12.4
+  ghcr.io/nijanthan-dev/minilake:1.13.0
 ```
 
 ## Running fewer services
@@ -171,11 +170,11 @@ docker run -p 127.0.0.1:8000:8000 \
 ```bash
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_SERVICES=unity_catalog,sql_statements,sql_warehouses \
-  ghcr.io/nijanthan-dev/minilake:1.12.4
+  ghcr.io/nijanthan-dev/minilake:1.13.0
 ```
 
-The MCP server honours the same filter: tool modules for disabled services are not
-registered, so an agent never sees a tool that cannot work.
+The MCP server honours the same filter: the tools of a disabled service are not registered. The admin tools and
+the composite tools stay.
 
 ## Job execution modes
 
@@ -186,7 +185,7 @@ Docker socket:
 ```bash
 docker run -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  ghcr.io/nijanthan-dev/minilake:1.12.4
+  ghcr.io/nijanthan-dev/minilake:1.13.0
 ```
 
 Where no socket is available (restricted CI runners, mostly) `MINILAKE_JOB_EXECUTOR=subprocess`
@@ -209,7 +208,7 @@ nginx in front:
 docker run -p 127.0.0.1:8000:8000 -p 127.0.0.1:8443:8443 \
   -e MINILAKE_TLS=1 \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.12.4
+  ghcr.io/nijanthan-dev/minilake:1.13.0
 ```
 
 Two certificate modes:

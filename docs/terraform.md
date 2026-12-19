@@ -30,7 +30,7 @@ resource "databricks_sql_endpoint" "compute" {
 removes them.
 
 This is **tested, not asserted**: `tests/terraform/` runs the real provider through
-`apply` → `plan` → `destroy` against a 15-resource config on every suite run, and fails
+`apply` → `plan` → `destroy` against a config with 19 resources on every suite run, and fails
 if the second plan is not empty. Permanent drift (a resource minilake accepts but
 reports back differently) is worse than a 501, because it looks like it works until
 someone runs `plan` twice.
@@ -39,15 +39,15 @@ Resources covered by that test, and therefore known to work:
 
 | | |
 |---|---|
-| Unity Catalog | `databricks_catalog`, `databricks_schema`, `databricks_grants` |
+| Unity Catalog | `databricks_catalog`, `databricks_schema`, `databricks_volume`, `databricks_storage_credential`, `databricks_external_location`, `databricks_grants` |
 | SQL | `databricks_sql_endpoint` |
 | Identity | `databricks_user`, `databricks_group`, `databricks_group_member`, `databricks_service_principal`, `databricks_token` |
 | Secrets | `databricks_secret_scope`, `databricks_secret`, `databricks_secret_acl` |
 | Compute | `databricks_cluster_policy`, `databricks_instance_pool` |
 | Workspace | `databricks_git_credential` |
 
-Resource types that depend on APIs minilake does not emulate (pipelines/DLT, model
-serving, Lakeview dashboards) fail with `501 NOT_IMPLEMENTED` rather than silently
+Resource types that depend on APIs minilake does not emulate (pipelines, model serving, Repos,
+vector search) fail with `501 NOT_IMPLEMENTED` rather than silently
 succeeding.
 
 ### Account-level resources

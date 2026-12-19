@@ -9,7 +9,8 @@ from databricks.sdk import WorkspaceClient
 w = WorkspaceClient(host="http://localhost:8000", token="dev")
 ```
 
-There is no authentication: the token is ignored, and there is exactly one user.
+There is no authentication: the token is ignored, and each request acts as the same user. You can create
+users, groups and service principals, but they are records and change no access.
 
 ## Unity Catalog
 
@@ -95,8 +96,15 @@ result = w.statement_execution.execute_statement(
 print(result.result.data_array)
 ```
 
-Statements execute synchronously against real DuckDB. `cluster_size` is decorative, and
-start/stop are state flags: statements run regardless.
+Statements run on real DuckDB. `cluster_size` is decorative, and start/stop are state flags:
+statements run regardless.
+
+- The call waits for the result. With `wait_timeout="0s"` it returns `PENDING` at once, and the
+  statement runs in the background. Ask for it with `get_statement`, or stop it with `cancel_execution`.
+- `row_limit` and `byte_limit` cut the result, and then `manifest.truncated` is true.
+- `parameters` fills named markers: `SELECT * FROM t WHERE id = :id`.
+- Values arrive as text, as from Databricks: `[["1", "Ana"]]`. A program without the SDK can send the
+  header `X-MiniLake-Values: typed` to get numbers and booleans.
 
 > **This is DuckDB, not Spark SQL.** See [Troubleshooting](mcp/troubleshooting.md#sql-that-works-on-databricks-fails-here)
 > for the translation table, or set
@@ -120,13 +128,29 @@ job = w.jobs.create(
     tasks=[Task(task_key="main", spark_python_task=SparkPythonTask(python_file="/Shared/count.py"))],
 )
 
-run = w.jobs.run_now(job_id=job.job_id)
-output = w.jobs.get_run_output(run_id=run.run_id)
+run = w.jobs.run_now(job_id=job.job_id).result()  # waits for the end of the run
+output = w.jobs.get_run_output(run_id=run.tasks[0].run_id)
 print(output.logs)
 ```
 
 That runs real `spark-submit` in a sibling container. `depends_on` and `run_if` are honoured,
 and independent branches run in parallel.
+
+| Task | What happens |
+|---|---|
+| `notebook_task`, `spark_python_task` | Real Spark in a container. With an `environment_key`: [serverless compute](serverless.md) |
+| `python_wheel_task` | Runs with an `environment_key`. Without one: `SKIPPED` |
+| `sql_task` | Runs the file, saved query, alert or dashboard on DuckDB |
+| `alert_task`, `dashboard_task` | Evaluates the alert, or runs the query of each dataset |
+| `condition_task`, `for_each_task`, `run_job_task` | Control the flow, also with values such as `{{tasks.a.values.x}}` |
+| `dbt_task`, `pipeline_task` and others | `SKIPPED`, with a message |
+
+These calls work too:
+
+- `jobs.submit`: run tasks once, without a job.
+- `jobs.repair_run`: run the failed tasks of a finished run again.
+- `jobs.run_now(only=[...])`: run only these tasks.
+- `jobs.cancel_run` and `jobs.cancel_all_runs`.
 
 ### Python libraries and calling minilake from a job
 
@@ -182,3 +206,46 @@ except NotFound as e:           # 404
 ```
 
 A malformed request body returns `400 INVALID_PARAMETER_VALUE`, not FastAPI's untyped 422.
+
+## Dashboards and alerts
+
+`w.lakeview` creates, changes, publishes and trashes dashboards. The content is the text in
+`serialized_dashboard`, also from a bundle. MiniLake draws nothing, but a refresh runs the query of each
+dataset, so a broken query makes the task fail. The [web UI](ui.md) shows the data.
+
+`w.alerts_v2`, and the older `w.alerts`, keep alerts. There is no scheduler: an alert is evaluated when an
+`alert_task` or a `sql_task` runs it.
+
+## Clusters: libraries and commands
+
+A cluster has no Spark, but two things on it are real:
+
+```python
+from databricks.sdk.service.compute import Language, Library, PythonPyPiLibrary
+
+cluster = w.clusters.create_and_wait(spark_version="13.3.x-scala2.12", cluster_name="dev", num_workers=0)
+
+# A job task with existing_cluster_id=cluster.cluster_id gets these libraries.
+w.libraries.install(cluster.cluster_id, [Library(pypi=PythonPyPiLibrary(package="six==1.17.0"))])
+
+# A Python process that keeps its variables. Language.SQL runs on DuckDB. There is no `spark`.
+context = w.command_execution.create(cluster_id=cluster.cluster_id, language=Language.PYTHON).result()
+done = w.command_execution.execute(
+    cluster_id=cluster.cluster_id, context_id=context.id, language=Language.PYTHON, command="print(1 + 1)"
+).result()
+print(done.results.data)  # 2
+```
+
+## APIs that keep records
+
+These calls store what you give them, check it as Databricks does, and give it back. They have no other
+effect on your machine:
+
+| Area | Calls |
+|---|---|
+| Unity Catalog | `registered_models`, `model_versions`, `connections`, `credentials`, `storage_credentials`, `external_locations`, `metastores`, `table_constraints`, `quality_monitors`, `entity_tag_assignments`, `tag_policies`, `policies`, `workspace_bindings`, `resource_quotas` |
+| Delta Sharing | `shares`, `recipients`, `providers` |
+| Access | `users`, `groups`, `service_principals`, `tokens`, `token_management`, `permissions`, `grants` |
+| Workspace | `settings`, `workspace_conf`, `ip_access_lists`, `git_credentials`, `global_init_scripts`, `cluster_policies`, `policy_compliance_for_clusters`, `policy_compliance_for_jobs`, `instance_pools` |
+
+[The coverage map](CLI_COVERAGE.md) lists each route, with the ones that answer 501.

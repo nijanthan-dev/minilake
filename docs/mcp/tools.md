@@ -1,6 +1,6 @@
 # Tool reference
 
-67 tools across eleven modules. Tools for a service disabled by `MINILAKE_SERVICES` are not
+72 tools across twelve modules. Tools for a service disabled by `MINILAKE_SERVICES` are not
 registered at all.
 
 Start with the [composites](#composites): they are the reason this beats handing an agent
@@ -8,7 +8,8 @@ Start with the [composites](#composites): they are the reason this beats handing
 
 ## Composites
 
-Always available, regardless of `MINILAKE_SERVICES`. Each replaces a sequence that would
+Always available, except `run_python_script`, which needs the `jobs` service. The others need the Unity
+Catalog and SQL services to do their work. Each replaces a sequence that would
 otherwise cost several turns and a lot of context.
 
 | Tool | Replaces | Notes |
@@ -24,7 +25,7 @@ otherwise cost several turns and a lot of context.
 |---|---|
 | `run_sql(statement, catalog, schema, warehouse_id, max_rows)` | Executes on DuckDB. Auto-provisions and reuses a warehouse if none is given. Rows are capped; a dialect hint is appended to parser errors |
 | `get_statement(statement_id)` | Fetch a previous statement's status and results |
-| `cancel_statement(statement_id)` | Cancel (a no-op for minilake's synchronous execution) |
+| `cancel_statement(statement_id)` | Cancel a statement that still runs in the background |
 
 ## Unity Catalog
 
@@ -48,10 +49,10 @@ Start/stop are state flags; statements execute regardless.
 
 | Tool | Purpose |
 |---|---|
-| `create_job(name, tasks)` | Define a job. `notebook_task`, `spark_python_task` and `sql_task` (`file`, `query`, `alert`) execute for real; other task types report SKIPPED rather than being faked |
+| `create_job(name, tasks, environments)` | Define a job. These tasks run: `notebook_task`, `spark_python_task`, `sql_task` (file, query, alert, dashboard), `alert_task`, `dashboard_task`, `condition_task`, `for_each_task`, `run_job_task`, and `python_wheel_task` with a serverless environment. The others (dbt, pipeline) report SKIPPED rather than being faked |
 | `run_job(job_id, python_params, notebook_params)` | Trigger; returns `run_id` immediately |
 | `get_run` `list_runs` `cancel_run` `get_job` `list_jobs` `delete_job` | The rest of the lifecycle |
-| `get_run_output(run_id)` | Real captured stdout/stderr and exit code: **untruncated**, unlike `run_python_script` |
+| `get_run_output(run_id)` | Real captured stdout/stderr and the error: **untruncated**, unlike `run_python_script` |
 | `run_python_script(...)` | See [Composites](#composites) |
 
 `depends_on` and `run_if` are honoured, and independent branches run in parallel.
@@ -81,7 +82,7 @@ There is deliberately **no `get_secret`**, so that values do not reach the model
 
 `create_cluster` · `list_clusters` · `get_cluster` · `start_cluster` · `terminate_cluster`
 
-A lifecycle state machine with no Spark behind it. For real compute, use Jobs.
+A lifecycle state machine with no Spark behind it. For real compute, use Jobs or serverless.
 
 ## Serverless
 

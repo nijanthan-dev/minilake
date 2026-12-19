@@ -7,23 +7,30 @@ point any Databricks client at `http://localhost:8000`.
 
 ### pip
 
+`pip install minilake` installs the original project, without the features of this fork. Install this fork from
+its repository:
+
 ```bash
-pip install minilake
+pip install "minilake[mcp,notebook] @ git+https://github.com/nijanthan-dev/minilake"
 minilake --port 8000
 ```
 
-Docker is optional for a `pip` install. Without it everything works except Jobs that run on
-real Spark, and startup logs a single warning saying Docker is not reachable. Set
+This has no web UI, because the repository does not hold its built files. Use the image for that.
+
+Docker is optional here. Without it these do not work: jobs on real Spark, serverless compute, and
+`UPDATE` and `DELETE` on EXTERNAL Delta tables. Startup logs a single warning saying Docker is not reachable. Set
 `MINILAKE_SPARK_PREWARM=0` to silence it, or `MINILAKE_JOB_EXECUTOR=subprocess` to run job
 tasks as local processes (no Spark).
 
-Add the MCP extra if you want the agent interface: `pip install 'minilake[mcp]'`. See
-[MCP overview](mcp/index.md).
+The `mcp` extra is the agent interface. See [MCP overview](mcp/index.md).
+
+`minilake --help` lists the options: `--host`, `--port`, `--reload`, and `--tls` with `--https-port`,
+`--ssl-certfile` and `--ssl-keyfile`. The [variables](configuration.md) do the same and more.
 
 ### Docker
 
 ```bash
-docker run -p 127.0.0.1:8000:8000 ghcr.io/nijanthan-dev/minilake:1.12.4
+docker run -p 127.0.0.1:8000:8000 ghcr.io/nijanthan-dev/minilake:1.13.0
 ```
 
 The published image already contains the MCP extra: you only need to set the flag.
@@ -35,7 +42,7 @@ containers, and give it a volume so data survives a restart:
 docker run -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.12.4
+  ghcr.io/nijanthan-dev/minilake:1.13.0
 ```
 
 ### From source
@@ -123,14 +130,14 @@ The rows live in a DuckDB table inside the catalog's database file. More in
 
 ## The internal API
 
-minilake adds four endpoints of its own, outside the Databricks surface, for driving it
+minilake adds some endpoints of its own, outside the Databricks surface, for driving it
 from tests and CI:
 
 ```bash
-# Is it up, and which services answered?
+# Is it up?
 curl http://localhost:8000/_minilake/health
 
-# Are the DuckDB pool and data directory ready?
+# Does it accept requests?
 curl http://localhost:8000/_minilake/ready
 
 # Wipe every service back to empty
@@ -145,7 +152,10 @@ a clean workspace without restarting the container.
 
 > **What reset keeps:** the files of volumes, and the Delta files of EXTERNAL tables. It
 > deletes everything else: the catalogs with their MANAGED tables, and the Workspace, DBFS
-> and Files API files. `reset?full=true` deletes the volumes too.
+> and Files API files. `reset?full=true` also deletes the volumes and the rest of the data directory.
+
+`/_minilake/serverless/...` drives the [serverless instances](serverless.md), and `/_minilake/ai/query` is
+behind `ai_query`.
 
 ## Where to next
 

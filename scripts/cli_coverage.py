@@ -50,10 +50,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # The catchall in services/catchall.py renders exactly this for anything unrouted.
 NOT_IMPLEMENTED_MARKER = "is not implemented in minilake"
 
-# catchall.py registers only GET/POST/PUT/PATCH/DELETE, so a HEAD or OPTIONS request to an
-# unrouted path never reaches it and gets Starlette's bare 404 instead of minilake's 501.
-# Same meaning for coverage purposes; recorded separately so the gap stays visible.
-UNROUTED_MARKER = "Error: Not Found"
+# The answer to a HEAD request has no body, so the CLI can show only the text of the status.
+NOT_IMPLEMENTED_HEAD = "Error: Not Implemented"
 
 # Stand-in for a {path_param}. Any error other than the catchall's means the route
 # exists and only rejected the value, which is all we need to distinguish.
@@ -276,19 +274,12 @@ def probe_endpoint(cli: str, env: dict, method: str, path: str) -> dict:
     except subprocess.TimeoutExpired:
         return {"method": method, "path": path, "status": STATUS_ERROR, "detail": "timeout"}
     combined = (err + out).strip()
-    if NOT_IMPLEMENTED_MARKER in combined:
+    if NOT_IMPLEMENTED_MARKER in combined or NOT_IMPLEMENTED_HEAD in combined:
         return {
             "method": method,
             "path": path,
             "status": STATUS_MISSING,
             "detail": "501 NOT_IMPLEMENTED",
-        }
-    if combined == UNROUTED_MARKER:
-        return {
-            "method": method,
-            "path": path,
-            "status": STATUS_MISSING,
-            "detail": "404: unrouted (catchall does not cover this method)",
         }
     if "unknown command" in combined.lower():
         return {

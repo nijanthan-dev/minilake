@@ -45,7 +45,7 @@ To use HTTPS:
    docker run -d --name minilake -p 127.0.0.1:8000:8000 -p 127.0.0.1:8443:8443 \
      -e MINILAKE_TLS=1 \
      -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
-     ghcr.io/nijanthan-dev/minilake:1.12.4
+     ghcr.io/nijanthan-dev/minilake:1.13.0
    ```
 
 2. Use this profile. MiniLake makes its own certificate, so `skip_verify` turns off the certificate check, only for
@@ -68,11 +68,12 @@ you install it. The tests of MiniLake use version 1.28.0.
 
 | Area | Commands |
 |---|---|
-| Compute | `clusters`, `cluster-policies`, `instance-pools`, `warehouses`. A cluster is only a record with a state: no Spark runs on it |
-| Jobs | `jobs create`, `run-now`, `list-runs`, `get-run-output` and the others. Tasks run for real |
-| Unity Catalog | `catalogs`, `schemas`, `tables`, `volumes`, `functions`, `grants`, `storage-credentials`, `external-locations` |
+| Compute | `clusters`, `libraries`, `cluster-policies`, `instance-pools`, `warehouses`. A cluster is only a record with a state: no Spark runs on it |
+| Jobs | `jobs create`, `run-now`, `submit`, `repair-run`, `cancel-all-runs`, `list-runs`, `get-run-output` and the others. Tasks run for real |
+| Unity Catalog | `catalogs`, `schemas`, `tables`, `volumes`, `functions`, `grants`, `credentials`, `storage-credentials`, `external-locations`, `metastores`, `registered-models`, `connections` |
+| Sharing | `shares`, `recipients`, `providers`. Records only: there is no sharing server |
 | Files | `fs`, `workspace`, `sync`, `secrets` |
-| SQL | `experimental aitools tools query "SELECT 1"` |
+| SQL | `experimental aitools tools query "SELECT 1"`, `queries`, `alerts`, `alerts-v2`, `lakeview` (dashboards) |
 | Bundles | `bundle validate`, `plan`, `deploy`, `summary`, `run`, `destroy` |
 
 A command for an API that MiniLake does not have fails with a `501` error, for example `repos` and

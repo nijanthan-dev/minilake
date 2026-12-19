@@ -1,7 +1,6 @@
 # Examples
 
-Complete walkthroughs, in the order an agent actually works. Every output below was
-produced by running these against minilake: none of it is illustrative.
+Complete walkthroughs, in the order an agent actually works. IDs and times differ on your machine.
 
 ## 1. A seeded table, in three calls
 
@@ -43,7 +42,7 @@ seed_table({
 run_sql({
   "statement": "SELECT COUNT(*) AS pedidos, SUM(valor * quantidade) AS total FROM vendas.loja.pedidos"
 })
-// → {"state":"SUCCEEDED","columns":["pedidos","total"],"rows":[[3,"2726.30"]]}
+// → {"state":"SUCCEEDED","columns":["pedidos","total"],"rows":[[3,"3207.30"]]}
 ```
 
 Three calls instead of eight. `seed_table` creates the catalog and schema if they are
@@ -137,7 +136,7 @@ run_sql({ "statement": "\
   SELECT d.motivo, p.cliente, p.valor * d.quantidade AS valor_devolvido \
   FROM vendas.loja.devolucoes d \
   JOIN vendas.loja.pedidos p ON p.id = d.pedido_id ORDER BY d.id" })
-// → rows: [["produto com defeito","Carla Dias","129.50"], ...]
+// → rows: [["produto com defeito","Carla Dias","129.50"]]
 ```
 
 A Delta table and a DuckDB table joined in one query.
@@ -156,9 +155,11 @@ anywhere.
 ```python
 run_python_script({
   "script": '''
+import os
+
 from pyspark.sql import SparkSession
 
-UC = "http://localhost:8000"   # minilake, reachable from the job container
+UC = os.environ["DATABRICKS_HOST"]   # minilake. In a job, `localhost` is the job container
 
 spark = (
     SparkSession.builder
@@ -187,7 +188,7 @@ spark.stop()
 
 Two limits worth knowing before choosing this over paths:
 
-- **EXTERNAL Delta tables only.** A MANAGED table is a DuckDB table with no files, so Spark
+- **EXTERNAL Delta tables only.** A MANAGED table that SQL created is a DuckDB table with no files, so Spark
   cannot see it by name *or* by path. Query those with `run_sql`.
 - The table must be registered in minilake first, and its location must be under `/data/`.
 
@@ -201,5 +202,5 @@ setup_fixture({ "catalog": "vendas", "reset": true })
 ```
 
 `reset` deletes all metadata, the MANAGED tables, and the Workspace, DBFS and Files API files.
-The files of volumes and the Delta files of EXTERNAL tables stay. To delete those too, remove
-the data directory.
+The files of volumes and the Delta files of EXTERNAL tables stay. To delete the volumes and the Delta
+files in the data directory too, send `POST /_minilake/reset?full=true`.

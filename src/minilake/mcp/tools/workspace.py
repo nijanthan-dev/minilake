@@ -16,7 +16,8 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         """Write a notebook or script to the workspace as real bytes on disk.
 
         Only SOURCE format with PYTHON language is supported; .ipynb, SQL and Scala return
-        NOT_IMPLEMENTED. Files written here are visible to job containers, so this is how
+        NOT_IMPLEMENTED here. To run an .ipynb, put it in a volume or DBFS with the file tools.
+        Files written here are visible to job containers, so this is how
         you stage a script for a spark_python_task.
 
         Args:

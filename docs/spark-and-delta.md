@@ -41,7 +41,8 @@ spark.createDataFrame([(1, "a"), (2, "b")], ["id", "nome"]) \
     .write.format("delta").mode("overwrite").save(path)
 ```
 
-Paths must be under `/data/`: the volume both minilake and the Spark container see.
+Use a path under `/data/`, or a volume or workspace path (`/Volumes/...`, `/Workspace/...`): minilake and the
+Spark container both see these.
 
 **2. Register it once**, so SQL can address it by three-part name:
 
@@ -82,7 +83,7 @@ This section is about classic Spark. For tasks with an `environment_key`, see [S
 Jobs run `spark-submit` in a sibling container from `apache/spark:3.5.3-scala2.12-java17-python3-ubuntu`.
 Through the MCP server, `run_python_script` does the whole cycle in one call; through the
 REST API, create a job with a `spark_python_task` and trigger it. A `spark_python_task` script
-makes its own `SparkSession`. A `notebook_task` gets a ready `spark`, as on Databricks, and with
+makes its own `SparkSession`, or uses the name `spark` and gets a ready one. A `notebook_task` gets a ready `spark`, as on Databricks, and with
 the Delta library below that session can already use Delta. It also has `dbutils` and the magic commands, see
 [Notebooks](serverless.md#notebooks).
 
@@ -103,7 +104,9 @@ gets the `storage_location`, and reads the Delta files directly: the same protoc
 speaks to a real workspace.
 
 ```python
-UC = "http://localhost:8000"
+import os
+
+UC = os.environ["DATABRICKS_HOST"]  # set in each job. There, `localhost` is the job container
 
 spark = (
     SparkSession.builder
@@ -187,7 +190,7 @@ it.
 
 **The kernel has no `pyspark`, deliberately**: the image carries no second Spark. Both
 notebooks submit their Spark work through the Jobs API, into the same sibling containers a
-job task uses, with the `run_python_script` helper from the recipe above. A bare
+job task uses, with the `run_python_script` helper that the quickstart notebook defines. A bare
 `SparkSession` in a cell will fail, and `pip install delta` installs an unrelated PyPI
 package that will not fix it.
 

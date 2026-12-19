@@ -5,7 +5,7 @@
 ARG EXTRAS=mcp,notebook
 ARG SPARK_JARS=sparkjars
 
-# Build the embedded web UI (Next.js static export). Its `prebuild` step also copies
+# Build the embedded web UI (Next.js static export). Its `build` script also copies
 # Monaco out of node_modules into public/, so the SQL editor is served by minilake
 # rather than fetched from a CDN at runtime: the image is meant to work offline.
 FROM node:24-slim AS frontend-builder

@@ -8,6 +8,45 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
+## [1.13.0] - 2026-12-20
+
+MiniLake answers 750 of the 1261 endpoints of the Databricks SDK 0.178.0. Version 1.12.4 answered 496.
+
+### Added
+
+- **Jobs**: `condition_task`, `for_each_task`, `run_job_task`, `alert_task`, `dashboard_task` and
+  `sql_task.dashboard` run. `runs/repair`, `runs/cancel-all` and `run-now` with `only` work, and so do values such as
+  `{{tasks.a.values.x}}`.
+- **Dashboards**: `w.lakeview`, `databricks_dashboard` and bundles. A dashboard is a file in the workspace. A refresh
+  runs the query of each dataset.
+- **Alerts v2** and the visualizations of a query.
+- **Clusters**: libraries, the event log, every field of the SDK, and commands in a Python or SQL context. A job task
+  with `existing_cluster_id` gets the libraries of the cluster.
+- **Unity Catalog**: registered models with files, constraints, table summaries, monitors, connections, tags, policies,
+  bindings, quotas, secrets, lineage, access requests, more metastores and service credentials.
+- **Delta Sharing**: shares, recipients and providers, as records.
+- **Administration**: workspace settings, users and groups through the v2 API, token management, policy families, policy
+  compliance and serverless policies.
+- **SQL**: `wait_timeout`, `byte_limit`, and more fields of warehouses and statements.
+- **Web UI**: pages for dashboards, alerts, catalog objects, access and policies. A cluster shows its libraries and
+  events and runs commands. A run shows the output of each task, and *Repair* runs the failed tasks again.
+
+### Changed
+
+- The guides, `FEATURES.md`, `CONTRIBUTING.md` and the roadmap describe what MiniLake does now. Some pages still
+  described older versions.
+- `tests/test_project_rules.py` checks the rules for services, models and tests.
+
+### Fixed
+
+- The coverage script counted two `HEAD` endpoints as missing that work.
+
+### Not supported
+
+Most of the new Unity Catalog, sharing, settings and policy APIs are records: MiniLake checks and stores them, but they
+protect and compute nothing. Repos, pipelines, MLflow, model serving, vector search, Genie, marketplace, clean rooms,
+apps and Lakebase still return `501`. See the [roadmap](docs/EMULATION_ROADMAP.md).
+
 ## [1.12.4] - 2026-12-20
 
 ### Fixed

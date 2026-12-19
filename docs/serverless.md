@@ -16,6 +16,8 @@ docker exec minilake minilake serverless create --version 6
 ```
 
 `minilake` is the name of your MiniLake container. With a `pip` install, leave out `docker exec minilake`.
+`--url` names a MiniLake server at another address. An agent can do the same with the
+[MCP tools](mcp/tools.md#serverless).
 
 Serverless is optional, and its images are not part of the MiniLake image. MiniLake downloads a version when
 you first use it, or when you click **Set up** on the **Serverless** page of the web UI. After that, an
@@ -191,7 +193,7 @@ fail in version 4 and work from version 5.
   allows use only with Databricks.
 - In version 5, `protobuf`, `grpcio`, `grpcio-status`, `googleapis-common-protos` and `zstandard` are newer
   than on Databricks. The Spark client needs that.
-- `project_environment`, `base_environment`, `%scala`, `%r`, `dbutils.fs.mount` and `dbutils.credentials` do not work.
+- `project_environment`, `base_environment`, `java_dependencies`, `%scala`, `%r`, `dbutils.fs.mount` and `dbutils.credentials` do not work.
 - There are no limits on memory or time as on real serverless, and no usage costs.
 - The engine can accept code that Databricks refuses for a reason that is not in the list above. Run your code once
   on Databricks before you depend on it.
@@ -206,7 +208,7 @@ fail in version 4 and work from version 5.
 takes some minutes and needs a network. To prepare a machine that will be offline, pull the image before:
 
 ```bash
-docker pull ghcr.io/nijanthan-dev/minilake:serverless-6-1.12.4
+docker pull ghcr.io/nijanthan-dev/minilake:serverless-6-1.13.0
 ```
 
 Usage data is off in the images for the libraries that send it by default, such as MLflow.

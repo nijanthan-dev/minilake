@@ -5,8 +5,8 @@
 <h1 align="center">MiniLake</h1>
 
 <p align="center">
-  <a href="https://github.com/dmux/minilake/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dmux/minilake/ci.yml?branch=main&label=CI" alt="CI"></a>
-  <a href="https://github.com/dmux/minilake/releases"><img src="https://img.shields.io/github/v/release/dmux/minilake" alt="Release"></a>
+  <a href="https://github.com/nijanthan-dev/minilake/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/nijanthan-dev/minilake/ci.yml?branch=main&label=CI" alt="CI"></a>
+  <a href="https://github.com/nijanthan-dev/minilake/tags"><img src="https://img.shields.io/github/v/tag/nijanthan-dev/minilake?label=version" alt="Version"></a>
   <a href="https://github.com/dmux/minilake/blob/main/LICENSE"><img src="https://img.shields.io/github/license/dmux/minilake" alt="License"></a>
 </p>
 
@@ -18,7 +18,7 @@ and writes to them go through a generated Spark job. Jobs run `spark-submit` in 
 Docker container. Everything else in the API is either stored and read back, or answers
 `501 NOT_IMPLEMENTED`. It is meant for one developer on localhost, not as a shared server.
 
-Website: <https://dmux.github.io/minilake/>
+Website of the original project: <https://dmux.github.io/minilake/>
 
 > This is a fork of [dmux/minilake](https://github.com/dmux/minilake). It adds the
 > [Databricks account API](#account-level-resources): workspaces, credentials, metastores,
@@ -31,7 +31,7 @@ Website: <https://dmux.github.io/minilake/>
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_ACCOUNT_HOSTS=127.0.0.1 \
   -e MINILAKE_SQL_DIALECT=databricks \
-  ghcr.io/nijanthan-dev/minilake:1.12.4
+  ghcr.io/nijanthan-dev/minilake:1.13.0
 
 curl http://localhost:8000/_minilake/health
 ```
@@ -88,7 +88,7 @@ web UI. MiniLake needs the Docker socket for it, so run it with a name and a vol
 ```bash
 docker run -d --name minilake -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.12.4
+  ghcr.io/nijanthan-dev/minilake:1.13.0
 
 docker exec minilake minilake serverless create --version 6
 docker exec -it minilake-serverless-6 python
@@ -227,15 +227,21 @@ These are deliberate. MiniLake targets one developer running it locally.
 - **External locations and storage credentials are records.** MiniLake checks names, overlaps and use, as Databricks
   does, but it never connects to a cloud. A location can be a local folder.
 - **Clusters are a state machine.** There is no Spark on them; Spark runs through Jobs and serverless
-  instances.
+  instances. A command on a cluster runs in a Python process without Spark, or as SQL in DuckDB. A
+  job gets the libraries of the cluster that it names.
+- **Dashboards have no drawing.** MiniLake stores them and runs the query of each dataset. The web UI
+  shows the results as tables and simple charts, not the layout that Databricks draws.
+- **Delta Sharing, connections and registered models are records.** There is no sharing server, no
+  query on another database and no model serving.
 - **Notebook jobs run Python and SQL.** `%scala` and `%r` cells fail the task with a message. `dbutils`
   has no `fs.mount` and no `credentials`.
 - **The built-in JupyterLab has `dbutils` but no Spark.** `%sql` cells work in notebook jobs, not there.
 - **MANAGED tables that SQL creates are DuckDB tables with no files**, so Spark cannot see them. Use
   EXTERNAL Delta tables, or create the table in serverless Spark.
 - **Single process.** DuckDB is single-writer, so concurrent load serializes on a lock.
-- **Not implemented, returns 501:** Repos, DLT, Model Registry, Vector Search, Lakeview and
-  Genie, Delta Sharing, and non-Python notebook languages.
+- **Not implemented, returns 501:** Repos, pipelines, MLflow and the older Model Registry, model
+  serving, Vector Search, Genie, Marketplace, clean rooms, apps and Lakebase. Scala and R notebooks,
+  dbt tasks and pipeline tasks do not run.
 - **Uneven test coverage.** `jobs.py`, `sql_statements.py` and `unity_catalog.py` are
   tested mostly on the happy path.
 

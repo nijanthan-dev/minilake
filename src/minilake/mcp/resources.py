@@ -27,25 +27,30 @@ CAPABILITIES = """\
   scheduling (`depends_on`, `run_if`), real captured stdout/stderr.
 - **Workspace, DBFS, Files, Volumes**: real bytes on disk.
 - **Saved queries, alerts, query history**: real CRUD and a real record of executed SQL.
-- **Secrets**: real CRUD; values readable only inside job containers, never via the API.
+- **Secrets**: real CRUD and ACLs. There is no tool that reads a value, so that it does not reach
+  the model. Job code reads it with `dbutils.secrets.get`, and a program with the SDK.
+- **Dashboards**: stored, and a refresh runs the query of each dataset. Nothing is drawn.
+- **Commands on a cluster** (`/api/1.2/commands`): a Python process without Spark, or SQL.
+- **Serverless compute**: optional real Spark 4 engines, see `list_serverless_environments`.
 
 ## Emulated without real backing
-- **Clusters**: lifecycle state machine only, no Spark compute. Use Jobs for real Spark.
+- **Clusters**: lifecycle state machine and libraries, no Spark compute. Use Jobs for real Spark.
 - **Permissions**: real CRUD, but allow-all and never enforced.
-- **Identity**: one static fake user. Any token is accepted; there is no auth.
+- **Identity**: users, groups, service principals and tokens are records. Any token is accepted;
+  there is no auth, and each request acts as the same user.
+- **Registered models, connections, credentials, external locations, shares, recipients, tags,
+  policies, workspace settings and the account API**: records with checks, no effect elsewhere.
 - **Warehouse start/stop**: state flags; statements execute regardless.
 
 ## Not emulated: these return NOT_IMPLEMENTED, retrying will not help
-billing, usage, ml, model_registry, vectorsearch, feature_store, dataquality,
-qualitymonitor, dashboards, marketplace, sharing, provisioning, settings, networking,
-cleanrooms, apps, agentbricks, pipelines (DLT), serving, disasterrecovery, postgres, oauth2.
+Repos and Git folders, pipelines (DLT), ml (MLflow), model_registry (the older one), feature_store,
+serving, vectorsearch, Genie, agentbricks, marketplace, cleanrooms, apps, postgres (Lakebase).
 
-Also unsupported: Secrets ACLs, Repos/Git, .ipynb and non-Python notebooks, dbt and
-pipeline job tasks.
+Also unsupported: Scala and R notebooks, dbt and pipeline job tasks.
 
 ## Known limits worth planning around
 - One process, no HA. DuckDB is single-writer, so concurrent queries serialize on a lock.
-- SQL runs synchronously: a long query blocks the server. Keep result sets small.
+- A SQL statement waits for its result by default. Keep result sets small.
 - In-memory metadata is lost on restart unless MINILAKE_PERSIST=1. Files on disk always
   survive.
 """
@@ -119,7 +124,7 @@ explicitly: minilake speaks the UC protocol Spark's catalog plugin expects, and 
 plugin is not in the image. Add the package and point it at minilake:
 
 ```python
-UC = "http://localhost:8000"   # from a job container, minilake's own hostname
+UC = os.environ["DATABRICKS_HOST"]   # minilake. In a job, `localhost` is the job container
 
 spark = (
     SparkSession.builder
@@ -139,7 +144,7 @@ spark = (
 Called with `packages=["io.unitycatalog:unitycatalog-spark_2.12:0.2.1"]` alongside
 `delta=True`. Two limits worth knowing before you choose this path:
 
-- Only **EXTERNAL Delta** tables are visible to Spark. A MANAGED table is a DuckDB table
+- Only **EXTERNAL Delta** tables are visible to Spark. A MANAGED table that SQL made is a DuckDB table
   with no files, so it cannot be read by name or by path: query those with run_sql.
 - The table must already be registered in minilake (`create_table`, or
   `CREATE TABLE ... USING DELTA LOCATION` via run_sql). Spark can create one too, but the
@@ -165,7 +170,7 @@ spark = (
     .config("spark.sql.catalog.spark_catalog",
             "org.apache.spark.sql.delta.catalog.DeltaCatalog")
     .getOrCreate()
-)   # no `spark` global is injected: always build your own
+)   # a script that uses `spark` without this gets a plain session, with no Delta configs
 
 path = "/data/delta/my_catalog/my_schema/events"
 df = spark.createDataFrame([(1, "a"), (2, "b")], ["id", "name"])

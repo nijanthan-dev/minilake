@@ -47,8 +47,8 @@ Each service gets its own `tests/test_<service>.py` file:
 import pytest
 from databricks.sdk import WorkspaceClient
 
-@pytest.mark.asyncio
-async def test_create_catalog(workspace_client: WorkspaceClient):
+@pytest.mark.crud
+def test_create_catalog(workspace_client: WorkspaceClient):
     """Create a catalog via SDK, verify it exists."""
     catalog = workspace_client.catalogs.create(name="test_cat")
     assert catalog.name == "test_cat"
@@ -57,8 +57,8 @@ async def test_create_catalog(workspace_client: WorkspaceClient):
     cats = list(workspace_client.catalogs.list())
     assert any(c.name == "test_cat" for c in cats)
 
-@pytest.mark.asyncio
-async def test_create_and_query_table(workspace_client: WorkspaceClient):
+@pytest.mark.workflow
+def test_create_and_query_table(workspace_client: WorkspaceClient):
     """Create table via UC API, query it via SQL (end-to-end)."""
     # Create warehouse
     wh = workspace_client.warehouses.create(name="test_wh")
@@ -80,7 +80,7 @@ async def test_create_and_query_table(workspace_client: WorkspaceClient):
         warehouse_id=wh.id,
         statement="SELECT COUNT(*) FROM test_cat.test_schema.test_table"
     )
-    assert result.result.data_array[0][0] == 0
+    assert result.result.data_array[0][0] == "0"  # the API sends every value as text
 ```
 
 ### Test Fixtures
@@ -103,25 +103,17 @@ Tests must be organized by service/domain, not combined into a single file. This
 
 ```
 tests/
-├── conftest.py                      # Shared fixtures
-├── test_golden_path.py              # Serial end-to-end workflow
-├── test_identity.py                 # 1-2 tests
-├── test_warehouses.py               # 4 tests (CRUD + error cases)
-├── test_sql_statements.py           # 4 tests (execute, cancel, get)
-├── test_admin.py                    # 3 tests (health, reset, services)
-├── unity_catalog/
-│   ├── conftest.py                  # UC-specific fixtures (catalog_fixture, schema_fixture, etc)
-│   ├── test_catalogs.py             # Create, get, list, delete, duplicate error
-│   ├── test_schemas.py              # Same pattern as catalogs
-│   ├── test_tables.py               # Create, get, list, delete (more complex: columns, types)
-│   └── test_volumes.py              # Create, get, list, delete
-└── error_handling/
-    ├── test_400_bad_request.py      # Invalid params, missing required fields
-    ├── test_404_not_found.py        # Resource not found scenarios
-    └── test_501_not_implemented.py  # Unsupported features
+├── conftest.py            # Shared fixtures
+├── test_<service>.py      # One file for each service
+├── test_golden_path.py    # Serial end-to-end workflow
+├── unity_catalog/         # Catalogs, schemas, tables, governance, the protocol for Spark
+├── mcp_server/            # The MCP server, through the real MCP client
+├── serverless/            # Serverless environments. The live tests need MINILAKE_TEST_SERVERLESS
+├── terraform/             # The real Terraform provider
+└── error_handling/        # 400, 404 and 501
 ```
 
-**Rationale:** Refer to `TESTING_ARCHITECTURE.md` for detailed fixture patterns, test markers, and coverage requirements.
+**Rationale:** Refer to `docs/testing.md` for the fixtures, the markers and the tests that need more setup. `tests/test_project_rules.py` checks the rules that a program can check.
 
 ### Pytest Configuration
 
@@ -133,6 +125,7 @@ markers = [
     "crud: create/read/update/delete operations",
     "workflow: multi-step end-to-end flows",
     "error: error handling and edge cases",
+    "smoke: quick sanity checks",
 ]
 ```
 
@@ -179,7 +172,7 @@ def test_catalog_schema_table_query_workflow(workspace_client):
 ```python
 @pytest.mark.error
 def test_catalog_duplicate_create_fails(workspace_client):
-    """Creating a catalog with duplicate name raises 400."""
+    """Creating a catalog with duplicate name raises 409."""
     workspace_client.catalogs.create(name="dupe")
 
     with pytest.raises(DatabricksError) as exc:
@@ -261,7 +254,8 @@ Pinned by `tests/unity_catalog/test_spark_catalog_protocol.py` (cheap, no JVM) a
 `tests/mcp_server/test_job_tools.py::test_spark_resolves_a_table_by_three_part_name`
 (a real Spark container).
 
-Only **EXTERNAL Delta** tables are visible to Spark, and that is deliberate. Unity
+In classic Spark jobs, only **EXTERNAL Delta** tables are visible to Spark, and that is deliberate. (Serverless
+environments have a newer engine and their own catalog class, see `docs/serverless.md`.) Unity
 Catalog's own managed tables use the `catalogManaged` Delta feature, whose commit log
 lives partly in the catalog: `delta_scan` refuses them outright. Keeping MANAGED tables
 on DuckDB is what preserves the fast SQL path. Do not "complete" this without discussion.
@@ -277,7 +271,9 @@ The connector is also version-locked: `unitycatalog-spark_2.12` stops at **0.2.1
 
 Each API group is one module: `services/<name>.py`
 
-- **Must export**: `router` (FastAPI APIRouter), `get_state()`, `restore_state()`, `reset()`
+- **Must export**: `router` (FastAPI APIRouter), or `routers` for more than one
+- **May export**: `get_state()`, `restore_state()`, `reset()`. Without them, `services/__init__.py` uses the module's `_state` dict
+- **For plain records**, use `services/records.py`: `add_routes` makes create, list, get, update and delete
 - **Must NOT**: depend on global mutable state outside the module
 - **Rationale**: enables isolation, stateless testing, easy reset
 
@@ -285,12 +281,13 @@ Each API group is one module: `services/<name>.py`
 
 Pydantic models live in `models/<name>.py`, one file per service group.
 
-- **Do NOT** co-locate models in service modules
+- **Do NOT** co-locate models in service modules. A service that stores records as dicts needs no models
 - **Rationale**: easier to find request/response shapes, less coupling
 
 ### State & Persistence
 
-Use the `get_state()/restore_state()/reset()` convention:
+A module with one `_state` dict needs nothing more. For other state, use the
+`get_state()/restore_state()/reset()` convention:
 
 ```python
 # In your service module
@@ -316,7 +313,7 @@ When `MINILAKE_PERSIST=1`, `persistence.py` calls these on shutdown/startup to s
 
 - **SQL Statements**: Execute against real DuckDB (not mocked responses)
 - **Files**: Write/read real files (not fake blobs)
-- **Jobs**: Execute real subprocesses (not fake state)
+- **Jobs**: Execute in real Spark containers, or as subprocesses (not fake state)
 - **Clusters**: State machine only (no real Spark, intentional scope cut)
 
 ### No Fake Auth/Verification
@@ -374,13 +371,13 @@ Reference the feature/task being worked on, not implementation details.
 
 ## When Adding a New API Group
 
-1. **Create service module** `services/<name>.py` with empty router + state functions
+1. **Create service module** `services/<name>.py` with a router and a `_state` dict
 2. **Create Pydantic models** `models/<name>.py` (or skip if no request/response bodies)
 3. **Register in SERVICE_REGISTRY** in `services/__init__.py`
 4. **Implement endpoints** (FastAPI route decorators in the service module)
 5. **Write tests** `tests/test_<name>.py` using real SDK client
 6. **Test manually** with `uv run minilake --port 8000` + curl/SDK scripts
-7. **Update FEATURES.md** with endpoint list and status
+7. **Update** FEATURES.md, CHANGELOG.md, the page in `docs/`, the MCP tools and the web UI
 
 ## Performance & Concurrency Considerations
 
@@ -401,14 +398,16 @@ Reference the feature/task being worked on, not implementation details.
 Every significant change should update:
 
 - **FEATURES.md**: If new endpoints are added or status changes
+- **CHANGELOG.md**: Each change that a user can see
+- **docs/**: The page of the feature
 - **README.md**: If setup/usage instructions change
 - **Inline comments**: Only for non-obvious logic (WHY, not WHAT)
 
 ## Known Scope Cuts (Intentional)
 
 - **Clusters**: State machine only, no real Spark
-- **Notebooks**: Databricks-source format (`.py`) only, no `.ipynb` or multi-language
-- **Jobs**: `notebook_task`, `python_file_task` only; other task types not supported
+- **Notebooks**: Python and SQL, as source files or `.ipynb`. No Scala or R. `workspace/import` takes only Python source
+- **Jobs**: `dbt_task` and `pipeline_task` are `SKIPPED`
 - **Auth**: No real credential verification
 - **Concurrency**: Single-process, no distributed deployment
 
