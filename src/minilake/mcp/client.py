@@ -25,7 +25,8 @@ logger = logging.getLogger(__name__)
 _BASE_URL = "http://minilake.internal"
 
 # minilake accepts any token; this exists only so requests look well-formed.
-_HEADERS = {"Authorization": "Bearer minilake-mcp"}
+# SQL results keep their numbers: the API sends text to every other client, as Databricks does.
+_HEADERS = {"Authorization": "Bearer minilake-mcp", "X-MiniLake-Values": "typed"}
 
 
 def url_name(name: str) -> str:

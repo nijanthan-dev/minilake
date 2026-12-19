@@ -69,13 +69,13 @@ def test_table_reads_its_files(lake, tmp_path):
     write(tmp_path / "t/part-0.snappy.parquet", "SELECT * FROM range(2) t(a)")
     assert lake.create(tmp_path / "t").status_code == 200
 
-    assert lake.rows("SELECT count(*) FROM lake.s.t") == [[2]]
-    assert lake.rows("SELECT t.a FROM T WHERE t.a = 1", catalog="lake", schema="s") == [[1]]
+    assert lake.rows("SELECT count(*) FROM lake.s.t") == [["2"]]
+    assert lake.rows("SELECT t.a FROM T WHERE t.a = 1", catalog="lake", schema="s") == [["1"]]
     assert [row[:2] for row in lake.rows("DESCRIBE TABLE lake.s.t")] == [["a", "BIGINT"]]
     assert lake.columns() == [("a", "bigint")]
 
     write(tmp_path / "t/part-1.snappy.parquet", "SELECT 7 AS a, 'new' AS b")
-    assert lake.rows("SELECT a, b FROM lake.s.t ORDER BY a") == [[0, None], [1, None], [7, "new"]]
+    assert lake.rows("SELECT a, b FROM lake.s.t ORDER BY a") == [["0", None], ["1", None], ["7", "new"]]
 
 
 def test_hidden_files_and_other_folders_are_not_data(lake, tmp_path):
@@ -84,7 +84,7 @@ def test_hidden_files_and_other_folders_are_not_data(lake, tmp_path):
         write(tmp_path / "t" / other, "SELECT 9 AS a")
     (tmp_path / "t/_SUCCESS").touch()
     lake.create(tmp_path / "t")
-    assert lake.rows("SELECT a FROM lake.s.t") == [[1]]
+    assert lake.rows("SELECT a FROM lake.s.t") == [["1"]]
 
 
 def test_partitions_are_columns_with_their_declared_types(lake, tmp_path):
@@ -95,26 +95,26 @@ def test_partitions_are_columns_with_their_declared_types(lake, tmp_path):
     lake.create(tmp_path / "t", [("a", "INT"), ("code", "STRING"), ("year", "INT")])
 
     rows = lake.rows("SELECT a, year, code FROM lake.s.t ORDER BY a")
-    assert rows == [[1, 2024, "01"], [2, 2025, "02"], [3, None, "a b"]]
+    assert rows == [["1", "2024", "01"], ["2", "2025", "02"], ["3", None, "a b"]]
     assert dict(lake.columns()) == {"a": "int", "code": "string", "year": "int"}
 
 
 def test_folder_names_with_an_equals_sign_above_the_table_are_not_partitions(lake, tmp_path):
     write(tmp_path / "env=dev/t/f.parquet", "SELECT 1 AS a")
     lake.create(tmp_path / "env=dev/t")
-    assert lake.rows("SELECT * FROM lake.s.t") == [[1]]
+    assert lake.rows("SELECT * FROM lake.s.t") == [["1"]]
 
 
 def test_declared_columns_set_the_order(lake, tmp_path):
     write(tmp_path / "t/1.parquet", "SELECT 'x' AS extra, 1::BIGINT AS N, 'one' AS name")
     lake.create(tmp_path / "t", [("name", "STRING"), ("n", "INT"), ("later", "DATE")])
     assert [name for name, _ in lake.columns()] == ["name", "n", "later", "extra"]
-    assert lake.rows("SELECT * FROM lake.s.t") == [["one", 1, None, "x"]]
-    assert lake.rows("INSERT INTO lake.s.t VALUES ('two', 2, '2026-01-31', 'y')") == [[1]]
-    assert lake.rows("INSERT INTO lake.s.t (n, name) VALUES (3, 'three')") == [[1]]
+    assert lake.rows("SELECT * FROM lake.s.t") == [["one", "1", None, "x"]]
+    assert lake.rows("INSERT INTO lake.s.t VALUES ('two', 2, '2026-01-31', 'y')") == [["1"]]
+    assert lake.rows("INSERT INTO lake.s.t (n, name) VALUES (3, 'three')") == [["1"]]
     assert lake.rows("SELECT * FROM lake.s.t WHERE n > 1 ORDER BY n") == [
-        ["two", 2, "2026-01-31", "y"],
-        ["three", 3, None, None],
+        ["two", "2", "2026-01-31", "y"],
+        ["three", "3", None, None],
     ]
 
 
@@ -122,11 +122,11 @@ def test_declared_columns_set_the_order(lake, tmp_path):
     "declared, stored, expected",
     [
         ("STRING", "1", "1"),
-        ("BIGINT", "1::INTEGER", 1),
+        ("BIGINT", "1::INTEGER", "1"),
         ("STRUCT<x:INT>", "{'x': 1, 'y': 2}", {"x": 1, "y": 2}),
         ("ARRAY<INT>", "[1, 2]::BIGINT[]", [1, 2]),
         ("TIMESTAMP", "TIMESTAMPTZ '2026-01-31 10:00:00+00'", None),
-        ("DECIMAL(10,2)", "1.5::DOUBLE", 1.5),
+        ("DECIMAL(10,2)", "1.5::DOUBLE", "1.5"),
     ],
 )
 def test_declared_type_is_not_the_type_in_the_file(lake, tmp_path, declared, stored, expected):
@@ -134,7 +134,7 @@ def test_declared_type_is_not_the_type_in_the_file(lake, tmp_path, declared, sto
     lake.create(tmp_path / "t", [("a", declared)])
     value = lake.rows("SELECT a FROM lake.s.t")[0][0]
     if isinstance(value, str) and value[:1] in "[{":
-        value = json.loads(value.replace("'", '"'))
+        value = json.loads(value)
     assert value is not None if expected is None else value == expected
 
 
@@ -142,14 +142,14 @@ def test_declared_type_is_not_the_type_in_the_file(lake, tmp_path, declared, sto
 def test_special_characters_in_the_location(lake, tmp_path, name):
     write(tmp_path / name / "f.parquet", "SELECT 1 AS a")
     lake.create(tmp_path / name)
-    assert lake.rows("SELECT a FROM lake.s.t") == [[1]]
+    assert lake.rows("SELECT a FROM lake.s.t") == [["1"]]
 
 
 def test_location_can_be_a_file_or_a_file_url(lake, tmp_path):
     write(tmp_path / "my data/one.parquet", "SELECT 1 AS a")
     assert lake.create(tmp_path / "my data/one.parquet", name="one").status_code == 200
     assert lake.create(f"file://{tmp_path}/my%20data", name="url").status_code == 200
-    assert lake.rows("SELECT a FROM lake.s.one") == lake.rows("SELECT a FROM lake.s.url") == [[1]]
+    assert lake.rows("SELECT a FROM lake.s.one") == lake.rows("SELECT a FROM lake.s.url") == [["1"]]
     assert lake.sql("INSERT INTO lake.s.one VALUES (2)").status_code == 501
 
 
@@ -168,16 +168,16 @@ def test_view_sees_files_that_arrive_later(lake, tmp_path):
     lake.create(tmp_path / "t")
     assert lake.sql("CREATE VIEW lake.s.v AS SELECT a FROM lake.s.t").status_code == 200
     write(tmp_path / "t/2.parquet", "SELECT 2 AS a")
-    assert lake.rows("SELECT a FROM lake.s.v ORDER BY a") == [[1], [2]]
+    assert lake.rows("SELECT a FROM lake.s.v ORDER BY a") == [["1"], ["2"]]
 
 
 def test_insert_writes_a_parquet_file(lake, tmp_path):
     lake.create(tmp_path / "t", [("a", "INT"), ("b", "STRING")])
-    assert lake.rows("INSERT INTO lake.s.t VALUES (1, 'x'), (2, 'y')") == [[2]]
-    assert lake.rows("INSERT INTO lake.s.t (b) SELECT 'only b'") == [[1]]
-    assert lake.rows("INSERT INTO lake.s.t SELECT a + 10, b FROM lake.s.t WHERE a = 1") == [[1]]
+    assert lake.rows("INSERT INTO lake.s.t VALUES (1, 'x'), (2, 'y')") == [["2"]]
+    assert lake.rows("INSERT INTO lake.s.t (b) SELECT 'only b'") == [["1"]]
+    assert lake.rows("INSERT INTO lake.s.t SELECT a + 10, b FROM lake.s.t WHERE a = 1") == [["1"]]
     expected = [(1, "x"), (2, "y"), (11, "x"), (None, "only b")]
-    assert lake.rows("SELECT a, b FROM lake.s.t ORDER BY a NULLS LAST") == [list(row) for row in expected]
+    assert lake.rows("SELECT a, b FROM lake.s.t ORDER BY a NULLS LAST") == [[a and str(a), b] for a, b in expected]
 
     # The rows are in the files, with the types of the table, and nothing else is left there.
     files = sorted(tmp_path.joinpath("t").iterdir())
@@ -203,7 +203,7 @@ def test_refused_writes_change_nothing(lake, tmp_path, statement, status, messag
     reply = lake.sql(statement)
     assert reply.status_code == status and message in reply.text
     assert [f.name for f in (tmp_path / "t").iterdir()] == ["1.parquet"]
-    assert lake.rows("SELECT a FROM lake.s.t") == [[1]]
+    assert lake.rows("SELECT a FROM lake.s.t") == [["1"]]
 
 
 def test_insert_into_partitions_is_refused(lake, tmp_path):
@@ -260,7 +260,7 @@ def test_saved_table_of_an_older_version(quiet_settings, tmp_path, monkeypatch, 
 
     with TestClient(create_app()) as client:
         lake = Lake(client)
-        assert lake.rows("SELECT a FROM lake.s.t") == [[42 if inserted else 1]]
+        assert lake.rows("SELECT a FROM lake.s.t") == [["42" if inserted else "1"]]
         assert ("has rows from an older version" in caplog.text) is inserted
         assert client.delete(f"{UC}/tables/lake.s.t").status_code == 200
         assert client.get(f"{UC}/tables/lake.s.t").status_code == 404

@@ -124,6 +124,7 @@ class VolumeInfo(BaseModel):
     schema_name: str
     full_name: Optional[str] = None
     volume_type: str = "MANAGED"
+    storage_location: Optional[str] = None
     comment: Optional[str] = None
     properties: Optional[Dict[str, str]] = None
     owner: Optional[str] = None
@@ -210,6 +211,7 @@ class CreateVolumeRequest(BaseModel):
     catalog_name: str
     schema_name: str
     volume_type: str = "MANAGED"
+    storage_location: Optional[str] = None
     comment: Optional[str] = None
     properties: Optional[Dict[str, str]] = None
 

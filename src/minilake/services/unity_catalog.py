@@ -1286,6 +1286,10 @@ async def create_volume(req: CreateVolumeRequest) -> VolumeInfo:
 
     validate_identifier(req.name, "volume")
     full_name = f"{schema_full_name}.{req.name}"
+    if (req.volume_type == "EXTERNAL") != bool(req.storage_location):
+        rule = "needs" if req.volume_type == "EXTERNAL" else "cannot have"
+        message = f"A volume of type {req.volume_type} {rule} a storage_location"
+        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=message, status_code=400)
 
     vol_dir = _get_volumes_dir() / catalog_name / schema_name / req.name
     if _stored_name("volumes", full_name) in _state["volumes"] or vol_dir.exists():
@@ -1303,6 +1307,8 @@ async def create_volume(req: CreateVolumeRequest) -> VolumeInfo:
         "schema_name": schema_name,
         "full_name": full_name,
         "volume_type": req.volume_type,
+        # A record. The files are always in the data folder of minilake.
+        "storage_location": req.storage_location,
         "comment": req.comment,
         "properties": req.properties or {},
         "owner": "minilake-user",

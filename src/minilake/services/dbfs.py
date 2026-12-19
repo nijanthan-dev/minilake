@@ -48,7 +48,8 @@ _state: Dict[str, Any] = {
 
 def _dbfs_root() -> Path:
     root = settings.data_dir / "dbfs"
-    root.mkdir(parents=True, exist_ok=True)
+    # Databricks has /tmp from the start, and `databricks fs cp` refuses a folder that does not exist.
+    (root / "tmp").mkdir(parents=True, exist_ok=True)
     return root.resolve()
 
 

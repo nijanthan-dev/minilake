@@ -16,7 +16,7 @@ from databricks.sdk import AccountClient, WorkspaceClient
 logger = logging.getLogger(__name__)
 
 # Test server configuration
-TEST_SERVER_PORT = 8123
+TEST_SERVER_PORT = int(os.getenv("MINILAKE_TEST_PORT", "8123"))
 TEST_SERVER_HOST = "127.0.0.1"
 TEST_AUTH_TOKEN = "test-token"
 TEST_ACCOUNT_ID = "11111111-2222-3333-4444-555555555555"

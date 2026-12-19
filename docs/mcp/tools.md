@@ -83,6 +83,19 @@ There is deliberately **no `get_secret`**, so that values do not reach the model
 
 A lifecycle state machine with no Spark behind it. For real compute, use Jobs.
 
+## Serverless
+
+| Tool | Purpose |
+|---|---|
+| `list_serverless_environments()` | Which of the versions 4, 5 and 6 are on this machine |
+| `set_up_serverless_environment(environment_version)` | Download a version, up to 1 GB. Nothing downloads before this or the first use |
+| `create_serverless_instance(environment_version, name, dependencies)` | Start an engine that programs connect to with Spark Connect |
+| `list_serverless_instances()` | State and address of each instance |
+| `delete_serverless_instance(name)` | Stop and remove an instance |
+
+The tools that start work return at once. Ask the list tools for the state. A job with `environments` needs no
+instance. [More about serverless](../serverless.md).
+
 ## Admin
 
 | Tool | Purpose |

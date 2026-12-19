@@ -26,8 +26,8 @@ from minilake.services import unity_catalog
 @pytest.mark.parametrize(
     "statement, expected_value, expected_column",
     [
-        pytest.param("SELECT 1 AS value", 1, "value", id="unquoted-identifier"),
-        pytest.param("SELECT `value` FROM (SELECT 1 AS `value`)", 1, "value", id="backtick-reference"),
+        pytest.param("SELECT 1 AS value", "1", "value", id="unquoted-identifier"),
+        pytest.param("SELECT `value` FROM (SELECT 1 AS `value`)", "1", "value", id="backtick-reference"),
         pytest.param("SELECT '`hello`' AS `value`", "`hello`", "value", id="string-literal"),
         pytest.param("SELECT 'it''s `quoted`' AS `value`", "it's `quoted`", "value", id="escaped-single-quote"),
         pytest.param(r"SELECT E'it\'s' AS `value`", "it's", "value", id="escape-string"),
@@ -60,11 +60,11 @@ from minilake.services import unity_catalog
         pytest.param("SELECT $a\u00a0$it's text$a\u00a0$ AS `value`", "it's text", "value", id="whitespace-dollar-tag"),
         pytest.param("SELECT $😀$it's text$😀$ AS `value`", "it's text", "value", id="symbol-dollar-tag"),
         pytest.param(
-            "SELECT col😀$tag$ AS `value` FROM (SELECT 1 AS col😀$tag$)", 1, "value", id="symbol-in-identifier"
+            "SELECT col😀$tag$ AS `value` FROM (SELECT 1 AS col😀$tag$)", "1", "value", id="symbol-in-identifier"
         ),
         pytest.param(
             "SELECT col\u0085$tag$ AS `value` FROM (SELECT 1 AS col\u0085$tag$)",
-            1,
+            "1",
             "value",
             id="unicode-identifier-before-dollar",
         ),
@@ -75,15 +75,15 @@ from minilake.services import unity_catalog
             "value",
             id="dollar-string-matching-tag",
         ),
-        pytest.param("SELECT col$tag$ AS `value` FROM (SELECT 1 AS col$tag$)", 1, "value", id="dollar-in-identifier"),
-        pytest.param('SELECT 1 AS "a`b`c"', 1, "a`b`c", id="double-quoted-identifier"),
-        pytest.param("SELECT 1 AS `a``b`", 1, "a`b", id="escaped-backtick"),
-        pytest.param('SELECT 1 AS `a"b`', 1, 'a"b', id="identifier-with-double-quote"),
-        pytest.param("SELECT 1 -- unmatched ` in comment\n AS `value`", 1, "value", id="line-comment"),
-        pytest.param("SELECT /* unmatched ` in comment */ 1 AS `value`", 1, "value", id="block-comment"),
+        pytest.param("SELECT col$tag$ AS `value` FROM (SELECT 1 AS col$tag$)", "1", "value", id="dollar-in-identifier"),
+        pytest.param('SELECT 1 AS "a`b`c"', "1", "a`b`c", id="double-quoted-identifier"),
+        pytest.param("SELECT 1 AS `a``b`", "1", "a`b", id="escaped-backtick"),
+        pytest.param('SELECT 1 AS `a"b`', "1", 'a"b', id="identifier-with-double-quote"),
+        pytest.param("SELECT 1 -- unmatched ` in comment\n AS `value`", "1", "value", id="line-comment"),
+        pytest.param("SELECT /* unmatched ` in comment */ 1 AS `value`", "1", "value", id="block-comment"),
         pytest.param(
             "SELECT /* outer /* inner */ unmatched ` */ 1 AS `value`",
-            1,
+            "1",
             "value",
             id="nested-block-comment",
         ),
@@ -385,8 +385,8 @@ def test_execute_insert_and_select(warehouse_with_table, workspace_client):
     )
     assert select_result.status.state.value == "SUCCEEDED"
     assert len(select_result.result.data_array) == 2
-    assert select_result.result.data_array[0] == [1, "one"]
-    assert select_result.result.data_array[1] == [2, "two"]
+    assert select_result.result.data_array[0] == ["1", "one"]
+    assert select_result.result.data_array[1] == ["2", "two"]
 
     print("✓ INSERT and SELECT executed successfully")
 
@@ -441,7 +441,7 @@ def test_invalid_namespace_rejects_statement_without_fallback(
             warehouse_id=warehouse.id,
             statement=f"SELECT id FROM {table_name} ORDER BY id",
         )
-        assert result.result.data_array == [[10], [20]]
+        assert result.result.data_array == [["10"], ["20"]]
     finally:
         workspace_client.statement_execution.execute_statement(
             warehouse_id=warehouse.id,
@@ -477,7 +477,7 @@ def test_catalog_only_namespace_is_not_confused_with_same_named_schema(workspace
             statement=f"DELETE FROM {table_name}",
             catalog=catalog,
         )
-        assert result.result.data_array == [[1]]
+        assert result.result.data_array == [["1"]]
 
         intended_catalog = workspace_client.statement_execution.execute_statement(
             warehouse_id=warehouse.id,
@@ -488,7 +488,7 @@ def test_catalog_only_namespace_is_not_confused_with_same_named_schema(workspace
             statement=f"SELECT id FROM unity_catalog.{catalog}.{table_name}",
         )
         assert intended_catalog.result.data_array == []
-        assert same_named_schema.result.data_array == [[99]]
+        assert same_named_schema.result.data_array == [["99"]]
     finally:
         workspace_client.statement_execution.execute_statement(
             warehouse_id=warehouse.id,
@@ -510,12 +510,12 @@ def test_catalog_only_namespace_is_not_confused_with_same_named_schema(workspace
     [
         pytest.param(
             "DELETE FROM {table} -- DDL example: ) USING DELTA\nWHERE id = 1",
-            [[2]],
+            [["2"]],
             id="delete-where-after-comment",
         ),
         pytest.param(
             "UPDATE {table} SET id = id + 10 -- DDL example: ) USING DELTA\nWHERE id = 1",
-            [[2], [11]],
+            [["2"], ["11"]],
             id="update-where-after-comment",
         ),
     ],
@@ -567,7 +567,7 @@ def test_ctas_where_after_ddl_like_comment_is_preserved(workspace_client: Worksp
         statement=f"SELECT id FROM {target}",
     )
     assert result.status.state.value == "SUCCEEDED"
-    assert result.result.data_array == [[1]]
+    assert result.result.data_array == [["1"]]
 
 
 @pytest.mark.crud
@@ -589,7 +589,7 @@ def test_ctas_using_sample_clause_is_preserved(workspace_client: WorkspaceClient
         statement=f"SELECT count(*) FROM {target}",
     )
     assert result.status.state.value == "SUCCEEDED"
-    assert result.result.data_array == [[0]]
+    assert result.result.data_array == [["0"]]
 
 
 @pytest.mark.crud
@@ -621,7 +621,7 @@ def test_delete_comparison_preserves_continued_escape_string(workspace_client: W
         statement=f"SELECT id FROM {table} ORDER BY id",
     )
     assert result.status.state.value == "SUCCEEDED"
-    assert result.result.data_array == [[1]]
+    assert result.result.data_array == [["1"]]
 
 
 @pytest.mark.crud
@@ -649,7 +649,7 @@ def test_multistatement_delete_where_after_ddl_like_comment_is_preserved(workspa
         statement=f"SELECT id FROM {guard} ORDER BY id",
     )
     assert result.status.state.value == "SUCCEEDED"
-    assert result.result.data_array == [[2]]
+    assert result.result.data_array == [["2"]]
 
 
 @pytest.mark.crud
@@ -693,7 +693,7 @@ def test_execute_create_table_as_select(workspace_client: WorkspaceClient):
         statement="SELECT * FROM ctas_cat.ctas_schema.ctas_table",
     )
     assert len(select_result.result.data_array) == 1
-    assert select_result.result.data_array[0] == [1, "test"]
+    assert select_result.result.data_array[0] == ["1", "test"]
 
     print("✓ CREATE TABLE AS SELECT created real table with data")
 
@@ -769,7 +769,7 @@ def test_external_links_json_array_real_fetch(workspace_client: WorkspaceClient)
     resp = requests.get(link.external_link)
     assert resp.status_code == 200
     rows = json.loads(resp.text)
-    assert rows == [[1, "Alice"], [2, "Bob"]]
+    assert rows == [["1", "Alice"], ["2", "Bob"]]
 
     print(f"✓ EXTERNAL_LINKS JSON_ARRAY real fetch returned real data: {link.external_link}")
 
@@ -795,7 +795,7 @@ def test_statement_cache_overflow_preserves_newest_external_result(workspace_cli
             assert link.row_count == 1
             response = requests.get(link.external_link)
             assert response.status_code == 200
-            assert json.loads(response.text) == [[value]]
+            assert json.loads(response.text) == [[str(value)]]
 
 
 @pytest.mark.workflow

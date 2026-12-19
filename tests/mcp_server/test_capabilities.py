@@ -21,6 +21,7 @@ async def test_server_initializes_and_lists_tools(mcp_session):
         "dbfs_list",
         "list_secret_scopes",
         "list_clusters",
+        "list_serverless_environments",
         "reset_state",
         "describe_catalog_tree",
         "run_python_script",

@@ -6,10 +6,10 @@ minilake speaks the [Model Context Protocol](https://modelcontextprotocol.io), s
 The point is not "an API wrapper for LLMs". A Databricks workspace is an awkward thing for
 an agent to drive: every useful action is four calls deep, half the SQL it writes is the
 wrong dialect, and the failures are silent. This server exists to close those gaps:
-**67 tools** including composites that collapse whole sequences, **8 resources** that carry
+**72 tools** including composites that collapse whole sequences, **8 resources** that carry
 the rules an agent needs before acting, and **4 prompts** that front-load them.
 
-- [Tool reference](tools.md): all 67, grouped
+- [Tool reference](tools.md): all 72, grouped
 - [Resources & prompts](resources-and-prompts.md): the context layer
 - [Examples](examples.md): complete walkthroughs
 - [Troubleshooting](troubleshooting.md): what goes wrong and why

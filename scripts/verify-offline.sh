@@ -99,7 +99,7 @@ def post(path, **body):
 
 warehouse = post("/api/2.0/sql/warehouses", name="offline", cluster_size="Small")["id"]
 done = post("/api/2.0/sql/statements", warehouse_id=warehouse, statement="SELECT 40 + 2")
-assert done["result"]["data_array"] == [[42]], done
+assert done["result"]["data_array"] == [["42"]], done
 PY
 
 echo

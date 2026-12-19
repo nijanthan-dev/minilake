@@ -91,6 +91,7 @@ after each item, run via
 - ✅ **Real SQL Execution**: Statements run against actual DuckDB tables
 - ✅ **`row_limit`**: the server stops reading at the limit and sets `truncated` in the manifest and the result. `0` returns only the schema. `byte_limit` is accepted and ignored
 - ✅ **Result Formatting**: `JSON_ARRAY`, `ARROW_STREAM`, and `CSV` formats; `INLINE` and `EXTERNAL_LINKS` disposition (T2.7)
+- ✅ **Values are text**, as in Databricks: `42` is `"42"`, and a `STRUCT`, `MAP` or `ARRAY` is JSON text. The header `X-MiniLake-Values: typed` gives JSON numbers
 - ✅ **Catalog/Schema Support**: Can target specific UC catalogs/schemas
 - ✅ **Synchronous Execution**: MVP returns results immediately
 - ✅ **Error Handling**: Proper Databricks error responses
@@ -116,7 +117,7 @@ after each item, run via
   "status": "SUCCEEDED",
   "result": {
     "columns": [{"name": "col1"}, {"name": "col2"}],
-    "data_array": [[1, "a"], [2, "b"]],
+    "data_array": [["1", "a"], ["2", "b"]],
     "row_count": 2,
     "truncated": false
   },
@@ -501,6 +502,28 @@ after each item, run via
 
 **Status:** ✅ Complete and tested: `tests/unity_catalog/test_metastores.py`,
 `tests/unity_catalog/test_functions.py`
+
+---
+
+### 8b. **Unity Catalog: External Locations & Credentials** ✅
+
+**Module:** `minilake/services/uc_storage.py`
+**Endpoints** (all below `/api/2.1/unity-catalog`):
+
+- `/storage-credentials`, `/credentials` (purpose `STORAGE` or `SERVICE`) and `/external-locations`: create, list, get,
+  update, delete
+- `POST /validate-storage-credentials`: every check is `SKIP`, because there is no cloud to check
+
+**Key Features:**
+
+- ✅ The rules of Databricks: unique names, no overlap between locations, and no delete of a credential or location
+  that is in use without `force`
+- ✅ SQL: `CREATE`, `ALTER`, `DROP`, `SHOW` and `DESCRIBE EXTERNAL LOCATION`, and the same for `STORAGE CREDENTIAL`
+  without `CREATE`
+- ✅ A URL can be `s3://`, `abfss://`, `gs://`, `r2://` or a local folder
+- ⚠️ These are records. MiniLake never connects to the cloud, so it cannot tell you that a role is wrong
+
+**Status:** ✅ Complete and tested: `tests/unity_catalog/test_uc_storage.py`, `tests/terraform/`
 
 ---
 

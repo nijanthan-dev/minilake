@@ -1,6 +1,9 @@
 import { apiFetch } from "./client";
 import type { StatementResponse } from "./types";
 
+/** Databricks sends every value as text. The grid and the charts need numbers. */
+const TYPED = { "X-MiniLake-Values": "typed" };
+
 export interface ExecuteOptions {
   warehouseId: string;
   statement: string;
@@ -28,6 +31,7 @@ export function executeStatement({
 }: ExecuteOptions): Promise<StatementResponse> {
   return apiFetch<StatementResponse>("/api/2.0/sql/statements", {
     method: "POST",
+    headers: TYPED,
     signal,
     body: {
       warehouse_id: warehouseId,
@@ -42,5 +46,5 @@ export function executeStatement({
 }
 
 export function getStatement(statementId: string): Promise<StatementResponse> {
-  return apiFetch<StatementResponse>(`/api/2.0/sql/statements/${statementId}`);
+  return apiFetch<StatementResponse>(`/api/2.0/sql/statements/${statementId}`, { headers: TYPED });
 }

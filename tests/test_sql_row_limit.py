@@ -55,7 +55,7 @@ def test_row_limit_inline(workspace_client, run, available, limit, returned, tru
     assert response.manifest.truncated is truncated
     assert response.manifest.total_row_count == returned
     assert [column.name for column in response.manifest.schema.columns] == ["id"]
-    assert [row[0] for row in response.result.data_array or []] == list(range(returned))
+    assert [row[0] for row in response.result.data_array or []] == [str(i) for i in range(returned)]
 
     again = workspace_client.statement_execution.get_statement(response.statement_id)
     assert again.manifest.as_dict() == response.manifest.as_dict()
@@ -122,7 +122,7 @@ def test_row_limit_cuts_after_a_chunk_boundary(workspace_client, run, fmt):
     if fmt is Format.ARROW_STREAM:
         assert pa.ipc.open_stream(content).read_all().column(0).to_pylist() == [limit - 1]
     else:
-        assert requests.models.complexjson.loads(content) == [[limit - 1]]
+        assert requests.models.complexjson.loads(content) == [[str(limit - 1)]]
 
 
 @pytest.mark.workflow
@@ -134,7 +134,7 @@ def test_row_limit_does_not_change_what_a_statement_writes(run):
         assert (len(response.result.data_array), response.manifest.truncated) == (3, True)
         run(f"INSERT INTO {table} VALUES (-1)", row_limit=0)
         # One write each: a second run of either statement would change the count.
-        assert run(f"SELECT count(*) FROM {table}").result.data_array == [[5001]]
+        assert run(f"SELECT count(*) FROM {table}").result.data_array == [["5001"]]
     finally:
         run(f"DROP TABLE {table}")
 

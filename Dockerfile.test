@@ -26,11 +26,11 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/* && \
     pip install --no-cache-dir uv
 
-# Databricks CLI, for scripts/cli_coverage.py. Pinned like the Spark/Delta packages above:
+# Databricks CLI, for scripts/cli_coverage.py and tests/test_databricks_cli.py. Pinned like the Spark/Delta packages above:
 # the coverage numbers in docs/CLI_COVERAGE.md are only comparable across runs if the CLI
 # that produced them is the same one.
 ARG TARGETARCH
-ARG DATABRICKS_CLI_VERSION=1.16.1
+ARG DATABRICKS_CLI_VERSION=1.28.0
 RUN curl -fsSL -o /tmp/databricks.zip \
         "https://github.com/databricks/cli/releases/download/v${DATABRICKS_CLI_VERSION}/databricks_cli_${DATABRICKS_CLI_VERSION}_linux_${TARGETARCH}.zip" && \
     python -c "import zipfile; zipfile.ZipFile('/tmp/databricks.zip').extract('databricks', '/usr/local/bin')" && \

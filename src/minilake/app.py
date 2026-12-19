@@ -69,6 +69,7 @@ _SERVICE_DISPLAY_NAMES = {
     "preview_sql": "SQL (legacy preview)",
     "unity_catalog": "Unity Catalog",
     "grants": "UC Grants",
+    "uc_storage": "UC Storage",
     "workspace": "Workspace",
     "clusters": "Clusters",
     "cluster_policies": "Cluster Policies",

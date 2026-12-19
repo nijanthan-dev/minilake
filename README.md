@@ -31,7 +31,7 @@ Website: <https://dmux.github.io/minilake/>
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_ACCOUNT_HOSTS=127.0.0.1 \
   -e MINILAKE_SQL_DIALECT=databricks \
-  ghcr.io/nijanthan-dev/minilake:1.12.1
+  ghcr.io/nijanthan-dev/minilake:1.12.2
 
 curl http://localhost:8000/_minilake/health
 ```
@@ -59,7 +59,7 @@ def sql(statement):
 
 sql("CREATE TABLE sales.store.orders (id BIGINT, customer VARCHAR)")
 sql("INSERT INTO sales.store.orders VALUES (1, 'Ana')")
-print(sql("SELECT * FROM sales.store.orders").result.data_array)  # [[1, 'Ana']]
+print(sql("SELECT * FROM sales.store.orders").result.data_array)  # [['1', 'Ana']]
 ```
 
 ## Databricks SQL
@@ -88,7 +88,7 @@ web UI. MiniLake needs the Docker socket for it, so run it with a name and a vol
 ```bash
 docker run -d --name minilake -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.12.1
+  ghcr.io/nijanthan-dev/minilake:1.12.2
 
 docker exec minilake minilake serverless create --version 6
 docker exec -it minilake-serverless-6 python
@@ -194,7 +194,8 @@ cover it.
 - [Getting started](https://github.com/nijanthan-dev/minilake/blob/main/docs/getting-started.md)
 - [Configuration](https://github.com/nijanthan-dev/minilake/blob/main/docs/configuration.md): environment variables, persistence, TLS
 - [Databricks SDK](https://github.com/nijanthan-dev/minilake/blob/main/docs/databricks-sdk.md)
-- [Terraform and Asset Bundles](https://github.com/nijanthan-dev/minilake/blob/main/docs/terraform.md)
+- [Databricks CLI and bundles](https://github.com/nijanthan-dev/minilake/blob/main/docs/databricks-cli.md)
+- [Terraform](https://github.com/nijanthan-dev/minilake/blob/main/docs/terraform.md)
 - [Spark and Delta Lake](https://github.com/nijanthan-dev/minilake/blob/main/docs/spark-and-delta.md)
 - [Serverless compute](https://github.com/nijanthan-dev/minilake/blob/main/docs/serverless.md)
 - [Web UI](https://github.com/nijanthan-dev/minilake/blob/main/docs/ui.md)
@@ -222,6 +223,8 @@ These are deliberate. MiniLake targets one developer running it locally.
   time travel, table history, identity columns, `GRANT`, and some functions fail with an error.
   A decimal division can return more digits. Without the setting, the dialect is DuckDB's: most
   Spark-only syntax fails, and `arr[0]`, `ORDER BY` with NULLs, and `split` give other results.
+- **External locations and storage credentials are records.** MiniLake checks names, overlaps and use, as Databricks
+  does, but it never connects to a cloud. A location can be a local folder.
 - **Clusters are a state machine.** There is no Spark on them; Spark runs through Jobs and serverless
   instances.
 - **Notebook jobs run Python and SQL.** `%scala` and `%r` cells fail the task with a message. `dbutils`

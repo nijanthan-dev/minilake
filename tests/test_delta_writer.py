@@ -73,16 +73,16 @@ def _last_commit(location: str) -> tuple[int, str]:
 @pytest.mark.parametrize(
     "insert, added",
     [
-        pytest.param("VALUES (2, 'Bob', 'Hobart')", [[2, "Bob", "Hobart"]], id="values"),
-        pytest.param("VALUES (2, 'Bob', 'Hobart');", [[2, "Bob", "Hobart"]], id="semicolon"),
-        pytest.param("(city, id, name) VALUES ('Hobart', 2, 'Bob')", [[2, "Bob", "Hobart"]], id="other-order"),
-        pytest.param("(ID, Name) VALUES (2, NULL)", [[2, None, None]], id="other-case-and-missing-column"),
-        pytest.param("SELECT 2, 'Bob', 'Hobart'", [[2, "Bob", "Hobart"]], id="select-without-names"),
+        pytest.param("VALUES (2, 'Bob', 'Hobart')", [["2", "Bob", "Hobart"]], id="values"),
+        pytest.param("VALUES (2, 'Bob', 'Hobart');", [["2", "Bob", "Hobart"]], id="semicolon"),
+        pytest.param("(city, id, name) VALUES ('Hobart', 2, 'Bob')", [["2", "Bob", "Hobart"]], id="other-order"),
+        pytest.param("(ID, Name) VALUES (2, NULL)", [["2", None, None]], id="other-case-and-missing-column"),
+        pytest.param("SELECT 2, 'Bob', 'Hobart'", [["2", "Bob", "Hobart"]], id="select-without-names"),
         pytest.param(
-            "SELECT 2 AS id, 'Hobart' AS city, 'Bob' AS name", [[2, "Hobart", "Bob"]], id="select-by-position"
+            "SELECT 2 AS id, 'Hobart' AS city, 'Bob' AS name", [["2", "Hobart", "Bob"]], id="select-by-position"
         ),
-        pytest.param("(name, id) SELECT 'Bob', 2", [[2, "Bob", None]], id="columns-and-select"),
-        pytest.param("SELECT * FROM {table}", [[1, "Alice", "Perth"]], id="from-itself"),
+        pytest.param("(name, id) SELECT 'Bob', 2", [["2", "Bob", None]], id="columns-and-select"),
+        pytest.param("SELECT * FROM {table}", [["1", "Alice", "Perth"]], id="from-itself"),
         pytest.param("SELECT * FROM {table} WHERE false", [], id="no-rows"),
     ],
 )
@@ -90,10 +90,10 @@ def test_insert_appends_in_one_native_commit(lake, request, insert, added):
     name = "t_" + request.node.callspec.id.replace("-", "_")
     location, table = lake.table(name, PEOPLE), f"lake.s.{name}"
 
-    assert lake.sql(f"INSERT INTO {table} {insert.format(table=table)}") == [[len(added)]]
+    assert lake.sql(f"INSERT INTO {table} {insert.format(table=table)}") == [[str(len(added))]]
 
     assert _last_commit(location) == (1, "delta-rs")
-    assert sorted(lake.sql(f"SELECT * FROM {table}"), key=str) == sorted([[1, "Alice", "Perth"], *added], key=str)
+    assert sorted(lake.sql(f"SELECT * FROM {table}"), key=str) == sorted([["1", "Alice", "Perth"], *added], key=str)
 
 
 @pytest.mark.workflow
@@ -125,7 +125,7 @@ def test_insert_into_a_partitioned_table(lake):
     location = lake.table("parts", PEOPLE, partition_by=["city"])
     lake.sql("INSERT INTO lake.s.parts VALUES (2, 'Bob', 'Perth'), (3, 'Cy', NULL)")
     assert _last_commit(location) == (1, "delta-rs")
-    assert lake.sql("SELECT id, city FROM lake.s.parts ORDER BY id") == [[1, "Perth"], [2, "Perth"], [3, None]]
+    assert lake.sql("SELECT id, city FROM lake.s.parts ORDER BY id") == [["1", "Perth"], ["2", "Perth"], ["3", None]]
 
 
 @pytest.mark.error
@@ -145,7 +145,7 @@ def test_failed_insert_changes_nothing(lake, insert, message):
         lake.sql(f"INSERT INTO lake.s.{name} {insert}")
     assert DeltaTable(location).version() == 0
     # The shared connection still works and has no temporary table left.
-    assert lake.sql("SELECT count(*) FROM duckdb_tables() WHERE table_name LIKE 'delta_write_%'") == [[0]]
+    assert lake.sql("SELECT count(*) FROM duckdb_tables() WHERE table_name LIKE 'delta_write_%'") == [["0"]]
 
 
 @pytest.mark.serial
@@ -156,7 +156,7 @@ def test_rows_are_there_after_a_restart(lake):
     lake.stop()
     lake.start()
     lake.sql("INSERT INTO lake.s.restart VALUES (3, 'Cy', 'Darwin')")
-    assert lake.sql("SELECT count(*), sum(id) FROM lake.s.restart") == [[3, 6]]
+    assert lake.sql("SELECT count(*), sum(id) FROM lake.s.restart") == [["3", "6"]]
     assert _last_commit(location) == (2, "delta-rs")
 
 

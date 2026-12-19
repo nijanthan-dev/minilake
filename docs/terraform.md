@@ -81,6 +81,8 @@ With `provider = databricks.account`, the account-level resources for AWS work:
 | Serverless | `databricks_mws_network_connectivity_config`, `databricks_mws_ncc_private_endpoint_rule`, `databricks_mws_ncc_binding`, `databricks_account_network_policy`, `databricks_workspace_network_option` |
 | Cost and recovery | `databricks_budget`, `databricks_budget_policy`, `databricks_disaster_recovery_failover_group`, `databricks_disaster_recovery_stable_url` |
 
+On the workspace, `databricks_storage_credential`, `databricks_credential` and `databricks_external_location` work too.
+
 These are records: nothing is created in AWS. The `workspace_url` of a new workspace is the address
 of this server, and every workspace shows the same data. The suite tests the API through the SDK.
 `tests/terraform/` does not cover these resources yet.
@@ -98,29 +100,4 @@ not delete it. To create the same user again, set `force = true` on `databricks_
 
 ## Databricks Asset Bundles
 
-`databricks bundle deploy` and `bundle run` work against minilake end to end. The CLI uses
-the Workspace file-sync endpoints (`workspace-files/import-file` and read) to upload the
-bundle's `files/` and to store its Terraform state; the provider then creates `resources`
-through minilake's real REST APIs.
-
-Point a target at the local host:
-
-```yaml
-targets:
-  dev:
-    mode: development
-    workspace:
-      host: http://localhost:8000
-```
-
-```bash
-databricks bundle deploy -t dev
-databricks bundle run my_job -t dev
-```
-
-**Job** resources deploy *and execute for real*: a `spark_python_task` runs on real Spark
-in a sibling container, and `bundle run` returns its actual output. Other resource types
-(pipelines/DLT, serving, ...) depend on APIs minilake does not emulate and are not
-supported.
-
-A complete, runnable demo bundle lives in the sibling `databricks/` project.
+See [Databricks CLI and bundles](databricks-cli.md#bundles).

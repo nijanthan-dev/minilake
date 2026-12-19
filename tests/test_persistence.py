@@ -113,7 +113,7 @@ def test_persist_state_survives_restart():
 
         # A cut result stays marked as cut.
         statement = client.statement_execution.get_statement(cut.statement_id)
-        assert statement.manifest.truncated and statement.result.data_array == [[0], [1]]
+        assert statement.manifest.truncated and statement.result.data_array == [["0"], ["1"]]
 
         # And it must be a REAL, still-queryable catalog after restart, not
         # just restored metadata - proves the catalog's DuckDB database was

@@ -33,6 +33,7 @@ SERVICE_REGISTRY = {
     "preview_sql": "minilake.services.preview_sql",
     "unity_catalog": "minilake.services.unity_catalog",
     "grants": "minilake.services.grants",
+    "uc_storage": "minilake.services.uc_storage",
     "workspace": "minilake.services.workspace",
     "clusters": "minilake.services.clusters",
     "cluster_policies": "minilake.services.cluster_policies",

@@ -66,7 +66,7 @@ def test_view_of_spark(lake):
     for field in ("view_definition", "view_dependencies", "properties"):
         assert found[field] == view[field]
     assert found["columns"][0]["type_json"] == view["columns"][0]["type_json"]
-    assert rows(lake, "SELECT * FROM lake.s.v") == [[2]]
+    assert rows(lake, "SELECT * FROM lake.s.v") == [["2"]]
     assert lake.post(f"{UC}/tables", json=view).status_code == 409
     assert lake.delete(f"{UC}/tables/lake.s.v").status_code == 200
     assert lake.get(f"{UC}/tables/lake.s.v").status_code == 404
@@ -85,7 +85,7 @@ def test_view_that_only_spark_can_read(lake):
 def test_view_of_minilake_sql_keeps_its_query_for_spark(lake):
     assert lake.sql("CREATE VIEW lake.s.one AS SELECT id AS n FROM lake.s.t WHERE id = 1").status_code == 200
     assert lake.sql("CREATE OR REPLACE VIEW two AS SELECT n FROM one", catalog="lake", schema="s").status_code == 200
-    assert rows(lake, "SELECT * FROM lake.s.two") == [[1]]
+    assert rows(lake, "SELECT * FROM lake.s.two") == [["1"]]
     one, two = (lake.get(f"{UC}/tables/lake.s.{name}").json() for name in ("one", "two"))
     assert (one["table_type"], one["view_definition"]) == ("VIEW", "SELECT id AS n FROM lake.s.t WHERE id = 1")
     assert [(c["name"], c["type_text"]) for c in two["columns"]] == [("n", "int")]
@@ -114,7 +114,7 @@ def test_create_view_if_not_exists_keeps_the_old_query(lake):
     for number in (1, 2):
         sql = f"CREATE VIEW IF NOT EXISTS lake.s.v AS SELECT {number} AS n"
         assert lake.sql(sql).status_code == 200
-    assert rows(lake, "SELECT * FROM lake.s.v") == [[1]]
+    assert rows(lake, "SELECT * FROM lake.s.v") == [["1"]]
     assert lake.get(f"{UC}/tables/lake.s.v").json()["view_definition"] == "SELECT 1 AS n"
 
 

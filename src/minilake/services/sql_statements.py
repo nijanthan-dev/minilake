@@ -153,6 +153,8 @@ def _format_value(val: Any) -> Any:
         return val
     if isinstance(val, bytes):
         return val.decode("utf-8", errors="replace")
+    if isinstance(val, (dict, list)):  # STRUCT, MAP, ARRAY
+        return json.dumps(val, default=_format_value, ensure_ascii=False)
     return str(val)
 
 
@@ -1477,13 +1479,17 @@ async def _execute_sql_real_typed(
     Uses UC connection (shared) instead of warehouse-specific connection,
     so that Unity Catalog tables are accessible to all warehouses.
     """
-    from minilake.services import unity_catalog
+    from minilake.services import uc_storage, unity_catalog
 
     original_sql = sql
     databricks_sql = sql if settings.sql_dialect == "databricks" else None
     sql = _debacktick_identifiers(sql)
     if not _sql_token_spans(sql):
         raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message="The statement is empty", status_code=400)
+
+    done = await uc_storage.run_sql(_sql_without_comments(original_sql))
+    if done is not None:
+        return done[0], ["STRING"] * len(done[0]), done[1], None, False
 
     create_external = _classify_create_external(sql)
     if create_external is not None:
@@ -1576,6 +1582,23 @@ async def _execute_sql_real_typed(
             )
 
 
+def _as_text(value: Any) -> Optional[str]:
+    """One value of a JSON_ARRAY result. Databricks sends text for every type, and its Go clients
+    (the CLI, Terraform) refuse a number."""
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, (bool, list, dict)):
+        return json.dumps(value)
+    return str(value)
+
+
+def _for_client(result: Optional[ResultData], request: Request) -> Optional[ResultData]:
+    """The result as this client wants it. MiniLake's own UI and MCP tools ask for numbers."""
+    if result is None or not result.data_array or request.headers.get("x-minilake-values") == "typed":
+        return result
+    return result.model_copy(update={"data_array": [[_as_text(value) for value in row] for row in result.data_array]})
+
+
 def _serialize_chunk(columns: List[str], rows: List[List[Any]], fmt: str) -> tuple[bytes, str]:
     """Serialize one chunk's rows to the requested wire format. Returns (bytes, content_type)."""
     if fmt == "CSV":
@@ -1596,7 +1619,8 @@ def _serialize_chunk(columns: List[str], rows: List[List[Any]], fmt: str) -> tup
         return sink.getvalue().to_pybytes(), "application/vnd.apache.arrow.stream"
 
     # JSON_ARRAY
-    return json.dumps(rows).encode("utf-8"), "application/json"
+    text = [[_as_text(value) for value in row] for row in rows]
+    return json.dumps(text).encode("utf-8"), "application/json"
 
 
 def _serialize_arrow_table(table: Any, offset: int, length: int) -> bytes:
@@ -1813,7 +1837,7 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> E
             statement_id=statement_id,
             status=StatementStatus(state=StatementState.SUCCEEDED),
             manifest=manifest,
-            result=result_data,
+            result=_for_client(result_data, request),
             created_at=now_ms,
             started_at=now_ms,
             ended_at=int(time.time() * 1000),
@@ -1837,7 +1861,7 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> E
 
 
 @router.get("/statements/{statement_id}", response_model=GetStatementResponse)
-async def get_statement(statement_id: str) -> GetStatementResponse:
+async def get_statement(statement_id: str, request: Request) -> GetStatementResponse:
     """Get statement status and result."""
     if statement_id not in _state["statements"]:
         raise DatabricksError(
@@ -1882,7 +1906,7 @@ async def get_statement(statement_id: str) -> GetStatementResponse:
             error=ServiceError(error_code=stmt.get("error_code"), message=error) if error else None,
         ),
         manifest=manifest,
-        result=result,
+        result=_for_client(result, request),
         created_at=stmt.get("created_at"),
         started_at=stmt.get("started_at"),
         ended_at=stmt.get("ended_at"),
@@ -1929,12 +1953,13 @@ async def get_result_chunk(statement_id: str, chunk_index: int, request: Request
         )
         return ResultData(external_links=[link], row_count=len(chunk_rows), truncated=stmt.get("truncated", False))
 
-    return ResultData(
+    result = ResultData(
         columns=_column_infos(columns, stmt.get("raw_column_types")),
         data_array=chunk_rows,
         row_count=len(chunk_rows),
         truncated=stmt.get("truncated", False),
     )
+    return _for_client(result, request) or result
 
 
 @router.get("/statements/{statement_id}/result/chunks/{chunk_index}/data")

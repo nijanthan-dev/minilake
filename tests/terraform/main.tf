@@ -97,3 +97,34 @@ resource "databricks_git_credential" "github" {
   git_username          = "tf-user"
   personal_access_token = "ghp_not_a_real_token"
 }
+
+resource "databricks_storage_credential" "lake" {
+  name = "tf-lake"
+  aws_iam_role {
+    role_arn = "arn:aws:iam::123456789012:role/tf-lake"
+  }
+  comment = "Managed by Terraform"
+}
+
+resource "databricks_external_location" "raw" {
+  name            = "tf-raw"
+  url             = "s3://tf-bucket/raw"
+  credential_name = databricks_storage_credential.lake.name
+  comment         = "Managed by Terraform"
+}
+
+resource "databricks_volume" "raw" {
+  name             = "raw"
+  catalog_name     = databricks_catalog.sandbox.name
+  schema_name      = databricks_schema.things.name
+  volume_type      = "EXTERNAL"
+  storage_location = "${databricks_external_location.raw.url}/files"
+}
+
+resource "databricks_grants" "raw" {
+  external_location = databricks_external_location.raw.id
+  grant {
+    principal  = databricks_group.engineers.display_name
+    privileges = ["READ_FILES"]
+  }
+}

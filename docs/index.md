@@ -19,7 +19,8 @@ know what you need, use the map below.
 |---|---|
 | [Web UI](ui.md) | The built-in SQL workspace at `/ui`: query editor, data catalog, saved queries, history |
 | [Databricks SDK](databricks-sdk.md) | Python `WorkspaceClient` against minilake: Unity Catalog, warehouses, SQL, jobs |
-| [Terraform & Asset Bundles](terraform.md) | The `databricks` provider, and `bundle deploy` / `bundle run` end to end |
+| [Databricks CLI & bundles](databricks-cli.md) | The official CLI against minilake, and `bundle deploy` / `bundle run` end to end |
+| [Terraform](terraform.md) | The `databricks` provider, for a workspace and for an account |
 | [Serverless compute](serverless.md) | Local serverless environments 4, 5 and 6: instances, jobs, tables, differences |
 | [Spark & Delta Lake](spark-and-delta.md) | EXTERNAL Delta tables, the write-with-Spark/read-with-SQL loop, `spark.table()` by name, JupyterLab |
 
@@ -31,7 +32,7 @@ It has its own section:
 | Page | What's in it |
 |---|---|
 | [MCP overview](mcp/index.md) | What it is, enabling it, registering with an agent, security |
-| [Tool reference](mcp/tools.md) | All 67 tools, grouped, with the four composites called out |
+| [Tool reference](mcp/tools.md) | All 72 tools, grouped, with the four composites called out |
 | [Resources & prompts](mcp/resources-and-prompts.md) | The context an agent should load before acting |
 | [Examples](mcp/examples.md) | Complete walkthroughs, from a seeded table to a real Spark job |
 | [Troubleshooting](mcp/troubleshooting.md) | The mistakes agents actually make here, and the errors they produce |

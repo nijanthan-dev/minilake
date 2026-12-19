@@ -8,6 +8,29 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
+## [1.12.2] - 2026-12-20
+
+### Added
+
+- **External locations and storage credentials.** The API, the CLI, the SDK, Terraform, bundles and SQL can create,
+  list, change and delete them. They are records: MiniLake does not connect to the cloud.
+- **Serverless in the MCP server.** Five new tools list and set up the environments, and create, list and delete
+  instances.
+- [A page for the Databricks CLI and bundles](docs/databricks-cli.md), and tests that run the official CLI.
+- A volume keeps the `storage_location` that you give it.
+
+### Changed
+
+- **The SQL API sends every value as text, as Databricks does**: `[["1", "Ana"]]` and not `[[1, "Ana"]]`. Clients
+  written in Go, such as `databricks experimental aitools tools query`, refused the numbers. If your code depends
+  on numbers, convert the values by the types in `manifest.schema`, or send the header `X-MiniLake-Values: typed`.
+- An `EXTERNAL` volume needs a `storage_location`, as in Databricks, and a `MANAGED` volume cannot have one.
+
+### Fixed
+
+- `databricks fs cp file dbfs:/tmp` works on a new server. Before, `/tmp` did not exist.
+- A `STRUCT`, `MAP` or `ARRAY` in a SQL result is JSON text. Before, it was the text of a Python value.
+
 ## [1.12.1] - 2026-12-20
 
 ### Added

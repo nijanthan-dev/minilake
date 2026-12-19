@@ -138,7 +138,7 @@ def test_names_that_differ_in_case_are_the_same_object(api, run_sql):
         assert len(api("GET", f"{UC}/functions", params=names).json()["functions"]) == 1
         assert api("PUT", "/api/2.0/fs/files/Volumes/case_cat/RAW/VOL/f", data=b"1").status_code == 204
         assert api("GET", "/api/2.0/fs/files/Volumes/Case_Cat/Raw/Vol/f").content == b"1"
-        assert run_sql("SELECT a FROM case_cat.raw.t1").json()["result"]["data_array"] == [[1]]
+        assert run_sql("SELECT a FROM case_cat.raw.t1").json()["result"]["data_array"] == [["1"]]
         assert api("DELETE", f"{UC}/tables/case_cat.raw.VIASQL").status_code == 200
         assert api("DELETE", f"{UC}/schemas/CASE_CAT.RAW", params={"force": "true"}).status_code == 200
         assert api("GET", f"{UC}/schemas/Case_Cat.Raw").status_code == 404

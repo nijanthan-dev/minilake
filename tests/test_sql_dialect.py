@@ -208,7 +208,7 @@ def test_statements_through_the_api(server):
     dialect, execute = server
     if dialect == "duckdb":
         # The default has not changed: an array index counts from 1, as in DuckDB.
-        assert execute("SELECT [10, 20][1] AS x") == [[10]]
+        assert execute("SELECT [10, 20][1] AS x") == [["10"]]
         assert "does not exist" in execute("SELECT date_format(DATE '2024-03-05', 'yyyy') AS x")
         return
 
@@ -228,17 +228,17 @@ def test_statements_through_the_api(server):
         "CREATE TABLE deep DEEP CLONE copy",
     ):
         assert isinstance(execute(sql), list), (sql, execute(sql))
-    assert execute("SELECT * FROM first_tags") == [[1, "x", "2024-03-06"]]
+    assert execute("SELECT * FROM first_tags") == [["1", "x", "2024-03-06"]]
     assert execute("SELECT id, k, v FROM events LATERAL VIEW OUTER explode(attrs) e AS k, v ORDER BY id") == [
-        [1, "k", 1],
-        [2, None, None],
+        ["1", "k", "1"],
+        ["2", None, None],
     ]
-    assert execute("SELECT `id`, n, b FROM deep ORDER BY id") == [[101, 9, None], [102, 0, None]]
-    assert execute("SELECT twice(4)") == [[8]]
+    assert execute("SELECT `id`, n, b FROM deep ORDER BY id") == [["101", "9", None], ["102", "0", None]]
+    assert execute("SELECT twice(4)") == [["8"]]
     assert [row[1] for row in execute("SHOW TABLES IN dev.raw")] == ["copy", "deep", "events", "first_tags"]
     # A statement that fails changes nothing, and the next statement runs.
     assert "DIVIDE_BY_ZERO" in execute("INSERT OVERWRITE copy SELECT id / 0, n, a, b FROM copy")
-    assert execute("SELECT count(*) FROM copy") == [[2]]
+    assert execute("SELECT count(*) FROM copy") == [["2"]]
     assert "does not exist" in execute("OPTIMIZE no_such_table")
 
 
@@ -258,7 +258,7 @@ def test_function_from_the_catalog_api_uses_the_dialect(server):
     assert response.status_code == 200, response.text
     # An index counts from 0 on Databricks, and from 1 on DuckDB.
     if dialect == "databricks":
-        assert execute("SELECT dev.raw.first_item(array(5, 6))") == [[5]]
+        assert execute("SELECT dev.raw.first_item(array(5, 6))") == [["5"]]
     else:
         assert execute("SELECT dev.raw.first_item([5, 6])") == [[None]]
 

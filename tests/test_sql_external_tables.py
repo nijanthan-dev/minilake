@@ -68,18 +68,18 @@ def lake(request, tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "statement, options, expected",
     [
-        ("SELECT id FROM LAKE.S.People ORDER BY id", {}, [[1], [2]]),
-        ("SELECT id FROM people ORDER BY id", {"catalog": "lake", "schema": "s"}, [[1], [2]]),
-        ("SELECT id FROM s.people ORDER BY id", {"catalog": "lake"}, [[1], [2]]),
-        ("SELECT id FROM People ORDER BY id", {"catalog": "LAKE", "schema": "S"}, [[1], [2]]),
+        ("SELECT id FROM LAKE.S.People ORDER BY id", {}, [["1"], ["2"]]),
+        ("SELECT id FROM people ORDER BY id", {"catalog": "lake", "schema": "s"}, [["1"], ["2"]]),
+        ("SELECT id FROM s.people ORDER BY id", {"catalog": "lake"}, [["1"], ["2"]]),
+        ("SELECT id FROM People ORDER BY id", {"catalog": "LAKE", "schema": "S"}, [["1"], ["2"]]),
         ("SELECT people.name FROM lake.s.people WHERE people.id = 2", {}, [["Bob"]]),
         (
             "SELECT people.id, p.name FROM lake.s.people JOIN lake.s.people AS p ON people.id = p.id ORDER BY 1",
             {},
-            [[1, "Alice"], [2, "Bob"]],
+            [["1", "Alice"], ["2", "Bob"]],
         ),
-        ("WITH people AS (SELECT 42 AS id) SELECT id FROM people", {"catalog": "lake", "schema": "s"}, [[42]]),
-        ("WITH people(id) AS (SELECT 42) SELECT people.id FROM people", {"catalog": "lake", "schema": "s"}, [[42]]),
+        ("WITH people AS (SELECT 42 AS id) SELECT id FROM people", {"catalog": "lake", "schema": "s"}, [["42"]]),
+        ("WITH people(id) AS (SELECT 42) SELECT people.id FROM people", {"catalog": "lake", "schema": "s"}, [["42"]]),
     ],
 )
 def test_select(lake, statement, options, expected):
@@ -109,8 +109,8 @@ def test_drop_removes_the_table_and_keeps_the_files(lake):
     ],
 )
 def test_insert(lake, statement, options):
-    assert lake.rows(statement, **options) == [[1]]
-    assert lake.rows("SELECT id, name FROM lake.s.people ORDER BY id")[-1] == [3, "Cy"]
+    assert lake.rows(statement, **options) == [["1"]]
+    assert lake.rows("SELECT id, name FROM lake.s.people ORDER BY id")[-1] == ["3", "Cy"]
 
 
 @pytest.mark.parametrize(
@@ -148,7 +148,7 @@ def test_update_and_delete_send_the_text_of_the_user_to_spark(lake, monkeypatch,
 
 def test_numbers_that_json_cannot_hold_are_text(lake):
     statement = "SELECT 9007199254740991, 9007199254740992, CAST('NaN' AS DOUBLE), CAST('-Infinity' AS DOUBLE)"
-    expected = [[9007199254740991, "9007199254740992", "NaN", "-Infinity"]]
+    expected = [["9007199254740991", "9007199254740992", "NaN", "-Infinity"]]
     assert lake.rows(statement) == expected
 
     link = lake.sql(statement, disposition="EXTERNAL_LINKS").json()["result"]["external_links"][0]["external_link"]
