@@ -90,6 +90,11 @@ async def update_identity_detail(
         raise invalid("workspace_identity_status is ACTIVE or INACTIVE")
     directory = account(WORKSPACE_ACCOUNT)
     kind, principal = identity.find_principal(directory, principal_id)
-    changed = principal | {"active": body["workspace_identity_status"] == "ACTIVE"}
-    scim.put_principal(directory["scim"], identity._PRINCIPALS[kind].resource, principal_id, changed)
+    if kind == "groups":
+        raise invalid("A group is always active.")
+    resource = identity._PRINCIPALS[kind].resource
+    model = scim.validated(
+        scim._config(resource)[0], principal | {"active": body["workspace_identity_status"] == "ACTIVE"}
+    )
+    scim.put_principal(directory["scim"], resource, principal_id, model)
     return await get_identity_detail(principal_id)

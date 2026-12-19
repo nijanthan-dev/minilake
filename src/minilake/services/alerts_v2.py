@@ -110,6 +110,14 @@ def has(alert_id: str) -> bool:
     return _alerts.has(alert_id)
 
 
+def id_for_path(path: str) -> str:
+    """The alert whose workspace file has this path."""
+    for alert in _alerts.all(lifecycle_state="ACTIVE"):
+        if path == f"{(alert.get('parent_path') or '').rstrip('/')}/{alert['display_name']}.dbalert.json":
+            return alert["id"]
+    raise not_found(f"Alert '{path}' does not exist.")
+
+
 def _aggregated(values: List[Any], aggregation: Optional[str]) -> Any:
     """The value to compare: the first row, or an aggregate of all rows without the NULLs."""
     if not aggregation:

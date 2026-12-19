@@ -29,6 +29,7 @@ class RunResultState(str, Enum):
     CANCELED = "CANCELED"
     UPSTREAM_FAILED = "UPSTREAM_FAILED"
     SUCCESS_WITH_FAILURES = "SUCCESS_WITH_FAILURES"
+    EXCLUDED = "EXCLUDED"
 
 
 class RunIf(str, Enum):
@@ -181,15 +182,21 @@ class Library(BaseModel):
 
 
 class Task(BaseModel):
-    """A single task in a job. notebook_task/spark_python_task/sql_task(file), and
-    python_wheel_task with an environment, execute for real; other task types are
-    accepted but SKIPPED at run time (see FEATURES.md)."""
+    """A single task in a job. The task types below execute for real (python_wheel_task
+    needs an environment); other task types are accepted but SKIPPED at run time
+    (see FEATURES.md)."""
 
     task_key: str
     notebook_task: Optional[NotebookTask] = None
     spark_python_task: Optional[SparkPythonTask] = None
     sql_task: Optional[SqlTask] = None
     python_wheel_task: Optional[PythonWheelTask] = None
+    # These stay plain dicts: `services/job_flow.py` reads them, and they come back unchanged.
+    condition_task: Optional[Dict[str, Any]] = None
+    for_each_task: Optional[Dict[str, Any]] = None
+    run_job_task: Optional[Dict[str, Any]] = None
+    alert_task: Optional[Dict[str, Any]] = None
+    dashboard_task: Optional[Dict[str, Any]] = None
     environment_key: Optional[str] = None
     libraries: Optional[List[Library]] = None
     depends_on: Optional[List[TaskDependency]] = None
@@ -219,6 +226,7 @@ _TASK_TYPE_FIELDS = (
     "spark_jar_task",
     "spark_submit_task",
     "python_wheel_task",
+    "run_job_task",
     "pipeline_task",
     "dbt_task",
 )
@@ -305,6 +313,7 @@ class RunNowRequest(BaseModel):
     sql_params: Optional[Dict[str, str]] = None
     job_parameters: Optional[Dict[str, str]] = None
     idempotency_token: Optional[str] = Field(default=None, max_length=64)
+    only: Optional[List[str]] = None
 
     class Config:
         extra = "allow"
@@ -313,6 +322,24 @@ class RunNowRequest(BaseModel):
 class RunNowResponse(BaseModel):
     run_id: int
     number_in_job: Optional[int] = 1
+
+
+class RepairRunRequest(BaseModel):
+    """Request body for POST /jobs/runs/repair. The parameter fields are those of run-now."""
+
+    run_id: int
+    latest_repair_id: Optional[int] = None
+    rerun_tasks: Optional[List[str]] = None
+    rerun_all_failed_tasks: bool = False
+    rerun_dependent_tasks: bool = False
+
+    class Config:
+        extra = "allow"
+
+
+class CancelAllRunsRequest(BaseModel):
+    job_id: Optional[int] = None
+    all_queued_runs: bool = False
 
 
 class SubmitRunRequest(BaseModel):
@@ -354,6 +381,8 @@ class RunTaskInfo(BaseModel):
     spark_python_task: Optional[SparkPythonTask] = None
     sql_task: Optional[SqlTask] = None
     python_wheel_task: Optional[PythonWheelTask] = None
+    condition_task: Optional[Dict[str, Any]] = None
+    attempt_number: Optional[int] = None
     start_time: Optional[int] = None
     end_time: Optional[int] = None
 
