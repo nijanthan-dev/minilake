@@ -100,18 +100,14 @@ def path_errors() -> Iterator[None]:
         yield
     except (FileExistsError, NotADirectoryError, IsADirectoryError) as e:
         raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message="The path, or a parent of it, already exists as an object of another type",
-            status_code=400,
+            "RESOURCE_ALREADY_EXISTS", "The path, or a parent of it, already exists as an object of another type"
         ) from e
     except ValueError as e:  # a null character
-        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message="Invalid path", status_code=400) from e
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "Invalid path") from e
     except OSError as e:
         if e.errno != errno.ENAMETOOLONG:
             raise
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE", message="The path is too long", status_code=400
-        ) from e
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "The path is too long") from e
 
 
 def reject_volume_root(target: Path) -> None:
@@ -119,9 +115,8 @@ def reject_volume_root(target: Path) -> None:
     volumes_root = (settings.data_dir / "volumes").resolve()
     if target.is_relative_to(volumes_root) and len(target.relative_to(volumes_root).parts) <= 3:
         raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="The root folder of a volume cannot be moved or deleted. Delete the volume instead",
-            status_code=400,
+            "INVALID_PARAMETER_VALUE",
+            "The root folder of a volume cannot be moved or deleted. Delete the volume instead",
         )
 
 
@@ -143,7 +138,7 @@ def resolve_volume_path(path: str) -> Path | None:
         suffix = suffix[:-1]
     parts = suffix.split("/")
     if len(parts) < 3 or any(part in {"", ".", ".."} for part in parts[:3]):
-        raise DatabricksError(error_code="INVALID_REQUEST", message="Invalid volume path", status_code=400)
+        raise DatabricksError("INVALID_REQUEST", "Invalid volume path")
 
     from minilake.services import unity_catalog
 
@@ -158,18 +153,14 @@ def resolve_volume_path(path: str) -> Path | None:
     for part in (catalog_name, schema_name, volume_name):
         current = current / part
         if current.is_symlink():
-            raise DatabricksError(error_code="INVALID_REQUEST", message="Invalid volume path", status_code=400)
+            raise DatabricksError("INVALID_REQUEST", "Invalid volume path")
 
     volume_root = volume_root.resolve()
     if volumes_root not in volume_root.parents or not volume_root.is_dir():
         full_name = f"{catalog_name}.{schema_name}.{volume_name}"
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Volume '{full_name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Volume '{full_name}' not found")
 
     target = volume_root.joinpath(*parts[3:]).resolve()
     if target != volume_root and volume_root not in target.parents:
-        raise DatabricksError(error_code="INVALID_REQUEST", message="Invalid path", status_code=400)
+        raise DatabricksError("INVALID_REQUEST", "Invalid path")
     return target

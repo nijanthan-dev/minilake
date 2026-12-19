@@ -85,11 +85,7 @@ def scan_sql(table: Dict[str, Any], *, allow_empty: bool = True) -> str:
     partitions = _partition_names(root)
     if not partitions and not any(path.is_file() for path in _visible(root)):
         if not allow_empty or not columns:
-            raise DatabricksError(
-                error_code="INVALID_REQUEST",
-                message=f"There are no Parquet files in '{table['storage_location']}' yet",
-                status_code=400,
-            )
+            raise DatabricksError("INVALID_REQUEST", f"There are no Parquet files in '{table['storage_location']}' yet")
         return f"({declared_only})"
 
     # A pattern, not a list of files: a view must see the files that arrive after it.
@@ -119,11 +115,7 @@ def parquet_insert_dir(table: Dict[str, Any]) -> Path:
     else:
         ensure_writable_dir(root)
         return root
-    raise DatabricksError(
-        error_code="NOT_IMPLEMENTED",
-        message=f"minilake cannot INSERT into this Parquet table: {reason}",
-        status_code=501,
-    )
+    raise DatabricksError("NOT_IMPLEMENTED", f"minilake cannot INSERT into this Parquet table: {reason}")
 
 
 def write_parquet(conn, folder: Path, select: str) -> int:
@@ -145,9 +137,8 @@ def _parquet_root(table: Dict[str, Any]) -> Path:
     path = local_path(table["storage_location"])
     if path is None:
         raise DatabricksError(
-            error_code="NOT_IMPLEMENTED",
-            message=f"minilake reads Parquet tables only from local folders, not from '{table['storage_location']}'",
-            status_code=501,
+            "NOT_IMPLEMENTED",
+            f"minilake reads Parquet tables only from local folders, not from '{table['storage_location']}'",
         )
     return path.absolute()
 

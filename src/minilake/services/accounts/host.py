@@ -52,8 +52,6 @@ async def get_host_metadata(request: Request) -> HostMetadata:
     """
     if not _is_account_host(request.headers.get("host", "")):
         raise DatabricksError(
-            error_code="NOT_IMPLEMENTED",
-            message="minilake describes only account hosts here. See MINILAKE_ACCOUNT_HOSTS.",
-            status_code=501,
+            "NOT_IMPLEMENTED", "minilake describes only account hosts here. See MINILAKE_ACCOUNT_HOSTS."
         )
     return HostMetadata(host_type="account", cloud="AWS")

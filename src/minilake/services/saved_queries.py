@@ -63,11 +63,7 @@ def _to_query(stored: Dict[str, Any]) -> Query:
 def _get_or_404(query_id: str) -> Dict[str, Any]:
     stored = _state["queries"].get(query_id)
     if stored is None:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Query '{query_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Query '{query_id}' not found")
     return stored
 
 
@@ -102,17 +98,8 @@ def resolve_query_for_execution(query_id: str) -> tuple[str, Optional[str], Opti
     stored = _get_or_404(query_id)
     query_text = (stored.get("query_text") or "").strip()
     if not query_text:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Query '{query_id}' has no query_text to run",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Query '{query_id}' has no query_text to run")
     return query_text, stored.get("catalog"), stored.get("schema")
-
-
-def resolve_query_text(query_id: str) -> str:
-    """Return a saved query's SQL text, for callers that do not need its context."""
-    return resolve_query_for_execution(query_id)[0]
 
 
 @router.post("/queries", response_model=Query)
@@ -125,12 +112,9 @@ async def create_query(req: CreateQueryRequest) -> Query:
         display_name = _resolve_display_name(display_name)
     elif _display_name_taken(display_name):
         raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=(
-                f"Query with display name '{display_name}' already exists. "
-                "Set auto_resolve_display_name to resolve the conflict automatically."
-            ),
-            status_code=400,
+            "RESOURCE_ALREADY_EXISTS",
+            f"Query with display name '{display_name}' already exists. "
+            "Set auto_resolve_display_name to resolve the conflict automatically.",
         )
 
     query_id = str(uuid.uuid4())
@@ -167,20 +151,12 @@ async def list_queries(
 
     limit = page_size if page_size is not None else 100
     if limit < 1 or limit > 1000:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="page_size must be between 1 and 1000",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "page_size must be between 1 and 1000")
 
     try:
         offset = int(page_token) if page_token else 0
     except ValueError:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Invalid page_token '{page_token}'",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Invalid page_token '{page_token}'")
 
     page = entries[offset : offset + limit]
     has_next = offset + limit < len(entries)
@@ -215,20 +191,12 @@ async def update_query(
 
     mask = req.update_mask or update_mask
     if not mask:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="update_mask is required",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "update_mask is required")
 
     fields = [f.strip() for f in mask.split(",") if f.strip()]
     unknown = [f for f in fields if f not in _UPDATABLE_FIELDS and f != "*"]
     if unknown:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Unknown update_mask field(s): {', '.join(unknown)}",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Unknown update_mask field(s): {', '.join(unknown)}")
 
     updates = {f: payload[f] for f in (_UPDATABLE_FIELDS if "*" in fields else fields) if f in payload}
 
@@ -237,11 +205,7 @@ async def update_query(
         if req.auto_resolve_display_name:
             updates["display_name"] = _resolve_display_name(display_name, exclude_id=query_id)
         elif _display_name_taken(display_name, exclude_id=query_id):
-            raise DatabricksError(
-                error_code="RESOURCE_ALREADY_EXISTS",
-                message=f"Query with display name '{display_name}' already exists",
-                status_code=400,
-            )
+            raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Query with display name '{display_name}' already exists")
 
     try:
         _to_query({**stored, **updates})
@@ -262,27 +226,3 @@ async def delete_query(query_id: str) -> dict:
     del _state["queries"][query_id]
     logger.info(f"Deleted saved query: {query_id}")
     return {}
-
-
-# ============================================================================
-# State Management
-# ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    """Restore state from snapshot."""
-    global _state
-    _state.update(data)
-
-
-async def reset() -> None:
-    """Reset saved queries state."""
-    global _state
-    _state = {
-        "queries": {},
-    }

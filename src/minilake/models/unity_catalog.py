@@ -1,25 +1,10 @@
 """Unity Catalog Pydantic models."""
 
-from enum import Enum
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
 from minilake.errors import DatabricksError
-
-
-class TableType(str, Enum):
-    """Table type enumeration."""
-
-    MANAGED = "MANAGED"
-    EXTERNAL = "EXTERNAL"
-
-
-class VolumeType(str, Enum):
-    """Volume type enumeration."""
-
-    MANAGED = "MANAGED"
-    EXTERNAL = "EXTERNAL"
 
 
 class CatalogInfo(BaseModel):
@@ -85,11 +70,7 @@ class ColumnInfo(BaseModel):
             if self.type_name.upper() == "DECIMAL" and self.type_precision is not None:
                 return f"DECIMAL({self.type_precision},{self.type_scale or 0})"
             return self.type_name
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"Column '{self.name}' needs either type_text or type_name",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_REQUEST", f"Column '{self.name}' needs either type_text or type_name")
 
 
 class TableInfo(BaseModel):

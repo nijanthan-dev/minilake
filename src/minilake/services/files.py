@@ -8,7 +8,7 @@ raw bytes directly in the HTTP body.
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Optional
 
 from fastapi import APIRouter, Query, Request, Response
 
@@ -46,7 +46,7 @@ def _resolve(path: str) -> Path:
     root = _files_root()
     resolved = (root / normalized.lstrip("/")).resolve()
     if resolved != root and root not in resolved.parents:
-        raise DatabricksError(error_code="INVALID_REQUEST", message="Invalid path", status_code=400)
+        raise DatabricksError("INVALID_REQUEST", "Invalid path")
     return resolved
 
 
@@ -63,9 +63,7 @@ async def upload_file(file_path: str, request: Request, overwrite: Optional[bool
     normalized = _normalize("/" + file_path)
     target = _resolve(normalized)
     if target.is_dir() or (target.exists() and not overwrite):
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS", message=f"Path '{normalized}' already exists", status_code=400
-        )
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Path '{normalized}' already exists")
     with path_errors():
         # Spark runs as another user and can replace the file, as on Databricks.
         ensure_writable_dir(target.parent)
@@ -80,9 +78,7 @@ async def download_file(file_path: str) -> Response:
     normalized = _normalize("/" + file_path)
     target = _resolve(normalized)
     if not target.exists() or target.is_dir():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{normalized}' not found", status_code=404
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
     content = target.read_bytes()
     return Response(
         content=content,
@@ -100,9 +96,7 @@ async def get_file_metadata(file_path: str) -> Response:
     normalized = _normalize("/" + file_path)
     target = _resolve(normalized)
     if not target.exists() or target.is_dir():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{normalized}' not found", status_code=404
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
     return Response(
         status_code=200,
         headers={
@@ -119,9 +113,7 @@ async def delete_file(file_path: str) -> Response:
     normalized = _normalize("/" + file_path)
     target = _resolve(normalized)
     if not target.exists() or target.is_dir():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{normalized}' not found", status_code=404
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
     target.unlink()
     return Response(status_code=204)
 
@@ -141,9 +133,7 @@ async def get_directory_metadata(directory_path: str) -> Response:
     normalized = _normalize("/" + directory_path)
     target = _resolve(normalized)
     if not target.exists() or not target.is_dir():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{normalized}' not found", status_code=404
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
     return Response(status_code=200)
 
 
@@ -153,14 +143,10 @@ async def delete_directory(directory_path: str) -> Response:
     normalized = _normalize("/" + directory_path)
     target = _resolve(normalized)
     if not target.exists() or not target.is_dir():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{normalized}' not found", status_code=404
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
     reject_volume_root(target)
     if any(target.iterdir()):
-        raise DatabricksError(
-            error_code="INVALID_REQUEST", message=f"Directory '{normalized}' is not empty", status_code=400
-        )
+        raise DatabricksError("INVALID_REQUEST", f"Directory '{normalized}' is not empty")
     target.rmdir()
     return Response(status_code=204)
 
@@ -171,9 +157,7 @@ async def list_directory_contents(directory_path: str) -> dict:
     normalized = _normalize("/" + directory_path)
     target = _resolve(normalized)
     if not target.exists() or not target.is_dir():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{normalized}' not found", status_code=404
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
 
     contents = []
     for child in sorted(target.iterdir()):
@@ -191,21 +175,3 @@ async def list_directory_contents(directory_path: str) -> dict:
             }
         )
     return {"contents": contents}
-
-
-# ============================================================================
-# State Management
-# ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    return {}
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    pass
-
-
-def reset() -> None:
-    """No-op: Files API shares DBFS's on-disk root, which dbfs.reset() clears."""
-    pass

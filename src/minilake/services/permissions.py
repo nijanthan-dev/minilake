@@ -108,22 +108,3 @@ async def get_permission_levels(object_type: str, object_id: str) -> GetPermissi
     """Generic permission-level catalog (not per-object-type accurate: a
     documented simplification for this local-dev-only stub)."""
     return GetPermissionLevelsResponse(permission_levels=_GENERIC_PERMISSION_LEVELS)
-
-
-# ============================================================================
-# State Management
-# ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    return _state.copy()
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    global _state
-    _state.update(data)
-
-
-async def reset() -> None:
-    global _state
-    _state = {"permissions": {}}

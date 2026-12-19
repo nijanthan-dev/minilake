@@ -410,16 +410,6 @@ async def run_sql(sql: str) -> Optional[Tuple[List[str], List[List[Any]]]]:
 # ------------------------------------------------------------------------------------ state
 
 
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    """Restore state from snapshot."""
-    _state.update(data)
-
-
 async def reset() -> None:
     """Forget every credential and location."""
     for store in _state.values():

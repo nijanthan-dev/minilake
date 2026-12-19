@@ -50,11 +50,7 @@ async def create_token(req: CreateTokenRequest) -> CreateTokenResponse:
     """Create a personal access token."""
     lifetime = req.lifetime_seconds
     if lifetime is not None and lifetime != _NO_EXPIRY and lifetime <= 0:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="lifetime_seconds must be positive, or -1 for no expiry",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "lifetime_seconds must be positive, or -1 for no expiry")
 
     token_id = str(uuid.uuid4())
     now_ms = int(time.time() * 1000)
@@ -88,33 +84,7 @@ async def list_tokens() -> ListTokensResponse:
 async def revoke_token(req: RevokeTokenRequest) -> dict:
     """Revoke a token."""
     if req.token_id not in _state["tokens"]:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Token '{req.token_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Token '{req.token_id}' not found")
     del _state["tokens"][req.token_id]
     logger.info(f"Revoked token: {req.token_id}")
     return {}
-
-
-# ============================================================================
-# State Management
-# ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    """Restore state from snapshot."""
-    global _state
-    _state.update(data)
-
-
-async def reset() -> None:
-    """Reset token state."""
-    global _state
-    _state = {"tokens": {}}

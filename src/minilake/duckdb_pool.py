@@ -196,11 +196,6 @@ class DuckDBPool:
 
         return self._warehouse_connections[warehouse_id]
 
-    async def get_warehouse_lock(self, warehouse_id: str) -> asyncio.Lock:
-        """Get the lock protecting a warehouse connection."""
-        await self.get_warehouse_connection(warehouse_id)  # Ensure lock is created
-        return self._warehouse_locks[warehouse_id]
-
     async def close_warehouse(self, warehouse_id: str) -> None:
         """Close a warehouse connection."""
         async with self._warehouse_dict_lock:
@@ -209,12 +204,6 @@ class DuckDBPool:
                 del self._warehouse_connections[warehouse_id]
                 del self._warehouse_locks[warehouse_id]
                 logger.info(f"Closed DuckDB connection for warehouse {warehouse_id}")
-
-    async def reset_warehouse(self, warehouse_id: str) -> None:
-        """Reset (recreate) a warehouse connection, clearing its data."""
-        await self.close_warehouse(warehouse_id)
-        # The next get_warehouse_connection call will create a fresh one
-        logger.info(f"Reset warehouse {warehouse_id}")
 
     async def close_all(self) -> None:
         """Close all connections."""

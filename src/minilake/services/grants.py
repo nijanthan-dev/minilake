@@ -90,9 +90,7 @@ def _validate(securable_type: str, full_name: str) -> str:
     parts = full_name.split(".")
     if len(parts) != expected:
         raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=(f"A {securable} is addressed by a {expected}-part name; got '{full_name}'"),
-            status_code=400,
+            "INVALID_PARAMETER_VALUE", f"A {securable} is addressed by a {expected}-part name; got '{full_name}'"
         )
     return securable
 
@@ -164,11 +162,7 @@ async def update_permissions(
     """Apply add/remove deltas for one or more principals."""
     securable = _validate(securable_type, full_name)
     if not all(change.principal for change in req.changes or []):
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="Each change requires a principal",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "Each change requires a principal")
     key = _key(securable, full_name)
     stored = _state["grants"].setdefault(key, {})
 
@@ -269,9 +263,3 @@ def restore_state(data: Dict[str, Any]) -> None:
         securable, _, name = flat.partition("\t")
         restored[(securable, name or None)] = assignments
     _state = {"grants": restored}
-
-
-async def reset() -> None:
-    """Reset grant state."""
-    global _state
-    _state = {"grants": {}}

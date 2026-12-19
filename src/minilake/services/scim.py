@@ -126,11 +126,7 @@ def get_principal(store: Directory, resource: str, resource_id: str) -> Dict[str
     stored = store[resource].get(resource_id)
     if stored is None:
         _model, _schema, _unique, label = _config(resource)
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"{label} with ID {resource_id} is not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"{label} with ID {resource_id} is not found")
     return stored
 
 
@@ -149,8 +145,8 @@ def _unique_check(store: Directory, resource: str, value: Optional[str], exclude
         same = other.lower() == value.lower() if unique_attr == "userName" else other == value
         if same and stored.get("id") != exclude_id:
             raise DatabricksError(
-                error_code="RESOURCE_ALREADY_EXISTS",
-                message=f"{label} with {_UNIQUE_LABELS[unique_attr]} {value} already exists.",
+                "RESOURCE_ALREADY_EXISTS",
+                f"{label} with {_UNIQUE_LABELS[unique_attr]} {value} already exists.",
                 status_code=409,
             )
 
@@ -215,11 +211,8 @@ def matches_filter(stored: Dict[str, Any], scim_filter: Optional[str]) -> bool:
     match = _FILTER_RE.match(scim_filter)
     if not match:
         raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=(
-                f'Unsupported SCIM filter: {scim_filter!r}. minilake supports `attribute eq "value"` (also co, sw).'
-            ),
-            status_code=400,
+            "INVALID_PARAMETER_VALUE",
+            f'Unsupported SCIM filter: {scim_filter!r}. minilake supports `attribute eq "value"` (also co, sw).',
         )
     op = match["op"].lower()
     value = next(v for v in (match["double"], match["single"], match["bare"]) if v is not None).strip().lower()
@@ -285,22 +278,14 @@ def _apply_patch(stored: Dict[str, Any], req: PatchRequest, model: Any) -> Dict[
     candidate = deepcopy(stored)
     operations = req.operations or []
     if not operations:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="PATCH body must contain at least one operation",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "PATCH body must contain at least one operation")
 
     for operation in operations:
         op = (operation.op or "").lower()
         value = operation.value
 
         if op not in {"add", "remove", "replace"}:
-            raise DatabricksError(
-                error_code="INVALID_PARAMETER_VALUE",
-                message=f"Unsupported PATCH op '{operation.op}'",
-                status_code=400,
-            )
+            raise DatabricksError("INVALID_PARAMETER_VALUE", f"Unsupported PATCH op '{operation.op}'")
 
         if operation.path is not None:
             _patch_path(candidate, model, op, operation.path, value)
@@ -308,9 +293,7 @@ def _apply_patch(stored: Dict[str, Any], req: PatchRequest, model: Any) -> Dict[
 
         if not isinstance(value, dict):
             raise DatabricksError(
-                error_code="INVALID_PARAMETER_VALUE",
-                message="A PATCH operation without a path must carry an object value",
-                status_code=400,
+                "INVALID_PARAMETER_VALUE", "A PATCH operation without a path must carry an object value"
             )
         for path, item in value.items():
             _patch_path(candidate, model, op, path, item)
@@ -362,9 +345,7 @@ def _patch_path(candidate: Dict[str, Any], model: Any, op: str, path: str, value
 
 def _invalid_path(path: str) -> DatabricksError:
     return DatabricksError(
-        error_code="INVALID_PARAMETER_VALUE",
-        message=f"The PATCH path {path!r} is not supported, or it names nothing in this resource",
-        status_code=400,
+        "INVALID_PARAMETER_VALUE", f"The PATCH path {path!r} is not supported, or it names nothing in this resource"
     )
 
 
@@ -398,9 +379,7 @@ def validated(model: Any, record: Dict[str, Any]) -> Any:
     except ValidationError as error:
         wrong = {str(e["loc"][0]) for e in error.errors()}
         raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"These fields are required, or have a wrong value: {', '.join(sorted(wrong))}.",
-            status_code=400,
+            "INVALID_PARAMETER_VALUE", f"These fields are required, or have a wrong value: {', '.join(sorted(wrong))}."
         ) from None
 
 
@@ -418,11 +397,7 @@ def _single_value(attr: str, value: Any) -> Any:
     if isinstance(value, str) and value.lower() in {"true", "false"}:
         value = value.lower() == "true"
     if not isinstance(value, bool):
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="active must be true or false",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "active must be true or false")
     return value
 
 
@@ -512,9 +487,7 @@ def create_principal(store: Directory, resource: str, model: Any) -> Dict[str, A
         payload.setdefault("applicationId", str(uuid.uuid4()))
     unique_attr = _config(resource)[2]
     if not payload.get(unique_attr):
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE", message=f"{unique_attr} is required", status_code=400
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"{unique_attr} is required")
     return _store(store, resource, payload)
 
 
@@ -554,9 +527,7 @@ def _replace(store: Directory, resource: str, resource_id: str, model: Any) -> D
 def delete_principal(store: Directory, resource: str, resource_id: str) -> dict:
     get_principal(store, resource, resource_id)
     if resource_id == identity.USER_ID:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE", message="The current user cannot be deleted", status_code=400
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "The current user cannot be deleted")
     del store[resource][resource_id]
     for group in store["Groups"].values():
         # A snapshot of an earlier version can have members that are not a list of objects.
@@ -570,11 +541,6 @@ def delete_principal(store: Directory, resource: str, resource_id: str) -> dict:
 # ============================================================================
 # State Management
 # ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
 
 
 def restore_state(data: Dict[str, Any]) -> None:

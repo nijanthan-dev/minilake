@@ -178,7 +178,7 @@ def _validate_tasks(tasks: List[Task], environments: Optional[List[Dict[str, Any
     except serverless.ServerlessError as e:
         error = error or str(e)
     if error:
-        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=error, status_code=400)
+        raise DatabricksError("INVALID_PARAMETER_VALUE", error)
 
 
 # The arrays that `jobs/update` merges, with the field that identifies an entry.
@@ -201,11 +201,11 @@ def _page(
     """
     if limit is not None and not 1 <= limit <= max_limit:
         message = f"limit must be between 1 and {max_limit}"
-        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=message, status_code=400)
+        raise DatabricksError("INVALID_PARAMETER_VALUE", message)
     if page_token:
         if not page_token.isdecimal():
             message = f"Invalid page_token '{page_token}'"
-            raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=message, status_code=400)
+            raise DatabricksError("INVALID_PARAMETER_VALUE", message)
         offset = int(page_token)
         limit = limit or 20
     if limit is None:
@@ -244,11 +244,7 @@ async def create_job(req: CreateJobRequest) -> CreateJobResponse:
 async def get_job(job_id: int = Query(...)) -> JobInfo:
     """Get a job by ID."""
     if job_id not in _state["jobs"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Job {job_id} not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Job {job_id} not found")
     return JobInfo(**_state["jobs"][job_id])
 
 
@@ -278,11 +274,7 @@ async def list_jobs(
 async def update_job(req: UpdateJobRequest) -> dict:
     """Partially update a job's settings."""
     if req.job_id not in _state["jobs"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Job {req.job_id} not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Job {req.job_id} not found")
     job = _state["jobs"][req.job_id]
     new_settings = dict(job["settings"])
     if req.new_settings is not None:
@@ -311,11 +303,7 @@ async def update_job(req: UpdateJobRequest) -> dict:
 async def reset_job(req: ResetJobRequest) -> dict:
     """Replace a job's settings entirely."""
     if req.job_id not in _state["jobs"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Job {req.job_id} not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Job {req.job_id} not found")
     new_settings = req.new_settings.model_dump(exclude_none=True)
     _validate_tasks(_tasks_from_settings(new_settings), new_settings.get("environments"))
     _state["jobs"][req.job_id]["settings"] = new_settings
@@ -326,11 +314,7 @@ async def reset_job(req: ResetJobRequest) -> dict:
 async def delete_job(req: DeleteJobRequest) -> dict:
     """Delete a job."""
     if req.job_id not in _state["jobs"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Job {req.job_id} not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Job {req.job_id} not found")
     del _state["jobs"][req.job_id]
     return {}
 
@@ -361,19 +345,13 @@ def _read_sql_task_file(sql_path, display_path: str) -> str:
     """Read workspace SQL and report file and decoding failures."""
     try:
         if not sql_path.is_file():
-            raise DatabricksError(
-                error_code="INVALID_PARAMETER_VALUE",
-                message=f"Workspace SQL path '{display_path}' is not a file",
-                status_code=400,
-            )
+            raise DatabricksError("INVALID_PARAMETER_VALUE", f"Workspace SQL path '{display_path}' is not a file")
         return sql_path.read_text(encoding="utf-8")
     except DatabricksError:
         raise
     except (OSError, UnicodeError) as e:
         raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Unable to read workspace SQL file '{display_path}': {e}",
-            status_code=400,
+            "INVALID_PARAMETER_VALUE", f"Unable to read workspace SQL file '{display_path}': {e}"
         ) from e
 
 
@@ -393,11 +371,7 @@ def _resolve_sql_task(sql_task: SqlTask) -> tuple[str, Optional[str], Optional[s
         except DatabricksError:
             sql_path = None
         if sql_path is None or not sql_path.exists():
-            raise DatabricksError(
-                error_code="RESOURCE_DOES_NOT_EXIST",
-                message=f"Workspace file '{sql_task.file.path}' not found",
-                status_code=404,
-            )
+            raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Workspace file '{sql_task.file.path}' not found")
         return _read_sql_task_file(sql_path, sql_task.file.path), None, None
 
     if sql_task.query is not None:
@@ -407,18 +381,10 @@ def _resolve_sql_task(sql_task: SqlTask) -> tuple[str, Optional[str], Optional[s
         alert = alerts.get_alert_or_404(sql_task.alert.alert_id)
         query_id = (alert.get("query_id") or "").strip()
         if not query_id:
-            raise DatabricksError(
-                error_code="INVALID_PARAMETER_VALUE",
-                message=f"Alert '{sql_task.alert.alert_id}' has no query_id",
-                status_code=400,
-            )
+            raise DatabricksError("INVALID_PARAMETER_VALUE", f"Alert '{sql_task.alert.alert_id}' has no query_id")
         return saved_queries.resolve_query_for_execution(query_id)
 
-    raise DatabricksError(
-        error_code="INVALID_PARAMETER_VALUE",
-        message="sql_task must name one of: file, query, alert",
-        status_code=400,
-    )
+    raise DatabricksError("INVALID_PARAMETER_VALUE", "sql_task must name one of: file, query, alert")
 
 
 async def _execute_sql_task(task: Task, task_run_id: int, now_ms: int) -> RunTaskInfo:
@@ -611,7 +577,7 @@ def _with_task_values(parameter: str, values: Dict[str, Dict[str, Any]]) -> str:
         task, name = match.groups()
         if name not in values.get(task, {}):
             message = f"The task '{task}' did not set the value '{name}', which '{match.group(0)}' needs"
-            raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=message, status_code=400)
+            raise DatabricksError("INVALID_PARAMETER_VALUE", message)
         found = values[task][name]
         return found if isinstance(found, str) else json.dumps(found)
 
@@ -997,11 +963,7 @@ def _run_for_token(tokens: Dict[str, int], token: str) -> Optional[int]:
     """The run that this idempotency token started, or None. An error if that run was deleted."""
     run_id = tokens.get(token)
     if run_id is not None and run_id not in _state["runs"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Run {run_id} for idempotency token was deleted",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Run {run_id} for idempotency token was deleted")
     return run_id
 
 
@@ -1016,11 +978,7 @@ async def run_now(req: RunNowRequest) -> RunNowResponse:
             return RunNowResponse(run_id=existing_run_id, number_in_job=existing_run_id)
 
     if req.job_id not in _state["jobs"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Job {req.job_id} not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Job {req.job_id} not found")
 
     settings = _state["jobs"][req.job_id]["settings"]
     _validate_tasks(_tasks_from_settings(settings), settings.get("environments"))
@@ -1056,11 +1014,7 @@ async def submit_run(req: SubmitRunRequest) -> SubmitRunResponse:
     comes from.
     """
     if not req.tasks:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="tasks is required and must not be empty",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "tasks is required and must not be empty")
 
     token = req.idempotency_token
     if token:
@@ -1101,11 +1055,7 @@ async def submit_run(req: SubmitRunRequest) -> SubmitRunResponse:
 async def get_run(request: Request, run_id: int = Query(...)) -> RunInfo:
     """Get a run's current status and task results."""
     if run_id not in _state["runs"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Run {run_id} not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Run {run_id} not found")
     run = _state["runs"][run_id]
     return RunInfo(
         run_id=run["run_id"],
@@ -1133,11 +1083,7 @@ async def list_runs(
 ) -> ListRunsResponse:
     """List runs, latest start first, optionally filtered by job, activity and start time."""
     if active_only and completed_only:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="active_only and completed_only cannot both be true",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "active_only and completed_only cannot both be true")
     runs = []
     for run in sorted(_state["runs"].values(), key=lambda r: (r["start_time"], r["run_id"]), reverse=True):
         if start_time_from is not None and run["start_time"] < start_time_from:
@@ -1177,11 +1123,7 @@ async def cancel_run(req: CancelRunRequest) -> dict:
 
     A SQL task that already runs finishes first."""
     if req.run_id not in _state["runs"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Run {req.run_id} not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Run {req.run_id} not found")
     _state["runs"][req.run_id]["_cancel_requested"] = True
     if req.run_id in _stop_handles:
         _stop_handles[req.run_id].stop()
@@ -1192,18 +1134,10 @@ async def cancel_run(req: CancelRunRequest) -> dict:
 async def delete_run(req: DeleteRunRequest) -> dict:
     """Delete a run's history. Fails if the run is still active."""
     if req.run_id not in _state["runs"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Run {req.run_id} not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Run {req.run_id} not found")
     life_cycle_state = _state["runs"][req.run_id]["state"]["life_cycle_state"]
     if life_cycle_state in ("PENDING", "RUNNING", "TERMINATING"):
-        raise DatabricksError(
-            error_code="INVALID_STATE",
-            message=f"Run {req.run_id} is still active",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_STATE", f"Run {req.run_id} is still active")
     del _state["runs"][req.run_id]
     return {}
 
@@ -1238,11 +1172,7 @@ async def get_run_output(run_id: int = Query(...)) -> RunOutputResponse:
             notebook_output=only.get("notebook_output"),
         )
 
-    raise DatabricksError(
-        error_code="NOT_FOUND",
-        message=f"Run {run_id} not found",
-        status_code=404,
-    )
+    raise DatabricksError("NOT_FOUND", f"Run {run_id} not found")
 
 
 @router.get("/runs/export")
@@ -1251,10 +1181,10 @@ async def export_run(run_id: int = Query(...)) -> Dict[str, Any]:
     tasks = [task for run in _state["runs"].values() for task in run.get("tasks") or []]
     tasks = [task for task in tasks if task.get("run_id") == run_id] or (_state["runs"].get(run_id) or {}).get("tasks")
     if not tasks:
-        raise DatabricksError(error_code="NOT_FOUND", message=f"Run {run_id} not found", status_code=404)
+        raise DatabricksError("NOT_FOUND", f"Run {run_id} not found")
     if len(tasks) > 1 or not tasks[0].get("notebook_task"):
         message = "Only the run of one notebook task can be exported"
-        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=message, status_code=400)
+        raise DatabricksError("INVALID_PARAMETER_VALUE", message)
     path = tasks[0]["notebook_task"]["notebook_path"]
     output = _state.get("task_outputs", {}).get(tasks[0]["run_id"]) or {}
     result = (output.get("notebook_output") or {}).get("result")
@@ -1270,11 +1200,6 @@ async def export_run(run_id: int = Query(...)) -> Dict[str, Any]:
 # ============================================================================
 # State Management
 # ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
 
 
 def restore_state(data: Dict[str, Any]) -> None:

@@ -40,21 +40,13 @@ _state: Dict[str, Any] = {"pools": {}}
 def _get_or_404(instance_pool_id: str) -> Dict[str, Any]:
     stored = _state["pools"].get(instance_pool_id)
     if stored is None:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Instance pool '{instance_pool_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Instance pool '{instance_pool_id}' not found")
     return stored
 
 
 def _reject_taken_name(name: Optional[str], exclude_id: Optional[str] = None) -> None:
     if any(p.get("instance_pool_name") == name and key != exclude_id for key, p in _state["pools"].items()):
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=f"An instance pool named '{name}' already exists",
-            status_code=400,
-        )
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"An instance pool named '{name}' already exists")
 
 
 def _to_pool(stored: Dict[str, Any]) -> InstancePoolAndStats:
@@ -65,11 +57,7 @@ def _to_pool(stored: Dict[str, Any]) -> InstancePoolAndStats:
 async def create_instance_pool(req: CreateInstancePoolRequest) -> CreateInstancePoolResponse:
     """Create an instance pool."""
     if not req.instance_pool_name:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="instance_pool_name is required",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "instance_pool_name is required")
     _reject_taken_name(req.instance_pool_name)
 
     pool_id = uuid.uuid4().hex[:16]
@@ -100,11 +88,7 @@ async def edit_instance_pool(req: EditInstancePoolRequest) -> dict:
     # it would have to replace are already allocated.
     new_node_type = updates.get("node_type_id")
     if new_node_type and stored.get("node_type_id") and new_node_type != stored["node_type_id"]:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="node_type_id cannot be changed on an existing instance pool",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "node_type_id cannot be changed on an existing instance pool")
 
     stored.update(updates)
     logger.info(f"Edited instance pool: {req.instance_pool_id}")
@@ -137,33 +121,9 @@ async def delete_instance_pool(req: DeleteInstancePoolRequest) -> dict:
     ]
     if in_use:
         raise DatabricksError(
-            error_code="INVALID_STATE",
-            message=(f"Instance pool '{req.instance_pool_id}' is in use by cluster(s): {', '.join(in_use)}"),
-            status_code=400,
+            "INVALID_STATE", f"Instance pool '{req.instance_pool_id}' is in use by cluster(s): {', '.join(in_use)}"
         )
 
     del _state["pools"][req.instance_pool_id]
     logger.info(f"Deleted instance pool: {req.instance_pool_id}")
     return {}
-
-
-# ============================================================================
-# State Management
-# ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    """Restore state from snapshot."""
-    global _state
-    _state.update(data)
-
-
-async def reset() -> None:
-    """Reset instance pool state."""
-    global _state
-    _state = {"pools": {}}

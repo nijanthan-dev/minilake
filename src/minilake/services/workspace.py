@@ -66,11 +66,7 @@ def _resolve(path: str) -> Path:
     root = _workspace_root().resolve()
     resolved = (root / normalized.lstrip("/")).resolve()
     if resolved != root and root not in resolved.parents:
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message="Invalid path",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_REQUEST", "Invalid path")
     return resolved
 
 
@@ -171,38 +167,26 @@ async def import_object(req: ImportWorkspaceRequest = Depends(_import_request)) 
     fmt = req.format or ImportFormat.SOURCE
     if fmt not in (ImportFormat.SOURCE, ImportFormat.AUTO):
         raise DatabricksError(
-            error_code="NOT_IMPLEMENTED",
-            message=f"Import format '{fmt.value}' is not implemented (only SOURCE/AUTO are supported)",
-            status_code=501,
+            "NOT_IMPLEMENTED", f"Import format '{fmt.value}' is not implemented (only SOURCE/AUTO are supported)"
         )
     if req.language is not None and req.language != Language.PYTHON:
         raise DatabricksError(
-            error_code="NOT_IMPLEMENTED",
-            message=f"Language '{req.language.value}' is not implemented (only PYTHON is supported)",
-            status_code=501,
+            "NOT_IMPLEMENTED", f"Language '{req.language.value}' is not implemented (only PYTHON is supported)"
         )
 
     normalized = _normalize(req.path)
     file_path = _resolve(normalized)
 
     if file_path.exists() and not req.overwrite:
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=f"Path '{normalized}' already exists",
-            status_code=400,
-        )
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Path '{normalized}' already exists")
 
     if file_path.is_dir():
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"Path '{normalized}' is a directory",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_REQUEST", f"Path '{normalized}' is a directory")
 
     try:
         content_bytes = base64.b64decode(req.content, validate=True) if req.content else b""
     except Exception as e:
-        raise DatabricksError(error_code="INVALID_REQUEST", message=f"Invalid base64 content: {e}", status_code=400)
+        raise DatabricksError("INVALID_REQUEST", f"Invalid base64 content: {e}")
 
     metadata = _file_metadata(normalized, ObjectType.NOTEBOOK)
     metadata["language"] = Language.PYTHON.value
@@ -235,18 +219,10 @@ async def import_file(
     file_path = _resolve(normalized)
 
     if file_path.is_dir():
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"Path '{normalized}' is a directory",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_REQUEST", f"Path '{normalized}' is a directory")
 
     if file_path.exists() and not file_path.is_dir() and not overwrite:
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=f"Path '{normalized}' already exists",
-            status_code=400,
-        )
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Path '{normalized}' already exists")
 
     metadata = _file_metadata(normalized, ObjectType.FILE)
     with path_errors():
@@ -274,11 +250,7 @@ async def read_file(
     file_path = _resolve(normalized)
 
     if not file_path.exists() or file_path.is_dir():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Path '{normalized}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
 
     return Response(content=file_path.read_bytes(), media_type="application/octet-stream")
 
@@ -299,11 +271,7 @@ def _convert_notebook(normalized: str, content: bytes, fmt: ImportFormat) -> tup
             return notebook_export.to_html(content, normalized.rsplit("/", 1)[-1]), "html"
         except ValueError as e:
             reason = str(e)
-    raise DatabricksError(
-        error_code="INVALID_PARAMETER_VALUE",
-        message=f"Cannot export '{normalized}' as {fmt.value}: {reason}",
-        status_code=400,
-    )
+    raise DatabricksError("INVALID_PARAMETER_VALUE", f"Cannot export '{normalized}' as {fmt.value}: {reason}")
 
 
 @router.get("/workspace/export")
@@ -327,27 +295,17 @@ async def export_object(
     try:
         fmt = ImportFormat(format or "SOURCE")
     except ValueError:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Unknown export format '{format}'",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Unknown export format '{format}'")
     if fmt in (ImportFormat.DBC, ImportFormat.R_MARKDOWN):
         raise DatabricksError(
-            error_code="NOT_IMPLEMENTED",
-            message=f"Export format '{fmt.value}' is not implemented (use SOURCE, JUPYTER or HTML)",
-            status_code=501,
+            "NOT_IMPLEMENTED", f"Export format '{fmt.value}' is not implemented (use SOURCE, JUPYTER or HTML)"
         )
 
     normalized = _normalize(path)
     file_path = _resolve(normalized)
 
     if not file_path.exists() or file_path.is_dir():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Path '{normalized}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
 
     content, file_type = file_path.read_bytes(), "py"
     if fmt in (ImportFormat.JUPYTER, ImportFormat.HTML):
@@ -370,11 +328,7 @@ async def get_status(path: str = Query(...)) -> ObjectInfo:
     file_path = _resolve(normalized)
 
     if not file_path.exists():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Path '{normalized}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
 
     if file_path.is_dir():
         return ObjectInfo(
@@ -403,17 +357,9 @@ async def list_objects(path: str = Query(...)) -> ListWorkspaceResponse:
     dir_path = _resolve(normalized)
 
     if not dir_path.exists():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Path '{normalized}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
     if not dir_path.is_dir():
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"Path '{normalized}' is not a directory",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_REQUEST", f"Path '{normalized}' is not a directory")
 
     objects = []
     for child in sorted(dir_path.iterdir()):
@@ -461,19 +407,11 @@ async def delete_object(req: DeleteWorkspaceRequest) -> dict:
     target = _resolve(normalized)
 
     if not target.exists():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Path '{normalized}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
 
     if target.is_dir():
         if not req.recursive and any(target.iterdir()):
-            raise DatabricksError(
-                error_code="INVALID_REQUEST",
-                message=f"Directory '{normalized}' is not empty (set recursive=true)",
-                status_code=400,
-            )
+            raise DatabricksError("INVALID_REQUEST", f"Directory '{normalized}' is not empty (set recursive=true)")
         shutil.rmtree(target)
         _state["objects"].pop(normalized, None)
         prefix = normalized.rstrip("/") + "/"
@@ -490,17 +428,6 @@ async def delete_object(req: DeleteWorkspaceRequest) -> dict:
 # ============================================================================
 # State Management
 # ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    """Restore state from snapshot."""
-    global _state
-    _state.update(data)
 
 
 async def reset() -> None:

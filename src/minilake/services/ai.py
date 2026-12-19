@@ -42,7 +42,7 @@ class AiQueryResponse(BaseModel):
 
 
 def _setting_error(message: str) -> DatabricksError:
-    return DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=message, status_code=400)
+    return DatabricksError("INVALID_PARAMETER_VALUE", message)
 
 
 async def _local_address() -> str:
@@ -142,16 +142,3 @@ async def ai_query(req: AiQueryRequest) -> AiQueryResponse:
         return AiQueryResponse(error=f"Cannot reach the model server: {type(e).__name__}{hint}")
     except (ValueError, LookupError, TypeError):
         return AiQueryResponse(error="The answer of the model server does not have the format of OpenAI")
-
-
-def get_state() -> Dict[str, Any]:
-    """Nothing to keep."""
-    return {}
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    """See `get_state`."""
-
-
-def reset() -> None:
-    """See `get_state`."""

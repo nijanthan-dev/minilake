@@ -2,13 +2,14 @@
 
 Each service module exposes:
 - router: FastAPI APIRouter with the endpoints
-- get_state() -> dict: for snapshotting state
-- restore_state(data: dict) -> None: to restore state from snapshot
-- reset() -> None: to clear state (called on /_minilake/reset)
+- _state: its data, a dict. A service without data leaves it out.
+- get_state() -> dict, restore_state(data: dict) -> None, reset() -> None: for the snapshot and
+  for /_minilake/reset. A service defines one only when the standard function is not enough.
 
 Services are lazily imported and selectively enabled based on MINILAKE_SERVICES env var.
 """
 
+import copy
 import importlib
 import logging
 from typing import Any, Optional
@@ -58,6 +59,24 @@ def should_load_service(service_name: str) -> bool:
     return settings.should_enable_service(service_name)
 
 
+def _add_state_functions(module: Any) -> None:
+    """Give a service the standard state functions that it does not define itself."""
+    fresh = copy.deepcopy(getattr(module, "_state", {}))
+
+    def get_state() -> dict[str, Any]:
+        return getattr(module, "_state", {}).copy()
+
+    def restore_state(data: dict[str, Any]) -> None:
+        getattr(module, "_state", {}).update(data)
+
+    async def reset() -> None:
+        module._state = copy.deepcopy(fresh)
+
+    for function in (get_state, restore_state, reset):
+        if not hasattr(module, function.__name__):
+            setattr(module, function.__name__, function)
+
+
 def get_service_module(service_name: str) -> Optional[Any]:
     """Lazily import and cache a service module."""
     if service_name in _loaded_modules:
@@ -74,6 +93,7 @@ def get_service_module(service_name: str) -> Optional[Any]:
     try:
         module_name = SERVICE_REGISTRY[service_name]
         module = importlib.import_module(module_name)
+        _add_state_functions(module)
         _loaded_modules[service_name] = module
         logger.info(f"Loaded service: {service_name}")
         return module
@@ -98,14 +118,5 @@ def get_state_functions() -> dict[str, dict[str, Any]]:
     for service_name in SERVICE_REGISTRY.keys():
         module = get_service_module(service_name)
         if module:
-            has_get = hasattr(module, "get_state")
-            has_restore = hasattr(module, "restore_state")
-            has_reset = hasattr(module, "reset")
-
-            if has_get and has_restore and has_reset:
-                functions[service_name] = {
-                    "get_state": module.get_state,
-                    "restore_state": module.restore_state,
-                    "reset": module.reset,
-                }
+            functions[service_name] = {name: getattr(module, name) for name in ("get_state", "restore_state", "reset")}
     return functions

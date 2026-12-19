@@ -55,7 +55,6 @@ _UPDATABLE_FIELDS = {
 STATE_UNKNOWN = "UNKNOWN"
 STATE_OK = "OK"
 STATE_TRIGGERED = "TRIGGERED"
-STATE_ERROR = "ERROR"
 
 
 def _now_iso() -> str:
@@ -71,11 +70,7 @@ def get_alert_or_404(alert_id: str) -> Dict[str, Any]:
     """Return a stored alert, or raise 404. Exported for jobs.sql_task.alert."""
     stored = _state["alerts"].get(alert_id)
     if stored is None:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Alert '{alert_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Alert '{alert_id}' not found")
     return stored
 
 
@@ -151,11 +146,7 @@ async def evaluate_alert(alert_id: str, warehouse_id: str) -> AlertEvaluation:
     stored = get_alert_or_404(alert_id)
     query_id = (stored.get("query_id") or "").strip()
     if not query_id:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Alert '{alert_id}' has no query_id",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Alert '{alert_id}' has no query_id")
 
     sql_text, catalog, schema_name = saved_queries.resolve_query_for_execution(query_id)
     column_names, rows = await sql_statements._execute_sql_real(warehouse_id, sql_text, catalog, schema_name)
@@ -192,12 +183,9 @@ async def evaluate_alert(alert_id: str, warehouse_id: str) -> AlertEvaluation:
 
     if column_name not in first_row:
         raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=(
-                f"Alert condition names column '{column_name}', which the query does "
-                f"not return (got: {', '.join(column_names) or 'no columns'})"
-            ),
-            status_code=400,
+            "INVALID_PARAMETER_VALUE",
+            f"Alert condition names column '{column_name}', which the query does "
+            f"not return (got: {', '.join(column_names) or 'no columns'})",
         )
 
     observed = first_row[column_name]
@@ -210,11 +198,7 @@ async def evaluate_alert(alert_id: str, warehouse_id: str) -> AlertEvaluation:
     else:
         comparator = _COMPARATORS.get(op)
         if comparator is None:
-            raise DatabricksError(
-                error_code="INVALID_PARAMETER_VALUE",
-                message=f"Unsupported alert condition operator '{op}'",
-                status_code=400,
-            )
+            raise DatabricksError("INVALID_PARAMETER_VALUE", f"Unsupported alert condition operator '{op}'")
         if observed is None or threshold is None:
             triggered = False
         else:
@@ -259,12 +243,9 @@ async def create_alert(req: CreateAlertRequest) -> Alert:
         display_name = _resolve_display_name(display_name)
     elif _display_name_taken(display_name):
         raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=(
-                f"Alert with display name '{display_name}' already exists. "
-                "Set auto_resolve_display_name to resolve the conflict automatically."
-            ),
-            status_code=400,
+            "RESOURCE_ALREADY_EXISTS",
+            f"Alert with display name '{display_name}' already exists. "
+            "Set auto_resolve_display_name to resolve the conflict automatically.",
         )
 
     alert_id = str(uuid.uuid4())
@@ -296,20 +277,12 @@ async def list_alerts(
 
     limit = page_size if page_size is not None else 100
     if limit < 1 or limit > 1000:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="page_size must be between 1 and 1000",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "page_size must be between 1 and 1000")
 
     try:
         offset = int(page_token) if page_token else 0
     except ValueError:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Invalid page_token '{page_token}'",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Invalid page_token '{page_token}'")
 
     page = entries[offset : offset + limit]
     has_next = offset + limit < len(entries)
@@ -343,20 +316,12 @@ async def update_alert(
 
     mask = req.update_mask or update_mask
     if not mask:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="update_mask is required",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "update_mask is required")
 
     fields = [f.strip() for f in mask.split(",") if f.strip()]
     unknown = [f for f in fields if f not in _UPDATABLE_FIELDS and f != "*"]
     if unknown:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Unknown update_mask field(s): {', '.join(unknown)}",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Unknown update_mask field(s): {', '.join(unknown)}")
 
     updates = {f: payload[f] for f in (_UPDATABLE_FIELDS if "*" in fields else fields) if f in payload}
 
@@ -365,11 +330,7 @@ async def update_alert(
         if req.auto_resolve_display_name:
             updates["display_name"] = _resolve_display_name(display_name, exclude_id=alert_id)
         elif _display_name_taken(display_name, exclude_id=alert_id):
-            raise DatabricksError(
-                error_code="RESOURCE_ALREADY_EXISTS",
-                message=f"Alert with display name '{display_name}' already exists",
-                status_code=400,
-            )
+            raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Alert with display name '{display_name}' already exists")
 
     try:
         _to_alert({**stored, **updates})
@@ -389,27 +350,3 @@ async def delete_alert(alert_id: str) -> dict:
     del _state["alerts"][alert_id]
     logger.info(f"Deleted alert: {alert_id}")
     return {}
-
-
-# ============================================================================
-# State Management
-# ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    """Restore state from snapshot."""
-    global _state
-    _state.update(data)
-
-
-async def reset() -> None:
-    """Reset alerts state."""
-    global _state
-    _state = {
-        "alerts": {},
-    }

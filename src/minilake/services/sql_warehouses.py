@@ -92,11 +92,7 @@ async def list_warehouses() -> ListWarehousesResponse:
 async def get_warehouse(warehouse_id: str) -> GetWarehouseResponse:
     """Get a warehouse by ID."""
     if warehouse_id not in _state["warehouses"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Warehouse '{warehouse_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Warehouse '{warehouse_id}' not found")
     return GetWarehouseResponse(**_state["warehouses"][warehouse_id])
 
 
@@ -104,11 +100,7 @@ async def get_warehouse(warehouse_id: str) -> GetWarehouseResponse:
 async def start_warehouse(warehouse_id: str) -> GetWarehouseResponse:
     """Start a warehouse."""
     if warehouse_id not in _state["warehouses"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Warehouse '{warehouse_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Warehouse '{warehouse_id}' not found")
 
     _state["warehouses"][warehouse_id]["state"] = "RUNNING"
     logger.info(f"Started warehouse: {warehouse_id}")
@@ -119,11 +111,7 @@ async def start_warehouse(warehouse_id: str) -> GetWarehouseResponse:
 async def stop_warehouse(warehouse_id: str) -> GetWarehouseResponse:
     """Stop a warehouse."""
     if warehouse_id not in _state["warehouses"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Warehouse '{warehouse_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Warehouse '{warehouse_id}' not found")
 
     _state["warehouses"][warehouse_id]["state"] = "STOPPED"
     logger.info(f"Stopped warehouse: {warehouse_id}")
@@ -134,11 +122,7 @@ async def stop_warehouse(warehouse_id: str) -> GetWarehouseResponse:
 async def delete_warehouse(warehouse_id: str) -> dict[str, str]:
     """Delete a warehouse."""
     if warehouse_id not in _state["warehouses"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Warehouse '{warehouse_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Warehouse '{warehouse_id}' not found")
 
     # Close the DuckDB connection for this warehouse
     pool = get_duckdb_pool()
@@ -153,17 +137,6 @@ async def delete_warehouse(warehouse_id: str) -> dict[str, str]:
 # ============================================================================
 # State Management
 # ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    """Restore state from snapshot."""
-    global _state
-    _state.update(data)
 
 
 async def reset() -> None:

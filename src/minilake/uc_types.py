@@ -122,12 +122,9 @@ def validate_identifier(name: str, kind: str) -> str:
     """
     if not name or not _IDENTIFIER_RE.fullmatch(name):
         raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=(
-                f"Invalid {kind} name '{name}': must start with a letter or underscore "
-                "and contain only letters, digits and underscores"
-            ),
-            status_code=400,
+            "INVALID_REQUEST",
+            f"Invalid {kind} name '{name}': must start with a letter or underscore "
+            "and contain only letters, digits and underscores",
         )
     return name
 
@@ -289,12 +286,9 @@ def _split_top_level(text: str) -> List[str]:
 def _bad_type(text: str, column: str, reason: str) -> DatabricksError:
     where = f" for column '{column}'" if column else ""
     return DatabricksError(
-        error_code="INVALID_REQUEST",
-        message=(
-            f"Unsupported column type '{text}'{where}: {reason}. "
-            "Supported: STRING, INT, LONG, SHORT, BYTE, FLOAT, DOUBLE, BOOLEAN, DATE, "
-            "TIMESTAMP, TIMESTAMP_NTZ, BINARY, INTERVAL, VARIANT, DECIMAL(p,s), "
-            "ARRAY<T>, MAP<K,V>, STRUCT<a:T,...> (DuckDB spellings also accepted)"
-        ),
-        status_code=400,
+        "INVALID_REQUEST",
+        f"Unsupported column type '{text}'{where}: {reason}. "
+        "Supported: STRING, INT, LONG, SHORT, BYTE, FLOAT, DOUBLE, BOOLEAN, DATE, "
+        "TIMESTAMP, TIMESTAMP_NTZ, BINARY, INTERVAL, VARIANT, DECIMAL(p,s), "
+        "ARRAY<T>, MAP<K,V>, STRUCT<a:T,...> (DuckDB spellings also accepted)",
     )

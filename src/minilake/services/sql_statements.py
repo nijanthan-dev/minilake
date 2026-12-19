@@ -501,9 +501,7 @@ def _classify_create_external(sql: str):
     parts = [p.strip().strip('"').strip("`") for p in match.group("name").split(".")]
     if len(parts) != 3:
         raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=("CREATE TABLE ... USING DELTA LOCATION requires a three-part name: catalog.schema.table"),
-            status_code=400,
+            "INVALID_REQUEST", "CREATE TABLE ... USING DELTA LOCATION requires a three-part name: catalog.schema.table"
         )
 
     return parts, _parse_ddl_columns(match.group("columns")), location.group("path")
@@ -524,11 +522,7 @@ def _parse_ddl_columns(columns_sql: str) -> List[dict]:
         name = name.strip().strip('"').strip("`")
         type_text = type_text.strip()
         if not name or not type_text:
-            raise DatabricksError(
-                error_code="INVALID_REQUEST",
-                message=f"Could not parse column definition '{part.strip()}'",
-                status_code=400,
-            )
+            raise DatabricksError("INVALID_REQUEST", f"Could not parse column definition '{part.strip()}'")
         # Drop trailing constraints: `id INT NOT NULL` -> `INT`.
         for marker in (" NOT NULL", " COMMENT ", " DEFAULT "):
             idx = type_text.upper().find(marker)
@@ -1017,34 +1011,25 @@ def _insert_select(
         col_names = [f'"{name}"' for name, _ in target_schema]
     elif payload.strip().upper().startswith("VALUES"):
         raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=(
-                "Cannot infer column names for INSERT INTO ... VALUES without an "
-                "explicit column list: the Delta table has no existing data/schema "
-                "to read yet. Either write the table's first version with Spark "
-                "directly, or use INSERT INTO table (col1, col2) VALUES (...)."
-            ),
-            status_code=400,
+            "INVALID_REQUEST",
+            "Cannot infer column names for INSERT INTO ... VALUES without an "
+            "explicit column list: the Delta table has no existing data/schema "
+            "to read yet. Either write the table's first version with Spark "
+            "directly, or use INSERT INTO table (col1, col2) VALUES (...).",
         )
     else:
         return f"SELECT * FROM ({source})"
 
     given = len(conn.execute(f"DESCRIBE SELECT * FROM ({source})").fetchall())
     if given != len(col_names):
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"INSERT has {given} values for {len(col_names)} columns",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_REQUEST", f"INSERT has {given} values for {len(col_names)} columns")
     select_exprs = "*"
     if target_schema:
         # The name and the type of the table win: Delta compares both.
         by_name = {name.lower(): (name, sql_type) for name, sql_type in target_schema}
         targets = [by_name.get(c.strip('"').lower()) for c in col_names]
         if len(set(targets) - {None}) < len(targets) - targets.count(None):
-            raise DatabricksError(
-                error_code="INVALID_REQUEST", message="INSERT names a column more than once", status_code=400
-            )
+            raise DatabricksError("INVALID_REQUEST", "INSERT names a column more than once")
         sources = list(zip(targets, col_names))
         if fill_missing and None not in targets:
             # Spark writes NULL into a column that the INSERT does not name.
@@ -1064,9 +1049,7 @@ async def _execute_parquet_write(
     """INSERT into an EXTERNAL Parquet table: DuckDB writes one new file into its folder."""
     if kind != "insert":
         raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"{kind.upper()} works only on Delta tables, and this is a Parquet table",
-            status_code=400,
+            "INVALID_REQUEST", f"{kind.upper()} works only on Delta tables, and this is a Parquet table"
         )
     folder = external_tables.parquet_insert_dir(table)
     async with _uc_session(catalog, schema_name) as conn:
@@ -1077,19 +1060,13 @@ async def _execute_parquet_write(
                 known = {name.lower() for name, _ in schema}
                 named = [c.strip().strip('"') for c in match["columns"].split(",")]
                 if unknown := [name for name in named if name.lower() not in known]:
-                    raise DatabricksError(
-                        error_code="INVALID_REQUEST",
-                        message=f"The table has no column '{unknown[0]}'",
-                        status_code=400,
-                    )
+                    raise DatabricksError("INVALID_REQUEST", f"The table has no column '{unknown[0]}'")
             select = _insert_select(conn, _insert_payload(match), match["columns"], schema, fill_missing=True)
             count = external_tables.write_parquet(conn, folder, select)
         except DatabricksError:
             raise
         except Exception as e:
-            raise DatabricksError(
-                error_code="INVALID_REQUEST", message=f"Parquet INSERT failed: {e}", status_code=400
-            ) from e
+            raise DatabricksError("INVALID_REQUEST", f"Parquet INSERT failed: {e}") from e
     return ["num_affected_rows"], [[count]]
 
 
@@ -1117,7 +1094,7 @@ async def _execute_delta_write(
         payload = _insert_payload(match)
         pool = get_duckdb_pool()
         if not pool:
-            raise DatabricksError(error_code="INVALID_STATE", message="DuckDB pool not initialized", status_code=500)
+            raise DatabricksError("INVALID_STATE", "DuckDB pool not initialized", status_code=500)
 
         # Note: filenames must NOT start with `_` (or `.`): Spark's Hadoop-based
         # file listing treats leading-underscore files as hidden (the same
@@ -1163,9 +1140,7 @@ async def _execute_delta_write(
                 except DatabricksError:
                     raise
                 except Exception as e:
-                    raise DatabricksError(
-                        error_code="INVALID_REQUEST", message=f"Failed to prepare INSERT data: {e}", status_code=400
-                    )
+                    raise DatabricksError("INVALID_REQUEST", f"Failed to prepare INSERT data: {e}")
                 finally:
                     conn.execute(f"DROP TABLE IF EXISTS {tmp_table}")
             finally:
@@ -1201,9 +1176,7 @@ async def _execute_delta_write(
 
         if result.exit_code != 0:
             raise DatabricksError(
-                error_code="INVALID_REQUEST",
-                message=f"Delta INSERT failed: {result.error or _extract_error_summary(result.logs)}",
-                status_code=400,
+                "INVALID_REQUEST", f"Delta INSERT failed: {result.error or _extract_error_summary(result.logs)}"
             )
         return ["num_affected_rows"], [[row_count]]
 
@@ -1237,9 +1210,7 @@ async def _execute_delta_write(
 
     if result.exit_code != 0:
         raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"Delta {kind.upper()} failed: {result.error or _extract_error_summary(result.logs)}",
-            status_code=400,
+            "INVALID_REQUEST", f"Delta {kind.upper()} failed: {result.error or _extract_error_summary(result.logs)}"
         )
     return [], []
 
@@ -1253,14 +1224,12 @@ async def _uc_session(catalog: Optional[str], schema_name: Optional[str]) -> Asy
     """
     pool = get_duckdb_pool()
     if not pool:
-        raise DatabricksError(error_code="INVALID_STATE", message="DuckDB pool not initialized", status_code=500)
+        raise DatabricksError("INVALID_STATE", "DuckDB pool not initialized", status_code=500)
     try:
         conn = await pool.get_uc_connection()
         lock = await pool.get_uc_lock()
     except Exception as e:
-        raise DatabricksError(
-            error_code="INVALID_REQUEST", message=f"Failed to get UC connection: {e}", status_code=400
-        ) from e
+        raise DatabricksError("INVALID_REQUEST", f"Failed to get UC connection: {e}") from e
     async with lock:
         previous = await _apply_default_namespace(conn, catalog, schema_name)
         try:
@@ -1275,17 +1244,9 @@ async def _apply_default_namespace(conn, catalog: Optional[str], schema_name: Op
         return None
 
     if catalog == "":
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="Catalog cannot be empty",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "Catalog cannot be empty")
     if schema_name == "":
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="Schema cannot be empty",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "Schema cannot be empty")
 
     if catalog:
         from minilake.services import unity_catalog
@@ -1295,11 +1256,7 @@ async def _apply_default_namespace(conn, catalog: Optional[str], schema_name: Op
         # catalog-only request cannot silently select a same-named schema.
         known = {"unity_catalog", *(name.lower() for name in unity_catalog._state["catalogs"])}
         if catalog.lower() not in known:
-            raise DatabricksError(
-                error_code="INVALID_PARAMETER_VALUE",
-                message=f"Catalog '{catalog}' does not exist",
-                status_code=400,
-            )
+            raise DatabricksError("INVALID_PARAMETER_VALUE", f"Catalog '{catalog}' does not exist")
 
     current = conn.execute("SELECT current_catalog(), current_schema()").fetchone()
     target_catalog = catalog if catalog is not None else current[0]
@@ -1314,9 +1271,7 @@ async def _apply_default_namespace(conn, catalog: Optional[str], schema_name: Op
         logger.warning(f"Could not set default namespace {catalog}.{schema_name}: {e}")
         _restore_default_namespace(conn, current)
         raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Could not set default namespace {catalog}.{schema_name}: {e}",
-            status_code=400,
+            "INVALID_PARAMETER_VALUE", f"Could not set default namespace {catalog}.{schema_name}: {e}"
         ) from e
     return current
 
@@ -1427,7 +1382,7 @@ async def _translate_insert(sql: str, catalog: Optional[str], schema_name: Optio
         try:
             statements = _translate_databricks_sql(conn, sql)
         except ValueError as e:
-            raise DatabricksError(error_code="INVALID_REQUEST", message=str(e), status_code=400)
+            raise DatabricksError("INVALID_REQUEST", str(e))
     return statements[-1] if statements else sql
 
 
@@ -1441,7 +1396,7 @@ async def create_native_view(sql: str, catalog: str, schema_name: str) -> None:
             for statement in _translate_databricks_sql(conn, sql) or [sql]:
                 conn.execute(_rewrite_sql_for_duckdb(statement, conn))
         except Exception as e:
-            raise DatabricksError(error_code="INVALID_REQUEST", message=str(e), status_code=400) from e
+            raise DatabricksError("INVALID_REQUEST", str(e)) from e
 
 
 def _register_view(databricks_sql: str, catalog: str, schema_name: str) -> None:
@@ -1486,7 +1441,7 @@ async def _execute_sql_real_typed(
     databricks_sql = sql if settings.sql_dialect == "databricks" else None
     sql = _debacktick_identifiers(sql)
     if not _sql_token_spans(sql):
-        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message="The statement is empty", status_code=400)
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "The statement is empty")
 
     done = await uc_storage.run_sql(_sql_without_comments(original_sql))
     if done is not None:
@@ -1577,9 +1532,7 @@ async def _execute_sql_real_typed(
             # (CREATE SECRET, a URL). The caller gets the full message; the log gets the type.
             logger.error(f"SQL execution failed: {type(e).__name__}")
             raise DatabricksError(
-                error_code="INVALID_REQUEST",
-                message=unity_catalog.spark_only_view(sql) or f"SQL execution failed: {str(e)}",
-                status_code=400,
+                "INVALID_REQUEST", unity_catalog.spark_only_view(sql) or f"SQL execution failed: {str(e)}"
             )
 
 
@@ -1593,11 +1546,23 @@ def _as_text(value: Any) -> Optional[str]:
     return str(value)
 
 
+def _as_text_rows(rows: List[List[Any]]) -> List[List[Optional[str]]]:
+    """All values as text. It works on whole columns, because one call for each value is slow."""
+    columns: List[Any] = []
+    for column in zip(*rows):
+        kinds = set(map(type, column))
+        if kinds == {str}:
+            columns.append(column)
+        else:
+            columns.append(map(str if kinds <= {int, float} else _as_text, column))
+    return [list(row) for row in zip(*columns)]
+
+
 def _for_client(result: Optional[ResultData], request: Request) -> Optional[ResultData]:
     """The result as this client wants it. MiniLake's own UI and MCP tools ask for numbers."""
     if result is None or not result.data_array or request.headers.get("x-minilake-values") == "typed":
         return result
-    return result.model_copy(update={"data_array": [[_as_text(value) for value in row] for row in result.data_array]})
+    return result.model_copy(update={"data_array": _as_text_rows(result.data_array)})
 
 
 def _reply(answer: BaseModel) -> Response:
@@ -1625,8 +1590,7 @@ def _serialize_chunk(columns: List[str], rows: List[List[Any]], fmt: str) -> tup
         return sink.getvalue().to_pybytes(), "application/vnd.apache.arrow.stream"
 
     # JSON_ARRAY
-    text = [[_as_text(value) for value in row] for row in rows]
-    return json.dumps(text).encode("utf-8"), "application/json"
+    return json.dumps(_as_text_rows(rows)).encode("utf-8"), "application/json"
 
 
 def _serialize_arrow_table(table: Any, offset: int, length: int) -> bytes:
@@ -1760,34 +1724,20 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> R
     from minilake.services import sql_warehouses
 
     if req.warehouse_id not in sql_warehouses._state["warehouses"]:
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"Warehouse '{req.warehouse_id}' not found",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_REQUEST", f"Warehouse '{req.warehouse_id}' not found")
 
     disposition = req.disposition or "INLINE"
     fmt = req.format or "JSON_ARRAY"
 
     if disposition not in ("INLINE", "EXTERNAL_LINKS"):
-        raise DatabricksError(
-            error_code="NOT_IMPLEMENTED",
-            message=f"Disposition '{disposition}' is not implemented",
-            status_code=501,
-        )
+        raise DatabricksError("NOT_IMPLEMENTED", f"Disposition '{disposition}' is not implemented")
 
     if fmt not in _VALID_FORMATS:
-        raise DatabricksError(
-            error_code="NOT_IMPLEMENTED",
-            message=f"Format '{fmt}' is not implemented",
-            status_code=501,
-        )
+        raise DatabricksError("NOT_IMPLEMENTED", f"Format '{fmt}' is not implemented")
 
     if disposition == "INLINE" and fmt not in _INLINE_ONLY_FORMATS:
         raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"Format '{fmt}' requires disposition=EXTERNAL_LINKS (INLINE only supports JSON_ARRAY)",
-            status_code=400,
+            "INVALID_REQUEST", f"Format '{fmt}' requires disposition=EXTERNAL_LINKS (INLINE only supports JSON_ARRAY)"
         )
 
     # Generate statement ID
@@ -1860,22 +1810,14 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> R
         logger.error(f"Failed to execute statement {statement_id}: {type(e).__name__}")
         message = f"Failed to execute statement: {str(e)}"
         _record_failure(statement_id, req, disposition, fmt, now_ms, "INTERNAL_ERROR", message)
-        raise DatabricksError(
-            error_code="INTERNAL_ERROR",
-            message=message,
-            status_code=500,
-        )
+        raise DatabricksError("INTERNAL_ERROR", message)
 
 
 @router.get("/statements/{statement_id}", response_model=GetStatementResponse)
 async def get_statement(statement_id: str, request: Request) -> Response:
     """Get statement status and result."""
     if statement_id not in _state["statements"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Statement '{statement_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Statement '{statement_id}' not found")
 
     stmt = _state["statements"][statement_id]
 
@@ -1925,7 +1867,7 @@ async def get_statement(statement_id: str, request: Request) -> Response:
 async def get_result_chunk(statement_id: str, chunk_index: int, request: Request) -> Response:
     """Get metadata (or, for INLINE, the actual data) for a specific result chunk."""
     if statement_id not in _state["statements"]:
-        raise DatabricksError(error_code="NOT_FOUND", message=f"Statement '{statement_id}' not found", status_code=404)
+        raise DatabricksError("NOT_FOUND", f"Statement '{statement_id}' not found")
 
     stmt = _state["statements"][statement_id]
     columns = stmt.get("raw_columns", [])
@@ -1935,11 +1877,7 @@ async def get_result_chunk(statement_id: str, chunk_index: int, request: Request
 
     chunks = [rows[i : i + _CHUNK_SIZE] for i in range(0, len(rows), _CHUNK_SIZE)] or [[]]
     if chunk_index < 0 or chunk_index >= len(chunks):
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Chunk {chunk_index} not found for statement '{statement_id}'",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Chunk {chunk_index} not found for statement '{statement_id}'")
 
     chunk_rows = chunks[chunk_index]
 
@@ -1978,7 +1916,7 @@ async def get_result_chunk_data(statement_id: str, chunk_index: int) -> Response
     `external_link` URL points to (real Databricks points these at cloud
     storage; minilake points them at itself, same two-step client flow)."""
     if statement_id not in _state["statements"]:
-        raise DatabricksError(error_code="NOT_FOUND", message=f"Statement '{statement_id}' not found", status_code=404)
+        raise DatabricksError("NOT_FOUND", f"Statement '{statement_id}' not found")
 
     stmt = _state["statements"][statement_id]
     columns = stmt.get("raw_columns", [])
@@ -1987,11 +1925,7 @@ async def get_result_chunk_data(statement_id: str, chunk_index: int) -> Response
 
     chunks = [rows[i : i + _CHUNK_SIZE] for i in range(0, len(rows), _CHUNK_SIZE)] or [[]]
     if chunk_index < 0 or chunk_index >= len(chunks):
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Chunk {chunk_index} not found for statement '{statement_id}'",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Chunk {chunk_index} not found for statement '{statement_id}'")
 
     content, content_type = _serialize_stored_chunk(stmt, columns, chunks[chunk_index], fmt, chunk_index)
     return Response(content=content, media_type=content_type)
@@ -2001,11 +1935,7 @@ async def get_result_chunk_data(statement_id: str, chunk_index: int) -> Response
 async def cancel_statement(statement_id: str) -> dict[str, str]:
     """Cancel a statement (noop for synchronous execution)."""
     if statement_id not in _state["statements"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Statement '{statement_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Statement '{statement_id}' not found")
 
     logger.info(f"Canceling statement {statement_id}")
     stmt = _state["statements"][statement_id]
@@ -2097,23 +2027,17 @@ def _parse_filter_by(params) -> Dict[str, Any]:
             parsed = None
         if not isinstance(parsed, dict):
             raise DatabricksError(
-                error_code="INVALID_PARAMETER_VALUE",
-                message="filter_by must be a JSON object, or use the filter_by.<field> form",
-                status_code=400,
+                "INVALID_PARAMETER_VALUE", "filter_by must be a JSON object, or use the filter_by.<field> form"
             )
         for field in ("statuses", "warehouse_ids", "statement_ids", "user_ids"):
             if not isinstance(parsed.get(field) or [], list):
-                raise DatabricksError(
-                    error_code="INVALID_PARAMETER_VALUE", message=f"filter_by.{field} must be a list", status_code=400
-                )
+                raise DatabricksError("INVALID_PARAMETER_VALUE", f"filter_by.{field} must be a list")
         bounds = parsed.get("query_start_time_range") or {}
         try:
             parsed["query_start_time_range"] = {key: int(value) for key, value in bounds.items() if value is not None}
         except (AttributeError, TypeError, ValueError):
             raise DatabricksError(
-                error_code="INVALID_PARAMETER_VALUE",
-                message="filter_by.query_start_time_range must have integer bounds",
-                status_code=400,
+                "INVALID_PARAMETER_VALUE", "filter_by.query_start_time_range must have integer bounds"
             )
         return parsed
 
@@ -2131,9 +2055,7 @@ def _parse_filter_by(params) -> Dict[str, Any]:
                 time_range[bound] = int(value)
             except ValueError:
                 raise DatabricksError(
-                    error_code="INVALID_PARAMETER_VALUE",
-                    message=f"filter_by.query_start_time_range.{bound} must be an integer",
-                    status_code=400,
+                    "INVALID_PARAMETER_VALUE", f"filter_by.query_start_time_range.{bound} must be an integer"
                 )
     if time_range:
         filters["query_start_time_range"] = time_range
@@ -2187,11 +2109,7 @@ async def list_query_history(
 
     limit = max_results if max_results is not None else 100
     if limit < 1 or limit > 1000:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="max_results must be between 1 and 1000",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "max_results must be between 1 and 1000")
 
     # The page token is just an offset. Real Databricks returns an opaque cursor;
     # nothing in the SDK inspects it, and an offset stays correct here because the
@@ -2201,11 +2119,7 @@ async def list_query_history(
         if offset < 0:
             raise ValueError
     except ValueError:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Invalid page_token '{page_token}'",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Invalid page_token '{page_token}'")
 
     page = entries[offset : offset + limit]
     has_next = offset + limit < len(entries)
@@ -2215,27 +2129,3 @@ async def list_query_history(
         next_page_token=str(offset + limit) if has_next else None,
         has_next_page=has_next,
     )
-
-
-# ============================================================================
-# State Management
-# ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    """Restore state from snapshot."""
-    global _state
-    _state.update(data)
-
-
-async def reset() -> None:
-    """Reset statements cache."""
-    global _state
-    _state = {
-        "statements": {},
-    }

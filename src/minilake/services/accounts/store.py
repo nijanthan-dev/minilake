@@ -103,7 +103,7 @@ def workspace_secrets() -> Account:
     The workspace host has the routes for secrets too, without an account ID.
     """
     stored = _state.setdefault("workspace", {}).setdefault("service_principal_secrets", {})
-    return {"scim": scim.get_state(), "service_principal_secrets": stored}
+    return {"scim": scim._state.copy(), "service_principal_secrets": stored}
 
 
 # ------------------------------------------------------------------------- IDs and times
@@ -131,15 +131,15 @@ def as_int(value: Any) -> Optional[int]:
 
 
 def invalid(message: str) -> DatabricksError:
-    return DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=message, status_code=400)
+    return DatabricksError("INVALID_PARAMETER_VALUE", message)
 
 
 def not_found(message: str) -> DatabricksError:
-    return DatabricksError(error_code="RESOURCE_DOES_NOT_EXIST", message=message, status_code=404)
+    return DatabricksError("RESOURCE_DOES_NOT_EXIST", message)
 
 
 def conflict(message: str, code: str = "RESOURCE_CONFLICT", details: Optional[List[Record]] = None) -> DatabricksError:
-    return DatabricksError(error_code=code, message=message, status_code=409, details=details)
+    return DatabricksError(code, message, status_code=409, details=details)
 
 
 def already_exists(kind: Kind, name: str) -> DatabricksError:
@@ -167,11 +167,7 @@ def aws_only(body: Record, *fields: str) -> None:
     """Reject the GCP and Azure forms of a record. minilake says that it is on AWS."""
     for field in fields:
         if body.get(field) is not None:
-            raise DatabricksError(
-                error_code="NOT_IMPLEMENTED",
-                message=f"minilake supports only the AWS form of this record, not {field}",
-                status_code=501,
-            )
+            raise DatabricksError("NOT_IMPLEMENTED", f"minilake supports only the AWS form of this record, not {field}")
 
 
 # ------------------------------------------------------------------------------- records

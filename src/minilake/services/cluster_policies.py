@@ -43,11 +43,7 @@ _state: Dict[str, Any] = {"policies": {}}
 def _get_or_404(policy_id: str) -> Dict[str, Any]:
     stored = _state["policies"].get(policy_id)
     if stored is None:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Policy '{policy_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Policy '{policy_id}' not found")
     return stored
 
 
@@ -63,17 +59,9 @@ def _validate_definition(definition: Optional[str]) -> None:
     try:
         parsed = json.loads(definition)
     except (TypeError, ValueError) as e:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"definition must be a JSON document: {e}",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"definition must be a JSON document: {e}")
     if not isinstance(parsed, dict):
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="definition must be a JSON object",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "definition must be a JSON object")
 
 
 def _name_taken(name: Optional[str], exclude_id: Optional[str] = None) -> bool:
@@ -86,17 +74,9 @@ def _name_taken(name: Optional[str], exclude_id: Optional[str] = None) -> bool:
 async def create_policy(req: CreatePolicyRequest) -> CreatePolicyResponse:
     """Create a cluster policy."""
     if not req.name:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="name is required",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "name is required")
     if _name_taken(req.name):
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=f"A policy named '{req.name}' already exists",
-            status_code=400,
-        )
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"A policy named '{req.name}' already exists")
     _validate_definition(req.definition)
 
     policy_id = uuid.uuid4().hex[:16].upper()
@@ -117,11 +97,7 @@ async def edit_policy(req: EditPolicyRequest) -> dict:
     """Edit a cluster policy in place."""
     stored = _get_or_404(req.policy_id)
     if _name_taken(req.name, exclude_id=req.policy_id):
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=f"A policy named '{req.name}' already exists",
-            status_code=400,
-        )
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"A policy named '{req.name}' already exists")
     _validate_definition(req.definition)
 
     stored.update(req.model_dump(exclude_none=True))
@@ -166,34 +142,8 @@ async def delete_policy(req: DeletePolicyRequest) -> dict:
         if cluster.get("policy_id") == req.policy_id
     ]
     if in_use:
-        raise DatabricksError(
-            error_code="INVALID_STATE",
-            message=(f"Policy '{req.policy_id}' is in use by cluster(s): {', '.join(in_use)}"),
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_STATE", f"Policy '{req.policy_id}' is in use by cluster(s): {', '.join(in_use)}")
 
     del _state["policies"][req.policy_id]
     logger.info(f"Deleted cluster policy: {req.policy_id}")
     return {}
-
-
-# ============================================================================
-# State Management
-# ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    """Restore state from snapshot."""
-    global _state
-    _state.update(data)
-
-
-async def reset() -> None:
-    """Reset cluster policy state."""
-    global _state
-    _state = {"policies": {}}

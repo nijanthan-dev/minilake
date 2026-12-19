@@ -58,7 +58,7 @@ def _validated(model: Any, fields: Dict[str, Any]) -> Any:
         return model(**fields)
     except ValidationError as error:
         reasons = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in error.errors())
-        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=reasons, status_code=400) from None
+        raise DatabricksError("INVALID_PARAMETER_VALUE", reasons) from None
 
 
 # ------------------------------------------------------------------- translation
@@ -204,11 +204,7 @@ def _paginate(entries: list, page: Optional[int], page_size: Optional[int]) -> D
     size = page_size or _DEFAULT_PAGE_SIZE
     number = page or 1
     if size < 1 or number < 1:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="page and page_size must be positive",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "page and page_size must be positive")
     start = (number - 1) * size
     return {
         "count": len(entries),
@@ -331,11 +327,7 @@ async def delete_alert_legacy(alert_id: str) -> dict:
 def _dashboard_or_404(dashboard_id: str) -> Dict[str, Any]:
     stored = _state["dashboards"].get(dashboard_id)
     if stored is None:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Dashboard '{dashboard_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Dashboard '{dashboard_id}' not found")
     return stored
 
 
@@ -424,11 +416,7 @@ async def update_widget(widget_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
     """Update a widget."""
     stored = _state["widgets"].get(widget_id)
     if stored is None:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Widget '{widget_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Widget '{widget_id}' not found")
     stored.update({key: value for key, value in body.items() if key not in _READ_ONLY})
     return stored
 
@@ -437,11 +425,7 @@ async def update_widget(widget_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
 async def delete_widget(widget_id: str) -> dict:
     """Remove a widget."""
     if widget_id not in _state["widgets"]:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Widget '{widget_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Widget '{widget_id}' not found")
     del _state["widgets"][widget_id]
     return {}
 
@@ -463,11 +447,7 @@ async def update_visualization(visualization_id: str, body: Dict[str, Any]) -> D
     """Update a visualization."""
     stored = _state["visualizations"].get(visualization_id)
     if stored is None:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Visualization '{visualization_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Visualization '{visualization_id}' not found")
     stored.update({key: value for key, value in body.items() if key not in _READ_ONLY})
     return stored
 
@@ -476,11 +456,7 @@ async def update_visualization(visualization_id: str, body: Dict[str, Any]) -> D
 async def delete_visualization(visualization_id: str) -> dict:
     """Delete a visualization."""
     if visualization_id not in _state["visualizations"]:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Visualization '{visualization_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Visualization '{visualization_id}' not found")
     del _state["visualizations"][visualization_id]
     return {}
 
@@ -510,29 +486,3 @@ async def list_data_sources() -> List[Dict[str, Any]]:
         }
         for warehouse_id, record in sql_warehouses._state["warehouses"].items()
     ]
-
-
-# ============================================================================
-# State Management
-# ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting.
-
-    Queries and alerts are owned by their modern services and snapshotted there;
-    only the objects with no modern home are ours to persist.
-    """
-    return _state.copy()
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    """Restore state from snapshot."""
-    global _state
-    _state.update(data)
-
-
-async def reset() -> None:
-    """Reset legacy dashboard/widget/visualization state."""
-    global _state
-    _state = {"dashboards": {}, "widgets": {}, "visualizations": {}}

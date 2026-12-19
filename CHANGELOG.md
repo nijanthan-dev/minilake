@@ -8,6 +8,24 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
+## [1.12.3] - 2026-12-20
+
+Every feature of 1.12.2 is still here.
+
+### Changed
+
+- **The serverless images are a smaller download.** They have only the native libraries for their own processor, and
+  the jars compress much better. The images of versions 4, 5 and 6 share the engine, so the second and the third
+  version download less.
+- MiniLake has less code: the unused parts of the web UI, three unused npm packages, and repeated code in the
+  services are gone.
+- Large SQL results become text faster.
+
+### Added
+
+- [THIRD_PARTY.md](THIRD_PARTY.md) names the software of other projects in the images, with its licenses. The web UI
+  serves the license texts of its npm packages at `/ui/licenses.txt`.
+
 ## [1.12.2] - 2026-12-20
 
 ### Added

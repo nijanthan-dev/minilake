@@ -131,11 +131,7 @@ async def list_metastores() -> ListMetastoresResponse:
 async def get_metastore(metastore_id: str) -> MetastoreInfo:
     """Get a metastore by ID."""
     if metastore_id != METASTORE_ID:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Metastore '{metastore_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Metastore '{metastore_id}' not found")
     return _metastore_info()
 
 
@@ -159,11 +155,7 @@ def _split_three_part(full_name: str, kind: str) -> tuple[str, str, str]:
     """
     parts = full_name.split(".")
     if len(parts) != 3 or not all(parts):
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"{kind.capitalize()} name must be in format: catalog.schema.{kind}",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_REQUEST", f"{kind.capitalize()} name must be in format: catalog.schema.{kind}")
     return parts[0], parts[1], parts[2]
 
 
@@ -193,9 +185,7 @@ def _stored_schema(catalog_name: str, schema_name: str) -> tuple[str, str]:
 def _reject_rename(kind: str, name: str, new_name: Optional[str]) -> None:
     if new_name is not None and new_name.lower() != name.lower():
         raise DatabricksError(
-            error_code="NOT_IMPLEMENTED",
-            message=f"Cannot rename {kind} '{name}' to '{new_name}': rename is not implemented in minilake",
-            status_code=501,
+            "NOT_IMPLEMENTED", f"Cannot rename {kind} '{name}' to '{new_name}': rename is not implemented in minilake"
         )
 
 
@@ -215,9 +205,8 @@ def _create_storage_dir(storage_location: str) -> None:
         ensure_writable_dir(path)
     except (OSError, ValueError) as e:
         raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Cannot create storage_location '{storage_location}': {getattr(e, 'strerror', None) or e}",
-            status_code=400,
+            "INVALID_PARAMETER_VALUE",
+            f"Cannot create storage_location '{storage_location}': {getattr(e, 'strerror', None) or e}",
         ) from e
 
 
@@ -310,16 +299,14 @@ def _duckdb_catalog_has_children(conn, catalog_name: str) -> bool:
 
 def _not_empty_error(kind: str, name: str) -> DatabricksError:
     return DatabricksError(
-        error_code="INVALID_STATE",
-        message=f"{kind.capitalize()} '{name}' is not empty; set force=true to delete it",
-        status_code=409,
+        "INVALID_STATE", f"{kind.capitalize()} '{name}' is not empty; set force=true to delete it", status_code=409
     )
 
 
 def _inspection_error(kind: str, name: str, error: Exception) -> DatabricksError:
     return DatabricksError(
-        error_code="INVALID_STATE",
-        message=f"Could not verify whether {kind} '{name}' is empty; no deletion was performed: {error}",
+        "INVALID_STATE",
+        f"Could not verify whether {kind} '{name}' is empty; no deletion was performed: {error}",
         status_code=500,
     )
 
@@ -354,9 +341,7 @@ async def _native_table(full_name: str) -> Optional[tuple[str, str]]:
         return (await _native_tables(catalog_name, schema_name)).get(table_name.lower())
     except Exception as e:
         raise DatabricksError(
-            error_code="INVALID_STATE",
-            message=f"Could not check if table '{full_name}' exists: {e}",
-            status_code=500,
+            "INVALID_STATE", f"Could not check if table '{full_name}' exists: {e}", status_code=500
         ) from e
 
 
@@ -510,17 +495,9 @@ async def create_catalog(req: CreateCatalogRequest) -> CatalogInfo:
     """Create a new catalog."""
     validate_identifier(req.name, "catalog")
     if req.name.lower() in _RESERVED_CATALOG_NAMES:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Catalog name '{req.name}' is reserved by DuckDB",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Catalog name '{req.name}' is reserved by DuckDB")
     if _stored_name("catalogs", req.name) in _state["catalogs"]:
-        raise DatabricksError(
-            error_code="ALREADY_EXISTS",
-            message=f"Catalog '{req.name}' already exists",
-            status_code=409,
-        )
+        raise DatabricksError("ALREADY_EXISTS", f"Catalog '{req.name}' already exists")
 
     # ATTACH a real, dedicated DuckDB database file for this catalog, giving it
     # native `catalog.schema.table` addressing (no more uc_<catalog>_<schema>
@@ -530,11 +507,7 @@ async def create_catalog(req: CreateCatalogRequest) -> CatalogInfo:
         try:
             await pool.attach_catalog(req.name)
         except Exception as e:
-            raise DatabricksError(
-                error_code="INVALID_REQUEST",
-                message=f"Failed to create catalog database: {e}",
-                status_code=400,
-            )
+            raise DatabricksError("INVALID_REQUEST", f"Failed to create catalog database: {e}")
 
     now_ms = int(time.time() * 1000)
     catalog = {
@@ -565,11 +538,7 @@ async def get_catalog(name: str) -> CatalogInfo:
     """Get a catalog by name."""
     name = _stored_name("catalogs", name)
     if name not in _state["catalogs"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Catalog '{name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Catalog '{name}' not found")
     return CatalogInfo(**_state["catalogs"][name])
 
 
@@ -578,11 +547,7 @@ async def update_catalog(name: str, req: UpdateCatalogRequest) -> CatalogInfo:
     """Update a catalog."""
     name = _stored_name("catalogs", name)
     if name not in _state["catalogs"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Catalog '{name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Catalog '{name}' not found")
 
     _reject_rename("catalog", name, req.new_name)
     now_ms = int(time.time() * 1000)
@@ -603,11 +568,7 @@ async def delete_catalog(name: str, force: bool = Query(False)) -> dict[str, str
     """Delete a catalog, requiring force when it contains child objects."""
     name = _stored_name("catalogs", name)
     if name not in _state["catalogs"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Catalog '{name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Catalog '{name}' not found")
 
     pool = get_duckdb_pool()
     if pool:
@@ -626,11 +587,7 @@ async def delete_catalog(name: str, force: bool = Query(False)) -> dict[str, str
         except Exception as e:
             if not force:
                 raise _inspection_error("catalog", name, e) from e
-            raise DatabricksError(
-                error_code="INVALID_STATE",
-                message=f"Could not delete catalog '{name}': {e}",
-                status_code=500,
-            ) from e
+            raise DatabricksError("INVALID_STATE", f"Could not delete catalog '{name}': {e}", status_code=500) from e
         if not detached:
             raise _not_empty_error("catalog", name)
     elif not force and _catalog_has_registered_children(name):
@@ -651,20 +608,12 @@ async def create_schema(req: CreateSchemaRequest) -> SchemaInfo:
     """Create a new schema."""
     catalog_name = _stored_name("catalogs", req.catalog_name)
     if catalog_name not in _state["catalogs"]:
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"Catalog '{req.catalog_name}' does not exist",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_REQUEST", f"Catalog '{req.catalog_name}' does not exist")
 
     validate_identifier(req.name, "schema")
     full_name = f"{catalog_name}.{req.name}"
     if _stored_name("schemas", full_name) in _state["schemas"]:
-        raise DatabricksError(
-            error_code="ALREADY_EXISTS",
-            message=f"Schema '{full_name}' already exists",
-            status_code=409,
-        )
+        raise DatabricksError("ALREADY_EXISTS", f"Schema '{full_name}' already exists")
 
     # Create schema natively inside the catalog's own attached DuckDB database.
     pool = get_duckdb_pool()
@@ -707,11 +656,7 @@ async def get_schema(full_name: str) -> SchemaInfo:
     """Get a schema by full name (catalog.schema)."""
     full_name = _stored_name("schemas", full_name)
     if full_name not in _state["schemas"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Schema '{full_name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Schema '{full_name}' not found")
     return SchemaInfo(**_state["schemas"][full_name])
 
 
@@ -720,11 +665,7 @@ async def update_schema(full_name: str, req: UpdateSchemaRequest) -> SchemaInfo:
     """Update a schema."""
     full_name = _stored_name("schemas", full_name)
     if full_name not in _state["schemas"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Schema '{full_name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Schema '{full_name}' not found")
 
     schema = _state["schemas"][full_name]
     _reject_rename("schema", schema["name"], req.new_name)
@@ -745,11 +686,7 @@ async def delete_schema(full_name: str, force: bool = Query(False)) -> dict[str,
     """Delete a schema, requiring force when it contains child objects."""
     full_name = _stored_name("schemas", full_name)
     if full_name not in _state["schemas"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Schema '{full_name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Schema '{full_name}' not found")
 
     cat, schema = full_name.split(".", 1)
     pool = get_duckdb_pool()
@@ -770,9 +707,7 @@ async def delete_schema(full_name: str, force: bool = Query(False)) -> dict[str,
             if not force:
                 raise _inspection_error("schema", full_name, e) from e
             raise DatabricksError(
-                error_code="INVALID_STATE",
-                message=f"Could not delete schema '{full_name}': {e}",
-                status_code=500,
+                "INVALID_STATE", f"Could not delete schema '{full_name}': {e}", status_code=500
             ) from e
     elif not force and _schema_has_registered_children(cat, schema):
         raise _not_empty_error("schema", full_name)
@@ -822,31 +757,19 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
     catalog_name, schema_name = _stored_schema(req.catalog_name, req.schema_name)
     schema_full_name = f"{catalog_name}.{schema_name}"
     if schema_full_name not in _state["schemas"]:
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"Schema '{schema_full_name}' does not exist",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_REQUEST", f"Schema '{schema_full_name}' does not exist")
 
     full_name = f"{schema_full_name}.{req.name}"
     # Check DuckDB too, not just the registry: a MANAGED table can outlive its metadata
     # (created by raw DDL through the statements API, or restored from disk without a
     # persisted snapshot), and silently adopting it would hide a real name collision.
     if await _table_record(_stored_name("tables", full_name)) is not None:
-        raise DatabricksError(
-            error_code="ALREADY_EXISTS",
-            message=f"Table '{full_name}' already exists",
-            status_code=409,
-        )
+        raise DatabricksError("ALREADY_EXISTS", f"Table '{full_name}' already exists")
 
     if req.table_type == "VIEW":
         return await _create_view(req, catalog_name, schema_name)
     if req.table_type not in ("MANAGED", "EXTERNAL"):
-        raise DatabricksError(
-            error_code="NOT_IMPLEMENTED",
-            message=f"This API cannot create an object of the type '{req.table_type}'",
-            status_code=501,
-        )
+        raise DatabricksError("NOT_IMPLEMENTED", f"This API cannot create an object of the type '{req.table_type}'")
 
     now_ms = _now_ms()
     is_external = req.table_type == "EXTERNAL"
@@ -856,12 +779,9 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
         data_source_format = (data_source_format or "DELTA").upper()
         if data_source_format not in external_tables.SUPPORTED_FORMATS:
             raise DatabricksError(
-                error_code="NOT_IMPLEMENTED",
-                message=(
-                    f"EXTERNAL tables with the format '{data_source_format}' are not implemented "
-                    f"(only {' and '.join(external_tables.SUPPORTED_FORMATS)} are supported)"
-                ),
-                status_code=501,
+                "NOT_IMPLEMENTED",
+                f"EXTERNAL tables with the format '{data_source_format}' are not implemented "
+                f"(only {' and '.join(external_tables.SUPPORTED_FORMATS)} are supported)",
             )
 
     # Resolve every declared type up front: a bad type must fail before any DDL runs, so
@@ -890,11 +810,7 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
         # (e.g. written by a Spark/notebook session sharing the data volume).
         # No native DuckDB table is created; see external_tables.py for the reads.
         if not req.storage_location:
-            raise DatabricksError(
-                error_code="INVALID_REQUEST",
-                message="EXTERNAL tables require storage_location",
-                status_code=400,
-            )
+            raise DatabricksError("INVALID_REQUEST", "EXTERNAL tables require storage_location")
         _create_storage_dir(req.storage_location)
         _state["external_tables"][full_name] = {
             "name": req.name,
@@ -908,11 +824,7 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
         }
     else:
         if not columns:
-            raise DatabricksError(
-                error_code="INVALID_REQUEST",
-                message=f"Table '{full_name}' requires at least one column",
-                status_code=400,
-            )
+            raise DatabricksError("INVALID_REQUEST", f"Table '{full_name}' requires at least one column")
         # Create table natively inside the catalog's own attached DuckDB database.
         pool = get_duckdb_pool()
         if pool:
@@ -925,11 +837,7 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
                 async with await pool.get_uc_lock():
                     conn.execute(f"CREATE TABLE {qualified} ({col_defs})")
             except Exception as e:
-                raise DatabricksError(
-                    error_code="INVALID_REQUEST",
-                    message=f"Failed to create table: {e}",
-                    status_code=400,
-                )
+                raise DatabricksError("INVALID_REQUEST", f"Failed to create table: {e}")
 
     for column in columns:
         del column["_duckdb_type"]
@@ -968,9 +876,7 @@ async def _create_view(req: CreateTableRequest, catalog_name: str, schema_name: 
     from minilake.services import sql_statements
 
     if not req.view_definition:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE", message="A VIEW needs view_definition", status_code=400
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "A VIEW needs view_definition")
     columns = [column.model_dump() for column in req.columns or []]
     properties = req.properties or {}
     # The names in the query start from the catalog and the schema that Spark used at that time.
@@ -1122,19 +1028,12 @@ async def get_table(full_name: str) -> TableInfo:
     _split_three_part(full_name, "table")
     record = await _table_record(_stored_name("tables", full_name))
     if record is None:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Table '{full_name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Table '{full_name}' not found")
     if external_tables.for_spark.get() and not (record.get("storage_location") or record.get("view_definition")):
         raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=(
-                f"Spark cannot read '{record['full_name']}', because MiniLake SQL made it and keeps it in DuckDB. "
-                "Spark reads the tables that Spark made, and EXTERNAL tables"
-            ),
-            status_code=400,
+            "INVALID_PARAMETER_VALUE",
+            f"Spark cannot read '{record['full_name']}', because MiniLake SQL made it and keeps it in DuckDB. "
+            "Spark reads the tables that Spark made, and EXTERNAL tables",
         )
 
     return await _table_info(record)
@@ -1146,11 +1045,7 @@ async def update_table(full_name: str, req: UpdateTableRequest) -> TableInfo:
     _split_three_part(full_name, "table")
     record = await _table_record(_stored_name("tables", full_name))
     if record is None:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Table '{full_name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Table '{full_name}' not found")
 
     # The record of a table made with raw SQL is not in the registry yet.
     _state["tables"][record["full_name"]] = record
@@ -1183,11 +1078,7 @@ async def delete_table(full_name: str) -> dict[str, str]:
     catalog_name, schema_name, _ = _split_three_part(full_name, "table")
 
     if full_name not in _state["external_tables"] and await _table_record(full_name) is None:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Table '{full_name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Table '{full_name}' not found")
 
     # EXTERNAL tables are metadata-only: dropping the registration must not touch
     # the files, which may be shared or rebuilt. A managed table of Spark owns its folder.
@@ -1205,11 +1096,7 @@ async def delete_table(full_name: str) -> dict[str, str]:
             async with await pool.get_uc_lock():
                 conn.execute(f'DROP {kind} IF EXISTS "{catalog_name}"."{schema_name}"."{table_name}"')
         except Exception as e:
-            raise DatabricksError(
-                error_code="INVALID_STATE",
-                message=f"Could not delete table '{full_name}': {e}",
-                status_code=500,
-            ) from e
+            raise DatabricksError("INVALID_STATE", f"Could not delete table '{full_name}': {e}", status_code=500) from e
 
     _forget_table(full_name)
     return {"message": f"Table '{full_name}' deleted"}
@@ -1251,11 +1138,7 @@ async def generate_temporary_table_credentials(request: Request) -> TemporaryCre
     logger.debug(f"temporary-table-credentials: table_id={table_id} operation={body.get('operation')}")
 
     if table_id and not any(t.get("table_id") == table_id for t in _state["tables"].values()):
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Table with id '{table_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Table with id '{table_id}' not found")
     return TemporaryCredentials()
 
 
@@ -1278,26 +1161,18 @@ async def create_volume(req: CreateVolumeRequest) -> VolumeInfo:
     catalog_name, schema_name = _stored_schema(req.catalog_name, req.schema_name)
     schema_full_name = f"{catalog_name}.{schema_name}"
     if schema_full_name not in _state["schemas"]:
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"Schema '{schema_full_name}' does not exist",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_REQUEST", f"Schema '{schema_full_name}' does not exist")
 
     validate_identifier(req.name, "volume")
     full_name = f"{schema_full_name}.{req.name}"
     if (req.volume_type == "EXTERNAL") != bool(req.storage_location):
         rule = "needs" if req.volume_type == "EXTERNAL" else "cannot have"
         message = f"A volume of type {req.volume_type} {rule} a storage_location"
-        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=message, status_code=400)
+        raise DatabricksError("INVALID_PARAMETER_VALUE", message)
 
     vol_dir = _get_volumes_dir() / catalog_name / schema_name / req.name
     if _stored_name("volumes", full_name) in _state["volumes"] or vol_dir.exists():
-        raise DatabricksError(
-            error_code="ALREADY_EXISTS",
-            message=f"Volume '{full_name}' already exists",
-            status_code=409,
-        )
+        raise DatabricksError("ALREADY_EXISTS", f"Volume '{full_name}' already exists")
     ensure_writable_dir(vol_dir)
 
     now_ms = _now_ms()
@@ -1372,21 +1247,13 @@ async def get_volume(full_name: str) -> VolumeInfo:
     full_name = _stored_name("volumes", full_name)
     catalog_name, schema_name, name = _split_three_part(full_name, "volume")
     if catalog_name not in _state["catalogs"] or f"{catalog_name}.{schema_name}" not in _state["schemas"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Volume '{full_name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Volume '{full_name}' not found")
 
     record = _state["volumes"].get(full_name)
     if record is None:
         vol_path = _get_volumes_dir() / catalog_name / schema_name / name
         if not vol_path.exists():
-            raise DatabricksError(
-                error_code="NOT_FOUND",
-                message=f"Volume '{full_name}' not found",
-                status_code=404,
-            )
+            raise DatabricksError("NOT_FOUND", f"Volume '{full_name}' not found")
         record = _adopt_unregistered_volume(full_name)
 
     return VolumeInfo(**record)
@@ -1399,18 +1266,10 @@ async def update_volume(full_name: str, req: UpdateVolumeRequest) -> VolumeInfo:
     full_name = _stored_name("volumes", full_name)
     catalog_name, schema_name, name = _split_three_part(full_name, "volume")
     if catalog_name not in _state["catalogs"] or f"{catalog_name}.{schema_name}" not in _state["schemas"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Volume '{full_name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Volume '{full_name}' not found")
     record = _state["volumes"].get(full_name)
     if record is None:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Volume '{full_name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Volume '{full_name}' not found")
 
     _reject_rename("volume", name, req.new_name)
     if req.comment is not None:
@@ -1433,11 +1292,7 @@ async def delete_volume(full_name: str) -> dict[str, str]:
 
     vol_path = _get_volumes_dir() / catalog_name / schema_name / name
     if full_name not in _state["volumes"] and not vol_path.exists():
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Volume '{full_name}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Volume '{full_name}' not found")
 
     _state["volumes"].pop(full_name, None)
 
@@ -1465,11 +1320,7 @@ async def delete_volume(full_name: str) -> dict[str, str]:
 def _function_or_404(full_name: str) -> Dict[str, Any]:
     function = _state["functions"].get(_stored_name("functions", full_name))
     if function is None:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Function '{full_name}' does not exist",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Function '{full_name}' does not exist")
     return function
 
 
@@ -1532,29 +1383,17 @@ async def create_function(req: CreateFunctionRequest) -> FunctionInfo:
     catalog_name = payload.get("catalog_name")
     schema_name = payload.get("schema_name")
     if not name or not catalog_name or not schema_name:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="name, catalog_name and schema_name are required",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "name, catalog_name and schema_name are required")
 
     validate_identifier(name, "function")
     catalog_name, schema_name = _stored_schema(catalog_name, schema_name)
     schema_full = f"{catalog_name}.{schema_name}"
     if schema_full not in _state["schemas"]:
-        raise DatabricksError(
-            error_code="INVALID_REQUEST",
-            message=f"Schema '{schema_full}' does not exist",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_REQUEST", f"Schema '{schema_full}' does not exist")
 
     full_name = f"{catalog_name}.{schema_name}.{name}"
     if _stored_name("functions", full_name) in _state["functions"]:
-        raise DatabricksError(
-            error_code="ALREADY_EXISTS",
-            message=f"Function '{full_name}' already exists",
-            status_code=409,
-        )
+        raise DatabricksError("ALREADY_EXISTS", f"Function '{full_name}' already exists")
 
     now_ms = int(time.time() * 1000)
     function = {
@@ -1576,7 +1415,7 @@ async def create_function(req: CreateFunctionRequest) -> FunctionInfo:
         info = FunctionInfo(**function)
     except ValidationError as e:
         reasons = "; ".join(f"{'.'.join(map(str, error['loc']))}: {error['msg']}" for error in e.errors())
-        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=reasons, status_code=400) from e
+        raise DatabricksError("INVALID_PARAMETER_VALUE", reasons) from e
     function = info.model_dump(exclude_none=True)
     _state["functions"][full_name] = function
     await _create_duckdb_macro(function)
@@ -1608,11 +1447,7 @@ async def list_functions(
         if offset < 0:
             raise ValueError
     except ValueError:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Invalid page_token '{page_token}'",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Invalid page_token '{page_token}'")
     matches = [
         FunctionInfo(**f)
         for f in _state["functions"].values()
@@ -1655,11 +1490,6 @@ async def delete_function(full_name: str) -> dict:
 # ============================================================================
 # State Management
 # ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
 
 
 def restore_state(data: Dict[str, Any]) -> None:

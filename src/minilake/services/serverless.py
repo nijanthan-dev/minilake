@@ -9,7 +9,7 @@ import asyncio
 import hashlib
 import logging
 import time
-from typing import Any, Dict, List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 import docker
 from docker.errors import DockerException, NotFound
@@ -80,7 +80,7 @@ def _owner() -> str:
 
 
 def _not_found(name: str) -> DatabricksError:
-    return DatabricksError("RESOURCE_DOES_NOT_EXIST", f"There is no serverless instance '{name}'", 404)
+    return DatabricksError("RESOURCE_DOES_NOT_EXIST", f"There is no serverless instance '{name}'")
 
 
 def _free_port() -> int:
@@ -94,9 +94,9 @@ _NO_DOCKER = "Serverless needs Docker, and MINILAKE_JOB_EXECUTOR=subprocess turn
 def _check_version(version: str) -> None:
     if version not in serverless.VERSIONS:
         message = f"There is no serverless environment version '{version}'. Use {', '.join(serverless.VERSIONS)}"
-        raise DatabricksError("INVALID_PARAMETER_VALUE", message, 400)
+        raise DatabricksError("INVALID_PARAMETER_VALUE", message)
     if not serverless.is_available():
-        raise DatabricksError("FEATURE_DISABLED", _NO_DOCKER, 400)
+        raise DatabricksError("FEATURE_DISABLED", _NO_DOCKER)
 
 
 @router.get("/environments", response_model=ListEnvironmentsResponse)
@@ -150,12 +150,14 @@ async def create_instance(req: CreateInstanceRequest) -> Instance:
     _check_version(version)
     name = req.name or f"serverless-{version}"
     if name in _instances:
-        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"The serverless instance '{name}' already exists", 409)
+        raise DatabricksError(
+            "RESOURCE_ALREADY_EXISTS", f"The serverless instance '{name}' already exists", status_code=409
+        )
     port = req.port or _free_port()
     for other in _instances.values():
         if other.port == port:
             message = f"Port {port} already belongs to the serverless instance '{other.name}'"
-            raise DatabricksError("INVALID_PARAMETER_VALUE", message, 400)
+            raise DatabricksError("INVALID_PARAMETER_VALUE", message)
 
     instance = Instance(
         name=name,
@@ -294,12 +296,3 @@ async def reset() -> None:
     _instances.clear()
     _starting.clear()
     await asyncio.gather(*(asyncio.to_thread(_remove_container, name) for name in names))
-
-
-def get_state() -> Dict[str, Any]:
-    """Nothing to keep: the engines end with the server."""
-    return {}
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    """See `get_state`."""

@@ -11,6 +11,17 @@ from pydantic import BaseModel, ValidationError
 logger = logging.getLogger(__name__)
 
 
+# The HTTP status of an error code. The other codes have 400.
+_STATUS = {
+    "NOT_FOUND": 404,
+    "RESOURCE_DOES_NOT_EXIST": 404,
+    "NOT_IMPLEMENTED": 501,
+    "ALREADY_EXISTS": 409,
+    "PERMISSION_DENIED": 403,
+    "INTERNAL_ERROR": 500,
+}
+
+
 class DatabricksError(Exception):
     """Represents a Databricks REST API error."""
 
@@ -18,12 +29,12 @@ class DatabricksError(Exception):
         self,
         error_code: str,
         message: str,
-        status_code: int = 400,
+        status_code: Optional[int] = None,
         details: Optional[List[Dict[str, Any]]] = None,
     ):
         self.error_code = error_code
         self.message = message
-        self.status_code = status_code
+        self.status_code = status_code or _STATUS.get(error_code, 400)
         self.details = details
         super().__init__(message)
 
@@ -59,9 +70,7 @@ def _describe_validation_error(exc: RequestValidationError | ValidationError) ->
 
 def invalid_fields_error(exc: ValidationError) -> DatabricksError:
     """The 400 for an update whose values do not fit the stored object."""
-    return DatabricksError(
-        error_code="INVALID_PARAMETER_VALUE", message=_describe_validation_error(exc), status_code=400
-    )
+    return DatabricksError("INVALID_PARAMETER_VALUE", _describe_validation_error(exc))
 
 
 def install_exception_handlers(app: FastAPI) -> None:

@@ -86,11 +86,7 @@ def _now_ms() -> int:
 
 
 def _not_found(what: str, which: str) -> DatabricksError:
-    return DatabricksError(
-        error_code="RESOURCE_DOES_NOT_EXIST",
-        message=f"{what} '{which}' not found",
-        status_code=404,
-    )
+    return DatabricksError("RESOURCE_DOES_NOT_EXIST", f"{what} '{which}' not found")
 
 
 # ------------------------------------------------------------------ git credentials
@@ -100,11 +96,7 @@ def _not_found(what: str, which: str) -> DatabricksError:
 async def create_credential(req: CreateCredentialRequest) -> CredentialInfo:
     """Register a git credential."""
     if not req.git_provider:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="git_provider is required",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "git_provider is required")
 
     credential_id = _state["next_credential_id"]
     _state["next_credential_id"] += 1
@@ -168,11 +160,7 @@ def _validate_list_type(list_type: Optional[str]) -> Optional[str]:
         return None
     value = list_type.upper()
     if value not in _LIST_TYPES:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"list_type must be one of: {', '.join(sorted(_LIST_TYPES))}",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"list_type must be one of: {', '.join(sorted(_LIST_TYPES))}")
     return value
 
 
@@ -182,9 +170,7 @@ def check_ip_addresses(addresses: Optional[List[str]]) -> List[str]:
             ipaddress.ip_network(address, strict=False)
         except ValueError:
             raise DatabricksError(
-                error_code="INVALID_PARAMETER_VALUE",
-                message=f"{address!r} is not an IP address or a CIDR range",
-                status_code=400,
+                "INVALID_PARAMETER_VALUE", f"{address!r} is not an IP address or a CIDR range"
             ) from None
     return addresses or []
 
@@ -280,11 +266,7 @@ def _validate_script(script: Optional[str]) -> None:
     try:
         base64.b64decode(script, validate=True)
     except (binascii.Error, ValueError):
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="script must be base64-encoded",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "script must be base64-encoded")
 
 
 def _place_script(record: Dict[str, Any], position: Optional[int]) -> None:
@@ -495,11 +477,7 @@ async def add_instance_profile(req: AddInstanceProfileRequest) -> dict:
     """Register an instance profile. It grants nothing: there is no AWS behind this."""
     arn = req.instance_profile_arn
     if arn in _state["instance_profiles"]:
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=f"Instance profile '{arn}' is already registered",
-            status_code=400,
-        )
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Instance profile '{arn}' is already registered")
     _state["instance_profiles"][arn] = req.model_dump(exclude_none=True, exclude={"skip_validation"})
     return {}
 
@@ -573,11 +551,6 @@ def _as_conf_string(value: Any) -> str:
 # ============================================================================
 
 
-def get_state() -> Dict[str, Any]:
-    """Get state for snapshotting."""
-    return _state.copy()
-
-
 def restore_state(data: Dict[str, Any]) -> None:
     """Restore state from snapshot.
 
@@ -588,9 +561,3 @@ def restore_state(data: Dict[str, Any]) -> None:
     _state.update(data)
     credentials = _state.get("credentials") or {}
     _state["credentials"] = {int(k): v for k, v in credentials.items()}
-
-
-async def reset() -> None:
-    """Reset workspace-admin state."""
-    global _state
-    _state = _new_state()

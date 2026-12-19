@@ -23,7 +23,7 @@ Add the MCP extra if you want the agent interface: `pip install 'minilake[mcp]'`
 ### Docker
 
 ```bash
-docker run -p 127.0.0.1:8000:8000 ghcr.io/nijanthan-dev/minilake:1.12.2
+docker run -p 127.0.0.1:8000:8000 ghcr.io/nijanthan-dev/minilake:1.12.3
 ```
 
 The published image already contains the MCP extra: you only need to set the flag.
@@ -35,7 +35,7 @@ containers, and give it a volume so data survives a restart:
 docker run -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.12.2
+  ghcr.io/nijanthan-dev/minilake:1.12.3
 ```
 
 ### From source

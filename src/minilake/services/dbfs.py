@@ -71,7 +71,7 @@ def _resolve(path: str) -> Path:
     root = _dbfs_root()
     resolved = (root / normalized.lstrip("/")).resolve()
     if resolved != root and root not in resolved.parents:
-        raise DatabricksError(error_code="INVALID_REQUEST", message="Invalid path", status_code=400)
+        raise DatabricksError("INVALID_REQUEST", "Invalid path")
     return resolved
 
 
@@ -125,7 +125,7 @@ def _b64_decode(data: str) -> bytes:
     try:
         return base64.b64decode(data, validate=True)
     except Exception as e:
-        raise DatabricksError(error_code="INVALID_REQUEST", message=f"Invalid base64 content: {e}", status_code=400)
+        raise DatabricksError("INVALID_REQUEST", f"Invalid base64 content: {e}")
 
 
 def _write_file_without_overwrite(file_path: Path, content: bytes) -> None:
@@ -171,11 +171,7 @@ async def create_handle(req: CreateHandleRequest) -> CreateHandleResponse:
     normalized = _normalize(req.path)
     file_path = _resolve(normalized)
     if file_path.is_dir() or (file_path.exists() and not req.overwrite):
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=f"Path '{normalized}' already exists",
-            status_code=400,
-        )
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Path '{normalized}' already exists")
     handle = _state["next_handle"]
     _state["next_handle"] += 1
     _state["handles"][handle] = {"path": normalized, "overwrite": req.overwrite, "buffer": bytearray()}
@@ -186,7 +182,7 @@ async def create_handle(req: CreateHandleRequest) -> CreateHandleResponse:
 async def add_block(req: AddBlockRequest) -> dict:
     """Append a base64-encoded chunk to an open handle."""
     if req.handle not in _state["handles"]:
-        raise DatabricksError(error_code="NOT_FOUND", message=f"Handle {req.handle} not found", status_code=404)
+        raise DatabricksError("NOT_FOUND", f"Handle {req.handle} not found")
     _state["handles"][req.handle]["buffer"].extend(_b64_decode(req.data))
     return {}
 
@@ -195,7 +191,7 @@ async def add_block(req: AddBlockRequest) -> dict:
 async def close_handle(req: CloseHandleRequest) -> dict:
     """Finalize an upload: write the accumulated buffer to disk for real."""
     if req.handle not in _state["handles"]:
-        raise DatabricksError(error_code="NOT_FOUND", message=f"Handle {req.handle} not found", status_code=404)
+        raise DatabricksError("NOT_FOUND", f"Handle {req.handle} not found")
     entry = _state["handles"][req.handle]
     file_path = _resolve(entry["path"])
     content = bytes(entry["buffer"])
@@ -208,11 +204,7 @@ async def close_handle(req: CloseHandleRequest) -> dict:
         else:
             _write_file_without_overwrite(file_path, content)
     except FileExistsError:
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=f"Path '{entry['path']}' already exists",
-            status_code=400,
-        ) from None
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Path '{entry['path']}' already exists") from None
     docker_executor.chmod_quietly(file_path, 0o666)
     _state["handles"].pop(req.handle)
     logger.info(f"DBFS wrote {len(entry['buffer'])} bytes to {entry['path']}")
@@ -225,11 +217,7 @@ async def put_file(req: PutDbfsRequest) -> dict:
     normalized = _normalize(req.path)
     file_path = _resolve(normalized)
     if file_path.is_dir() or (file_path.exists() and not req.overwrite):
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=f"Path '{normalized}' already exists",
-            status_code=400,
-        )
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Path '{normalized}' already exists")
     content = _b64_decode(req.contents) if req.contents else b""
     with path_errors():
         ensure_writable_dir(file_path.parent)
@@ -247,7 +235,7 @@ async def read_file(
     """Read a real byte range from a file."""
     file_path = _resolve(path)
     if not file_path.exists() or file_path.is_dir():
-        raise DatabricksError(error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{path}' not found", status_code=404)
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{path}' not found")
     data = file_path.read_bytes()[offset : offset + length]
     return ReadFileResponse(bytes_read=len(data), data=base64.b64encode(data).decode("ascii"))
 
@@ -258,9 +246,7 @@ async def get_status(path: str = Query(...)) -> DbfsFileInfo:
     normalized = _normalize(path)
     file_path = _resolve(normalized)
     if not file_path.exists():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{normalized}' not found", status_code=404
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
     return _file_info(normalized, file_path)
 
 
@@ -270,9 +256,7 @@ async def list_files(path: str = Query(...)) -> ListDbfsResponse:
     normalized = _normalize(path)
     dir_path = _resolve(normalized)
     if not dir_path.exists():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{normalized}' not found", status_code=404
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
     if not dir_path.is_dir():
         return ListDbfsResponse(files=[_file_info(normalized, dir_path)])
     files = [
@@ -297,17 +281,11 @@ async def delete_path(req: DeleteDbfsRequest) -> dict:
     normalized = _normalize(req.path)
     target = _resolve(normalized)
     if not target.exists():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{normalized}' not found", status_code=404
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
     reject_volume_root(target)
     if target.is_dir():
         if not req.recursive and any(target.iterdir()):
-            raise DatabricksError(
-                error_code="INVALID_REQUEST",
-                message=f"Directory '{normalized}' is not empty (set recursive=true)",
-                status_code=400,
-            )
+            raise DatabricksError("INVALID_REQUEST", f"Directory '{normalized}' is not empty (set recursive=true)")
         shutil.rmtree(target)
     else:
         target.unlink()
@@ -320,26 +298,16 @@ async def move_path(req: MoveDbfsRequest) -> dict:
     source = _resolve(req.source_path)
     destination = _resolve(req.destination_path)
     if not source.exists():
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{req.source_path}' not found", status_code=404
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{req.source_path}' not found")
     reject_volume_root(source)
     with path_errors():
         ensure_writable_dir(destination.parent)
     try:
         _rename_without_replace(source, destination)
     except FileExistsError:
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=f"Path '{req.destination_path}' already exists",
-            status_code=400,
-        ) from None
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Path '{req.destination_path}' already exists") from None
     except NotImplementedError as e:
-        raise DatabricksError(
-            error_code="NOT_IMPLEMENTED",
-            message=f"Cannot move '{req.source_path}': {e}",
-            status_code=501,
-        ) from None
+        raise DatabricksError("NOT_IMPLEMENTED", f"Cannot move '{req.source_path}': {e}") from None
     return {}
 
 
@@ -353,11 +321,6 @@ def get_state() -> Dict[str, Any]:
     # serialized to the JSON persistence snapshot. Only persist the handle
     # counter; unfinished uploads are intentionally discarded on restart.
     return {"handles": {}, "next_handle": _state["next_handle"]}
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    global _state
-    _state.update(data)
 
 
 async def reset() -> None:

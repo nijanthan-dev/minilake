@@ -234,7 +234,7 @@ def test_snapshot_without_the_current_user_gets_it_back(monkeypatch: pytest.Monk
     """Earlier versions could delete the current user, and save that."""
     monkeypatch.setattr(scim, "_state", scim.new_directory())
     scim.restore_state({"Users": {"1": {"id": "1", "userName": "ada@example.com"}}})
-    assert set(scim.get_state()["Users"]) == {"1", "minilake-user-1"}
+    assert set(scim._state["Users"]) == {"1", "minilake-user-1"}
 
 
 # -------------------------------------------------------------------- workspace admin

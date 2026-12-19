@@ -319,7 +319,7 @@ def test_invalid_function_is_not_stored(api, names, bad):
 
 @pytest.mark.error
 def test_restore_skips_an_invalid_function(monkeypatch):
-    monkeypatch.setattr(unity_catalog, "_state", {**unity_catalog.get_state()})
+    monkeypatch.setattr(unity_catalog, "_state", {**unity_catalog._state})
     good = {"name": "f", "catalog_name": "c", "schema_name": "s", "full_name": "c.s.f"}
     unity_catalog.restore_state({"functions": {"c.s.f": good, "c.s.bad": {**good, "input_params": "x"}}})
     assert list(unity_catalog._state["functions"]) == ["c.s.f"]

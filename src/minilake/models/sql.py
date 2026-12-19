@@ -6,15 +6,6 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class WarehouseState(str, Enum):
-    """Warehouse state enumeration."""
-
-    RUNNING = "RUNNING"
-    STARTING = "STARTING"
-    STOPPING = "STOPPING"
-    STOPPED = "STOPPED"
-
-
 class CreateWarehouseResponse(BaseModel):
     """Response from creating a warehouse (only contains ID)."""
 

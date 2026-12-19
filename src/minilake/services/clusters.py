@@ -59,27 +59,15 @@ def _validate_references(policy_id: Any, instance_pool_id: Any) -> None:
     from minilake.services import cluster_policies, instance_pools
 
     if policy_id and policy_id not in cluster_policies._state["policies"]:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Cluster policy '{policy_id}' not found",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Cluster policy '{policy_id}' not found")
     if instance_pool_id and instance_pool_id not in instance_pools._state["pools"]:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Instance pool '{instance_pool_id}' not found",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Instance pool '{instance_pool_id}' not found")
 
 
 def _get_or_404(cluster_id: str) -> dict:
     cluster = _state["clusters"].get(cluster_id)
     if cluster is None:
-        raise DatabricksError(
-            error_code="NOT_FOUND",
-            message=f"Cluster '{cluster_id}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("NOT_FOUND", f"Cluster '{cluster_id}' not found")
     return cluster
 
 
@@ -202,20 +190,12 @@ async def update_cluster(req: UpdateClusterRequest) -> ClusterInfo:
     cluster = _get_or_404(req.cluster_id)
 
     if not req.update_mask:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message="update_mask is required",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "update_mask is required")
 
     fields = [f.strip() for f in req.update_mask.split(",") if f.strip()]
     unknown = [f for f in fields if f not in _UPDATABLE_FIELDS and f != "*"]
     if unknown:
-        raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=f"Unknown update_mask field(s): {', '.join(unknown)}",
-            status_code=400,
-        )
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Unknown update_mask field(s): {', '.join(unknown)}")
 
     payload = req.cluster or {}
     updates = {f: payload[f] for f in (_UPDATABLE_FIELDS if "*" in fields else fields) if f in payload}
@@ -305,9 +285,7 @@ async def resize_cluster(req: ResizeClusterRequest) -> ClusterInfo:
     cluster = _get_or_404(req.cluster_id)
     if cluster["state"] != "RUNNING":
         raise DatabricksError(
-            error_code="INVALID_STATE",
-            message=f"Cluster '{req.cluster_id}' is {cluster['state']}. Only a RUNNING cluster can be resized",
-            status_code=400,
+            "INVALID_STATE", f"Cluster '{req.cluster_id}' is {cluster['state']}. Only a RUNNING cluster can be resized"
         )
     if req.num_workers is not None:
         cluster["num_workers"] = req.num_workers
@@ -389,10 +367,6 @@ async def spark_versions() -> GetSparkVersionsResponse:
 # ============================================================================
 # State Management
 # ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    return _state.copy()
 
 
 def restore_state(data: Dict[str, Any]) -> None:

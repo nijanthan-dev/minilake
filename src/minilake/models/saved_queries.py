@@ -5,19 +5,6 @@ from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class QueryParameter(BaseModel):
-    """A named parameter attached to a saved query.
-
-    Stored and returned verbatim: minilake does not substitute parameters at
-    execution time, and pretending otherwise would silently run the wrong SQL.
-    """
-
-    model_config = ConfigDict(extra="allow")
-
-    name: Optional[str] = None
-    title: Optional[str] = None
-
-
 class QueryBase(BaseModel):
     """Fields shared by the create/update request bodies and the response."""
 

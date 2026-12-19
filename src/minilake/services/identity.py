@@ -27,17 +27,7 @@ async def get_current_user(response: Response) -> Dict[str, Any]:
     from minilake.services import scim  # scim imports this module
 
     response.headers["x-databricks-org-id"] = FAKE_ORG_ID
-    return scim.get_state()["Users"][USER_ID]
+    return scim._state["Users"][USER_ID]
 
 
 # State management (identity has no mutable state)
-def get_state() -> dict:
-    return {}
-
-
-def restore_state(data: dict) -> None:
-    pass
-
-
-def reset() -> None:
-    pass

@@ -160,7 +160,7 @@ something durable:
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_PERSIST=1 \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.12.2
+  ghcr.io/nijanthan-dev/minilake:1.12.3
 ```
 
 ## Running fewer services
@@ -171,7 +171,7 @@ docker run -p 127.0.0.1:8000:8000 \
 ```bash
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_SERVICES=unity_catalog,sql_statements,sql_warehouses \
-  ghcr.io/nijanthan-dev/minilake:1.12.2
+  ghcr.io/nijanthan-dev/minilake:1.12.3
 ```
 
 The MCP server honours the same filter: tool modules for disabled services are not
@@ -186,7 +186,7 @@ Docker socket:
 ```bash
 docker run -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  ghcr.io/nijanthan-dev/minilake:1.12.2
+  ghcr.io/nijanthan-dev/minilake:1.12.3
 ```
 
 Where no socket is available (restricted CI runners, mostly) `MINILAKE_JOB_EXECUTOR=subprocess`
@@ -208,7 +208,7 @@ minilake can serve TLS itself:
 docker run -p 127.0.0.1:8000:8000 -p 127.0.0.1:8443:8443 \
   -e MINILAKE_TLS=1 \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.12.2
+  ghcr.io/nijanthan-dev/minilake:1.12.3
 ```
 
 Two certificate modes:

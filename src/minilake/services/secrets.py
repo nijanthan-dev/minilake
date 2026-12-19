@@ -44,9 +44,7 @@ _DEFAULT_MANAGE_PRINCIPAL = "users"
 @router.post("/scopes/create")
 async def create_scope(req: CreateScopeRequest) -> dict:
     if req.scope in _state["scopes"]:
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS", message=f"Scope '{req.scope}' already exists", status_code=400
-        )
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Scope '{req.scope}' already exists")
     _state["scopes"][req.scope] = {
         "secrets": {},
         "acls": {req.initial_manage_principal or _DEFAULT_MANAGE_PRINCIPAL: "MANAGE"},
@@ -57,7 +55,7 @@ async def create_scope(req: CreateScopeRequest) -> dict:
 @router.post("/scopes/delete")
 async def delete_scope(req: DeleteScopeRequest) -> dict:
     if req.scope not in _state["scopes"]:
-        raise DatabricksError(error_code="NOT_FOUND", message=f"Scope '{req.scope}' not found", status_code=404)
+        raise DatabricksError("NOT_FOUND", f"Scope '{req.scope}' not found")
     del _state["scopes"][req.scope]
     return {}
 
@@ -70,20 +68,16 @@ async def list_scopes() -> ListScopesResponse:
 @router.post("/put")
 async def put_secret(req: PutSecretRequest) -> dict:
     if req.scope not in _state["scopes"]:
-        raise DatabricksError(error_code="NOT_FOUND", message=f"Scope '{req.scope}' not found", status_code=404)
+        raise DatabricksError("NOT_FOUND", f"Scope '{req.scope}' not found")
     value = req.string_value
     if value is None and req.bytes_value is not None:
         try:
             # surrogateescape keeps bytes that are not UTF-8 intact in an environment variable.
             value = base64.b64decode(req.bytes_value, validate=True).decode(errors="surrogateescape")
         except ValueError as e:
-            raise DatabricksError(
-                error_code="INVALID_PARAMETER_VALUE", message="bytes_value is not valid base64", status_code=400
-            ) from e
+            raise DatabricksError("INVALID_PARAMETER_VALUE", "bytes_value is not valid base64") from e
     if value is None:
-        raise DatabricksError(
-            error_code="INVALID_REQUEST", message="Either string_value or bytes_value is required", status_code=400
-        )
+        raise DatabricksError("INVALID_REQUEST", "Either string_value or bytes_value is required")
     _state["scopes"][req.scope]["secrets"][req.key] = {"value": value, "updated_at": int(time.time() * 1000)}
     return {}
 
@@ -91,9 +85,7 @@ async def put_secret(req: PutSecretRequest) -> dict:
 @router.post("/delete")
 async def delete_secret(req: DeleteSecretRequest) -> dict:
     if req.scope not in _state["scopes"] or req.key not in _state["scopes"][req.scope]["secrets"]:
-        raise DatabricksError(
-            error_code="NOT_FOUND", message=f"Secret '{req.scope}/{req.key}' not found", status_code=404
-        )
+        raise DatabricksError("NOT_FOUND", f"Secret '{req.scope}/{req.key}' not found")
     del _state["scopes"][req.scope]["secrets"][req.key]
     return {}
 
@@ -101,7 +93,7 @@ async def delete_secret(req: DeleteSecretRequest) -> dict:
 @router.get("/list", response_model=ListSecretsResponse)
 async def list_secrets(scope: str = Query(...)) -> ListSecretsResponse:
     if scope not in _state["scopes"]:
-        raise DatabricksError(error_code="NOT_FOUND", message=f"Scope '{scope}' not found", status_code=404)
+        raise DatabricksError("NOT_FOUND", f"Scope '{scope}' not found")
     return ListSecretsResponse(
         secrets=[
             SecretMetadata(key=key, last_updated_timestamp=meta["updated_at"])
@@ -115,9 +107,8 @@ async def get_secret(request: Request, scope: str = Query(...), key: str = Query
     """The value of a secret in base64. Programs can read it, but a page in a browser cannot."""
     if "origin" in request.headers or "sec-fetch-site" in request.headers:
         raise DatabricksError(
-            error_code="PERMISSION_DENIED",
-            message="A web page cannot read a secret. Use dbutils.secrets.get in a notebook, or the Databricks SDK.",
-            status_code=403,
+            "PERMISSION_DENIED",
+            "A web page cannot read a secret. Use dbutils.secrets.get in a notebook, or the Databricks SDK.",
         )
     value = resolve_secret_value(scope, key)
     return {"key": key, "value": base64.b64encode(value.encode(errors="surrogateescape")).decode()}
@@ -136,11 +127,7 @@ async def get_secret(request: Request, scope: str = Query(...), key: str = Query
 def _scope_or_404(scope: str) -> Dict[str, Any]:
     stored = _state["scopes"].get(scope)
     if stored is None:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Scope '{scope}' not found",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Scope '{scope}' not found")
     stored.setdefault("acls", {})
     return stored
 
@@ -152,9 +139,8 @@ async def put_acl(req: PutAclRequest) -> dict:
     permission = (req.permission or "").upper()
     if permission not in _ACL_PERMISSIONS:
         raise DatabricksError(
-            error_code="INVALID_PARAMETER_VALUE",
-            message=(f"Invalid permission '{req.permission}'. Expected one of: {', '.join(sorted(_ACL_PERMISSIONS))}"),
-            status_code=400,
+            "INVALID_PARAMETER_VALUE",
+            f"Invalid permission '{req.permission}'. Expected one of: {', '.join(sorted(_ACL_PERMISSIONS))}",
         )
     stored["acls"][req.principal] = permission
     return {}
@@ -166,11 +152,7 @@ async def get_acl(scope: str = Query(...), principal: str = Query(...)) -> AclIt
     stored = _scope_or_404(scope)
     permission = stored["acls"].get(principal)
     if permission is None:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Principal '{principal}' has no ACL on scope '{scope}'",
-            status_code=404,
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Principal '{principal}' has no ACL on scope '{scope}'")
     return AclItem(principal=principal, permission=permission)
 
 
@@ -187,9 +169,7 @@ async def delete_acl(req: DeleteAclRequest) -> dict:
     stored = _scope_or_404(req.scope)
     if req.principal not in stored["acls"]:
         raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST",
-            message=f"Principal '{req.principal}' has no ACL on scope '{req.scope}'",
-            status_code=404,
+            "RESOURCE_DOES_NOT_EXIST", f"Principal '{req.principal}' has no ACL on scope '{req.scope}'"
         )
     del stored["acls"][req.principal]
     return {}
@@ -197,26 +177,5 @@ async def delete_acl(req: DeleteAclRequest) -> dict:
 
 def resolve_secret_value(scope: str, key: str) -> str:
     if scope not in _state["scopes"] or key not in _state["scopes"][scope]["secrets"]:
-        raise DatabricksError(
-            error_code="RESOURCE_DOES_NOT_EXIST", message=f"Secret '{scope}/{key}' not found", status_code=404
-        )
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Secret '{scope}/{key}' not found")
     return _state["scopes"][scope]["secrets"][key]["value"]
-
-
-# ============================================================================
-# State Management
-# ============================================================================
-
-
-def get_state() -> Dict[str, Any]:
-    return _state.copy()
-
-
-def restore_state(data: Dict[str, Any]) -> None:
-    global _state
-    _state.update(data)
-
-
-def reset() -> None:
-    global _state
-    _state = {"scopes": {}}
