@@ -78,6 +78,11 @@ _SERVICE_DISPLAY_NAMES = {
     "workspace": "Workspace",
     "clusters": "Clusters",
     "cluster_policies": "Cluster Policies",
+    "workspace_settings": "Workspace Settings",
+    "dashboards": "Dashboards",
+    "policy_compliance": "Policy Compliance",
+    "libraries": "Cluster Libraries",
+    "command_execution": "Command Execution",
     "instance_pools": "Instance Pools",
     "jobs": "Jobs",
     "secrets": "Secrets",
@@ -211,6 +216,9 @@ async def lifespan(app: FastAPI):
             await stop_all()
             if serverless_service:
                 await serverless_service.reset()
+            command_execution = get_service_module("command_execution")
+            if command_execution:
+                await command_execution.reset()
             await notebook_server.stop()
             if _duckdb_pool:
                 await _duckdb_pool.close_all()

@@ -326,11 +326,23 @@ async def delete_alert_legacy(alert_id: str) -> dict:
 # -------------------------------------------------------------------- dashboards
 
 
-def _dashboard_or_404(dashboard_id: str) -> Dict[str, Any]:
+def dashboard_or_404(dashboard_id: str) -> Dict[str, Any]:
     stored = _state["dashboards"].get(dashboard_id)
     if stored is None:
         raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Dashboard '{dashboard_id}' not found")
     return stored
+
+
+def dashboard_queries(dashboard_id: str) -> List[tuple[str, str]]:
+    """(name, SQL text) of each query that the widgets of a dashboard show."""
+    found: Dict[str, tuple[str, str]] = {}
+    for widget in _state["widgets"].values():
+        visualization = _state["visualizations"].get(widget.get("visualization_id")) or {}
+        query_id = visualization.get("query_id")
+        if widget.get("dashboard_id") == dashboard_id and query_id and query_id not in found:
+            sql, _, _ = queries_service.resolve_query_for_execution(query_id)
+            found[query_id] = (queries_service._get_or_404(query_id).get("display_name") or query_id, sql)
+    return list(found.values())
 
 
 @router.post("/dashboards", response_model=None)
@@ -366,7 +378,7 @@ async def list_dashboards(
 @router.get("/dashboards/{dashboard_id}", response_model=None)
 async def get_dashboard(dashboard_id: str) -> Dict[str, Any]:
     """Get a dashboard, including the widgets placed on it."""
-    stored = _dashboard_or_404(dashboard_id)
+    stored = dashboard_or_404(dashboard_id)
     return {
         **stored,
         "widgets": [w for w in _state["widgets"].values() if w.get("dashboard_id") == dashboard_id],
@@ -376,7 +388,7 @@ async def get_dashboard(dashboard_id: str) -> Dict[str, Any]:
 @router.post("/dashboards/{dashboard_id}", response_model=None)
 async def update_dashboard(dashboard_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
     """Update a dashboard."""
-    stored = _dashboard_or_404(dashboard_id)
+    stored = dashboard_or_404(dashboard_id)
     stored.update({key: value for key, value in body.items() if key not in _READ_ONLY})
     stored["updated_at"] = _now_iso()
     return stored
@@ -385,7 +397,7 @@ async def update_dashboard(dashboard_id: str, body: Dict[str, Any]) -> Dict[str,
 @router.delete("/dashboards/{dashboard_id}")
 async def trash_dashboard(dashboard_id: str) -> dict:
     """Move a dashboard to the trash. Its widgets go with it."""
-    stored = _dashboard_or_404(dashboard_id)
+    stored = dashboard_or_404(dashboard_id)
     stored["is_archived"] = True
     return {}
 
@@ -393,7 +405,7 @@ async def trash_dashboard(dashboard_id: str) -> dict:
 @router.post("/dashboards/trash/{dashboard_id}")
 async def restore_dashboard(dashboard_id: str) -> dict:
     """Restore a dashboard from the trash."""
-    stored = _dashboard_or_404(dashboard_id)
+    stored = dashboard_or_404(dashboard_id)
     stored["is_archived"] = False
     return {}
 
@@ -406,7 +418,7 @@ async def create_widget(body: Dict[str, Any]) -> Dict[str, Any]:
     """Place a widget on a dashboard."""
     dashboard_id = body.get("dashboard_id")
     if dashboard_id:
-        _dashboard_or_404(dashboard_id)
+        dashboard_or_404(dashboard_id)
     widget_id = str(uuid.uuid4())
     stored = {**body, "id": widget_id}
     _state["widgets"][widget_id] = stored
@@ -478,7 +490,7 @@ def _permission_kind(object_type: str, object_id: str) -> str:
     elif object_type == "queries":
         queries_service._get_or_404(object_id)
     elif object_type == "dashboards":
-        _dashboard_or_404(object_id)
+        dashboard_or_404(object_id)
     elif object_type == "data_sources":
         sql_warehouses._warehouse(object_id)
     else:

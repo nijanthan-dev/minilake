@@ -101,6 +101,27 @@ def _seed_notebooks(target: Path) -> None:
             logger.warning(f"Failed to seed {notebook.name}: {e}")
 
 
+def kernel_env() -> dict[str, str]:
+    """The environment of a Python kernel: this MiniLake, and `dbutils`."""
+    return {
+        **os.environ,
+        "PYDEVD_DISABLE_FILE_VALIDATION": "1",
+        # So a notebook can reach the server that launched it without hardcoding a
+        # port. Loopback is right even in Docker: Jupyter is a child of this process,
+        # in the same network namespace.
+        "MINILAKE_HOST": f"http://127.0.0.1:{settings.port}",
+        # The Delta files a notebook writes must land where a sibling Spark container
+        # will also see them, which is this same data volume.
+        "MINILAKE_DATA_DIR": str(settings.data_dir),
+        # `WorkspaceClient()` and `dbutils` use this MiniLake, and never a real workspace that
+        # the environment of MiniLake names.
+        "DATABRICKS_HOST": f"http://127.0.0.1:{settings.port}",
+        "DATABRICKS_TOKEN": "minilake",
+        # IPython runs this file in each new kernel.
+        "PYTHONSTARTUP": str(Path(__file__).with_name("notebook_startup.py")),
+    }
+
+
 async def start() -> bool:
     """Launch JupyterLab on loopback. Returns whether it came up.
 
@@ -155,30 +176,12 @@ async def start() -> bool:
         "--LabApp.extension_manager=readonly",
     ]
 
-    env = {
-        **os.environ,
-        "PYDEVD_DISABLE_FILE_VALIDATION": "1",
-        # So a notebook can reach the server that launched it without hardcoding a
-        # port. Loopback is right even in Docker: Jupyter is a child of this process,
-        # in the same network namespace.
-        "MINILAKE_HOST": f"http://127.0.0.1:{settings.port}",
-        # The Delta files a notebook writes must land where a sibling Spark container
-        # will also see them, which is this same data volume.
-        "MINILAKE_DATA_DIR": str(settings.data_dir),
-        # `WorkspaceClient()` and `dbutils` use this MiniLake, and never a real workspace that
-        # the environment of MiniLake names.
-        "DATABRICKS_HOST": f"http://127.0.0.1:{settings.port}",
-        "DATABRICKS_TOKEN": "minilake",
-        # IPython runs this file in each new kernel.
-        "PYTHONSTARTUP": str(Path(__file__).with_name("notebook_startup.py")),
-    }
-
     try:
         _process = subprocess.Popen(
             command,
             stdout=subprocess.DEVNULL if not settings.verbose else None,
             stderr=subprocess.DEVNULL if not settings.verbose else None,
-            env=env,
+            env=kernel_env(),
         )
     except OSError as e:
         logger.warning(f"Failed to launch JupyterLab: {e}")

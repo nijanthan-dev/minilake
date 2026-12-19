@@ -20,119 +20,65 @@ from minilake.services.accounts.store import (
     add_read_routes,
     clean,
     get_record,
-    invalid,
     masked,
     new_id,
-    not_found,
     now_ms,
     put_record,
-    require_version_etag,
-    version_etag,
 )
+from minilake.services.setting_types import SettingTypes, named_metadata, named_setting, named_value
 from minilake.services.workspace_admin import check_ip_addresses
 
 router = APIRouter()
 
 # ------------------------------------------------------------------ settings with an etag
 
-# Route name -> the field that holds the value, and the value before anybody sets it.
-_SETTINGS: Dict[str, Any] = {
-    "shield_csp_enablement_ac": ("csp_enablement_account", {"is_enforced": False}),
-    "shield_esm_enablement_ac": ("esm_enablement_account", {"is_enforced": False}),
-    "disable_legacy_features": ("disable_legacy_features", {"value": False}),
-    "acct_ip_acl_enable": ("acct_ip_acl_enable", {"value": True}),
-    "dcp_acct_enable": ("personal_compute", {"value": "ON"}),
-    "llm_proxy_partner_powered": ("boolean_val", {"value": True}),
-    "llm_proxy_partner_powered_enforce": ("boolean_val", {"value": False}),
-}
+_SETTINGS = SettingTypes(
+    {
+        "shield_csp_enablement_ac": ("csp_enablement_account", {"is_enforced": False}),
+        "shield_esm_enablement_ac": ("esm_enablement_account", {"is_enforced": False}),
+        "disable_legacy_features": ("disable_legacy_features", {"value": False}),
+        "acct_ip_acl_enable": ("acct_ip_acl_enable", {"value": True}),
+        "dcp_acct_enable": ("personal_compute", {"value": "ON"}),
+        "llm_proxy_partner_powered": ("boolean_val", {"value": True}),
+        "llm_proxy_partner_powered_enforce": ("boolean_val", {"value": False}),
+    }
+)
 _SETTING = ACCOUNT + "/settings/types/{setting}/names/default"
-
-
-def _setting(acct: Account, setting: str) -> Record:
-    if setting not in _SETTINGS:
-        raise not_found(f"Setting {setting} does not exist.")
-    field, default = _SETTINGS[setting]
-    return acct["settings"].setdefault(setting, {"version": 0, field: default})
-
-
-def _setting_view(setting: str, stored: Record) -> Record:
-    field = _SETTINGS[setting][0]
-    return {field: stored[field], "etag": version_etag(setting, stored), "setting_name": "default"}
 
 
 @router.get(_SETTING, response_model=None)
 async def get_setting(account_id: str, setting: str) -> Record:
-    return _setting_view(setting, _setting(account(account_id), setting))
+    return _SETTINGS.view(account(account_id)["settings"], setting)
 
 
 @router.patch(_SETTING, response_model=None)
 async def update_setting(account_id: str, setting: str, req: UpdateSettingRequest) -> Record:
     """Change a setting. The body needs the current etag, and a 409 tells which one that is."""
-    stored = _setting(account(account_id), setting)
-    require_version_etag("setting", setting, stored, req.setting.get("etag"))
-    field = _SETTINGS[setting][0]
-    value = None
-    if isinstance(req.setting.get(field), dict):
-        value = masked({field: stored[field]}, req.setting, req.field_mask, {field}).get(field, {})
-        # A client leaves out a value that is false.
-        value = {k: False for k, default in _SETTINGS[setting][1].items() if isinstance(default, bool)} | value
-    if not value:
-        raise invalid(f"{field} is required")
-    stored.update({"version": stored["version"] + 1, field: value})
-    return _setting_view(setting, stored)
+    return _SETTINGS.update(account(account_id)["settings"], setting, req.setting, req.field_mask)
 
 
 @router.delete(_SETTING, response_model=None)
 async def delete_setting(account_id: str, setting: str, etag: Optional[str] = None) -> Record:
     """Go back to the default value."""
-    stored = _setting(account(account_id), setting)
-    if etag:
-        require_version_etag("setting", setting, stored, etag)
-    field, default = _SETTINGS[setting]
-    stored.update({"version": stored["version"] + 1, field: default})
-    return {"etag": version_etag(setting, stored)}
+    return _SETTINGS.delete(account(account_id)["settings"], setting, etag)
 
 
 # ----------------------------------------------------------------------- settings by name
 
 
-def _values(body: Record) -> Record:
-    """The value of a setting: one field such as `boolean_val`, the name of which is its type."""
-    values = {k: v for k, v in body.items() if v is not None and k not in ("name", "user_id")}
-    values = {k: v for k, v in values.items() if not k.startswith("effective_")}
-    if len(values) != 1:
-        raise invalid("Give exactly one value, for example boolean_val.")
-    return values
-
-
-def _named_view(name: str, values: Record) -> Record:
-    return {"name": name, **values, **{f"effective_{k}": v for k, v in values.items()}}
-
-
-def _metadata(stored: Dict[str, Record]) -> Dict[str, List[Record]]:
-    """The settings that somebody set. minilake does not have the list that Databricks has."""
-    return {"settings_metadata": [{"name": n, "type": next(iter(v))} for n, v in stored.items()]}
-
-
-def _named(stored: Dict[str, Record], name: str) -> Record:
-    if name not in stored:
-        raise not_found(f"Setting {name} is not set.")
-    return _named_view(name, stored[name])
-
-
 @router.get(ACCOUNT_V21 + "/settings-metadata", response_model=None)
-async def list_settings_metadata(account_id: str) -> Dict[str, List[Record]]:
-    return _metadata(account(account_id)["settings_v2"])
+async def list_settingsnamed_metadata(account_id: str) -> Dict[str, List[Record]]:
+    return named_metadata(account(account_id)["settings_v2"])
 
 
 @router.get(ACCOUNT_V21 + "/settings/{name}", response_model=None)
 async def get_named_setting(account_id: str, name: str) -> Record:
-    return _named(account(account_id)["settings_v2"], name)
+    return named_setting(account(account_id)["settings_v2"], name)
 
 
 @router.patch(ACCOUNT_V21 + "/settings/{name}", response_model=None)
 async def set_named_setting(account_id: str, name: str, body: Dict[str, Any]) -> Record:
-    account(account_id)["settings_v2"][name] = _values(body)
+    account(account_id)["settings_v2"][name] = named_value(body)
     return await get_named_setting(account_id, name)
 
 
@@ -143,18 +89,18 @@ def _preferences(account_id: str, user_id: str) -> Dict[str, Record]:
 
 
 @router.get(ACCOUNT_V21 + "/users/{user_id}/settings-metadata", response_model=None)
-async def list_preferences_metadata(account_id: str, user_id: str) -> Dict[str, List[Record]]:
-    return _metadata(_preferences(account_id, user_id))
+async def list_preferencesnamed_metadata(account_id: str, user_id: str) -> Dict[str, List[Record]]:
+    return named_metadata(_preferences(account_id, user_id))
 
 
 @router.get(ACCOUNT_V21 + "/users/{user_id}/settings/{name}", response_model=None)
 async def get_preference(account_id: str, user_id: str, name: str) -> Record:
-    return _named(_preferences(account_id, user_id), name) | {"user_id": user_id}
+    return named_setting(_preferences(account_id, user_id), name) | {"user_id": user_id}
 
 
 @router.patch(ACCOUNT_V21 + "/users/{user_id}/settings/{name}", response_model=None)
 async def set_preference(account_id: str, user_id: str, name: str, body: Dict[str, Any]) -> Record:
-    _preferences(account_id, user_id)[name] = _values(body)
+    _preferences(account_id, user_id)[name] = named_value(body)
     return await get_preference(account_id, user_id, name)
 
 

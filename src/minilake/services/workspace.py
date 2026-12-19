@@ -178,29 +178,29 @@ async def import_object(req: ImportWorkspaceRequest = Depends(_import_request)) 
             "NOT_IMPLEMENTED", f"Language '{req.language.value}' is not implemented (only PYTHON is supported)"
         )
 
-    normalized = _normalize(req.path)
-    file_path = _resolve(normalized)
-
-    if file_path.exists() and not req.overwrite:
-        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Path '{normalized}' already exists")
-
-    if file_path.is_dir():
-        raise DatabricksError("INVALID_REQUEST", f"Path '{normalized}' is a directory")
-
     try:
-        content_bytes = base64.b64decode(req.content, validate=True) if req.content else b""
+        content = base64.b64decode(req.content, validate=True) if req.content else b""
     except Exception as e:
         raise DatabricksError("INVALID_REQUEST", f"Invalid base64 content: {e}")
+    store_file(req.path, content, ObjectType.NOTEBOOK, bool(req.overwrite), language=Language.PYTHON.value)
+    return {}
 
-    metadata = _file_metadata(normalized, ObjectType.NOTEBOOK)
-    metadata["language"] = Language.PYTHON.value
+
+def store_file(path: str, content: bytes, object_type: ObjectType, overwrite: bool, **fields: Any) -> str:
+    """Write a file and its metadata. Returns the normalized path."""
+    normalized = _normalize(path)
+    file_path = _resolve(normalized)
+    if file_path.exists() and not overwrite:
+        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Path '{normalized}' already exists")
+    if file_path.is_dir():
+        raise DatabricksError("INVALID_REQUEST", f"Path '{normalized}' is a directory")
+    metadata = _file_metadata(normalized, object_type) | fields
     with path_errors():
         file_path.parent.mkdir(parents=True, exist_ok=True)
-        file_path.write_bytes(content_bytes)
+        file_path.write_bytes(content)
     _state["objects"][normalized] = metadata
-
-    logger.info(f"Imported workspace object: {normalized}")
-    return {}
+    logger.info(f"Stored workspace object: {normalized}")
+    return normalized
 
 
 @router.post("/workspace-files/import-file/{path:path}")
@@ -219,22 +219,7 @@ async def import_file(
     """
     # Read the body first: no other request can run between the check and the write.
     body = await request.body()
-    normalized = _normalize("/" + path)
-    file_path = _resolve(normalized)
-
-    if file_path.is_dir():
-        raise DatabricksError("INVALID_REQUEST", f"Path '{normalized}' is a directory")
-
-    if file_path.exists() and not file_path.is_dir() and not overwrite:
-        raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"Path '{normalized}' already exists")
-
-    metadata = _file_metadata(normalized, ObjectType.FILE)
-    with path_errors():
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-        file_path.write_bytes(body)
-    _state["objects"][normalized] = metadata
-
-    logger.info(f"Imported workspace file: {normalized}")
+    store_file("/" + path, body, ObjectType.FILE, bool(overwrite))
     return {}
 
 

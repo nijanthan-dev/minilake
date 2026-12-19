@@ -9,7 +9,15 @@ from uuid import uuid4
 
 import pytest
 from databricks.sdk import WorkspaceClient
-from databricks.sdk.service.compute import State
+from databricks.sdk.service.compute import (
+    AwsAttributes,
+    DataSecurityMode,
+    GetEventsOrder,
+    InitScriptInfo,
+    ListClustersFilterBy,
+    State,
+    WorkspaceStorageInfo,
+)
 
 
 def _spark_version() -> str:
@@ -177,3 +185,36 @@ def test_cluster_reference_endpoints(workspace_client: WorkspaceClient):
     assert len(versions.versions) > 0
 
     print("✓ Cluster reference endpoints (node types, zones, spark versions) work")
+
+
+@pytest.mark.crud
+def test_cluster_keeps_every_field(workspace_client: WorkspaceClient):
+    """The cloud fields and the access mode come back, so Terraform sees no drift."""
+    made = workspace_client.clusters.create_and_wait(
+        _spark_version(),
+        num_workers=0,
+        aws_attributes=AwsAttributes(zone_id="auto", ebs_volume_count=1),
+        data_security_mode=DataSecurityMode.SINGLE_USER,
+        single_user_name="me@example.com",
+        init_scripts=[InitScriptInfo(workspace=WorkspaceStorageInfo("/Shared/init.sh"))],
+    )
+    assert (made.aws_attributes.zone_id, made.aws_attributes.ebs_volume_count) == ("auto", 1)
+    assert made.data_security_mode == DataSecurityMode.SINGLE_USER and made.single_user_name == "me@example.com"
+    assert made.init_scripts[0].workspace.destination == "/Shared/init.sh"
+    edited = workspace_client.clusters.edit_and_wait(made.cluster_id, _spark_version(), num_workers=1)
+    assert edited.aws_attributes is None and not edited.init_scripts
+
+
+@pytest.mark.workflow
+def test_cluster_events_and_filters(workspace_client: WorkspaceClient):
+    made = workspace_client.clusters.create_and_wait(_spark_version(), num_workers=0, cluster_name="events")
+    other = workspace_client.clusters.create(_spark_version(), num_workers=0, cluster_name="other").response
+    workspace_client.clusters.pin(made.cluster_id)
+    workspace_client.clusters.delete_and_wait(made.cluster_id)
+    events = [e.type.value for e in workspace_client.clusters.events(made.cluster_id, order=GetEventsOrder.ASC)]
+    assert events == ["CREATING", "RUNNING", "PINNED", "TERMINATING"]
+    assert len(list(workspace_client.clusters.events(made.cluster_id, limit=1))) == 4, "the SDK reads every page"
+    pinned = workspace_client.clusters.list(filter_by=ListClustersFilterBy(is_pinned=True))
+    assert [c.cluster_id for c in pinned] == [made.cluster_id]
+    paged = workspace_client.clusters.list(page_size=1)
+    assert {made.cluster_id, other.cluster_id} <= {c.cluster_id for c in paged}

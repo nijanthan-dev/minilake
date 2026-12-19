@@ -33,6 +33,7 @@ from minilake.models.jobs import (
     DeleteJobRequest,
     DeleteRunRequest,
     JobInfo,
+    Library,
     ListJobsResponse,
     ListRunsResponse,
     NewClusterSpec,
@@ -255,12 +256,16 @@ async def create_job(req: CreateJobRequest) -> CreateJobResponse:
     return CreateJobResponse(job_id=job_id)
 
 
+def _job_or_404(job_id: int) -> Dict[str, Any]:
+    if job_id not in _state["jobs"]:
+        raise DatabricksError("NOT_FOUND", f"Job {job_id} not found")
+    return _state["jobs"][job_id]
+
+
 @router.get("/get", response_model=JobInfo)
 async def get_job(job_id: int = Query(...)) -> JobInfo:
     """Get a job by ID."""
-    if job_id not in _state["jobs"]:
-        raise DatabricksError("NOT_FOUND", f"Job {job_id} not found")
-    return JobInfo(**_state["jobs"][job_id])
+    return JobInfo(**_job_or_404(job_id))
 
 
 @router.get("/list", response_model=ListJobsResponse)
@@ -288,9 +293,7 @@ async def list_jobs(
 @router.post("/update")
 async def update_job(req: UpdateJobRequest) -> dict:
     """Partially update a job's settings."""
-    if req.job_id not in _state["jobs"]:
-        raise DatabricksError("NOT_FOUND", f"Job {req.job_id} not found")
-    job = _state["jobs"][req.job_id]
+    job = _job_or_404(req.job_id)
     new_settings = dict(job["settings"])
     if req.new_settings is not None:
         # Merge only the top-level fields the request actually sent. A plain dump also
@@ -317,19 +320,17 @@ async def update_job(req: UpdateJobRequest) -> dict:
 @router.post("/reset")
 async def reset_job(req: ResetJobRequest) -> dict:
     """Replace a job's settings entirely."""
-    if req.job_id not in _state["jobs"]:
-        raise DatabricksError("NOT_FOUND", f"Job {req.job_id} not found")
+    job = _job_or_404(req.job_id)
     new_settings = req.new_settings.model_dump(exclude_none=True)
     _validate_tasks(_tasks_from_settings(new_settings), new_settings.get("environments"))
-    _state["jobs"][req.job_id]["settings"] = new_settings
+    job["settings"] = new_settings
     return {}
 
 
 @router.post("/delete")
 async def delete_job(req: DeleteJobRequest) -> dict:
     """Delete a job."""
-    if req.job_id not in _state["jobs"]:
-        raise DatabricksError("NOT_FOUND", f"Job {req.job_id} not found")
+    _job_or_404(req.job_id)
     del _state["jobs"][req.job_id]
     return {}
 
@@ -403,7 +404,7 @@ def _resolve_sql_task(sql_task: SqlTask) -> tuple[str, Optional[str], Optional[s
             raise DatabricksError("INVALID_PARAMETER_VALUE", f"Alert '{sql_task.alert.alert_id}' has no query_id")
         return saved_queries.resolve_query_for_execution(query_id)
 
-    raise DatabricksError("INVALID_PARAMETER_VALUE", "sql_task must name one of: file, query, alert")
+    raise DatabricksError("INVALID_PARAMETER_VALUE", "sql_task must name one of: file, query, alert, dashboard")
 
 
 @dataclass
@@ -431,7 +432,7 @@ class _Context:
 
 
 async def _execute_sql_task(task: Task, context: _Context) -> _Outcome:
-    """Run the file, the query or the alert of a sql_task in minilake's own SQL engine."""
+    """Run the file, the query, the alert or the dashboard of a sql_task in minilake's own SQL engine."""
     from minilake.services import sql_statements, sql_warehouses
 
     sql_task = task.sql_task
@@ -439,6 +440,8 @@ async def _execute_sql_task(task: Task, context: _Context) -> _Outcome:
         raise DatabricksError("NOT_FOUND", f"Warehouse '{sql_task.warehouse_id}' not found")
     if sql_task.alert is not None:
         return await _evaluate_alert(sql_task.alert.alert_id, sql_task.warehouse_id, sql_task.parameters)
+    if sql_task.dashboard is not None:
+        return await _refresh_sql_dashboard(sql_task.dashboard.dashboard_id, sql_task.warehouse_id)
 
     sql_text, catalog, schema_name = _resolve_sql_task(sql_task)
     for key, value in (sql_task.parameters or {}).items():
@@ -478,6 +481,53 @@ async def _execute_alert_task(task: Task, context: _Context) -> _Outcome:
     if not alerts_v2.has(alert_id):
         raise DatabricksError("NOT_FOUND", f"Alert '{alert_id}' does not exist.")
     return await _evaluate_alert(alert_id, settings.get("warehouse_id"), settings.get("parameters"))
+
+
+def _dashboard_outcome(results: Dict[str, Any], output: Callable[[Dict[str, str]], Dict[str, Any]]) -> _Outcome:
+    """The end of a dashboard refresh: it fails when the query of one dataset fails."""
+    errors = {name: result.message for name, result in results.items() if isinstance(result, DatabricksError)}
+    lines = [f"{name}: {errors.get(name) or f'{result} rows'}" for name, result in results.items()]
+    message = f"{len(errors)} of {len(results)} datasets failed. {next(iter(errors.values()))}" if errors else None
+    state = RunResultState.FAILED if errors else RunResultState.SUCCESS
+    return _Outcome("\n".join(lines), message, state, output=output(errors))
+
+
+async def _execute_dashboard_task(task: Task, context: _Context) -> _Outcome:
+    """Run the query of every dataset of a dashboard. Nobody gets a mail."""
+    from minilake.services import dashboards
+
+    settings = task.dashboard_task
+    results = await dashboards.refresh(settings.get("dashboard_id") or "", settings.get("warehouse_id"))
+
+    def output(errors: Dict[str, str]) -> Dict[str, Any]:
+        snapshot = {"widget_error_details": [{"message": message} for message in errors.values()]}
+        return {"dashboard_output": {"page_snapshots": [snapshot]}}
+
+    return _dashboard_outcome(results, output)
+
+
+async def _refresh_sql_dashboard(dashboard_id: str, warehouse_id: str) -> _Outcome:
+    """Run the query of every widget of a legacy SQL dashboard."""
+    from minilake.services import preview_sql, sql_statements
+
+    preview_sql.dashboard_or_404(dashboard_id)
+    results: Dict[str, Any] = {}
+    for name, sql in preview_sql.dashboard_queries(dashboard_id):
+        try:
+            results[name] = len((await sql_statements._execute_sql_real(warehouse_id, sql, None, None))[1])
+        except DatabricksError as e:
+            results[name] = e
+
+    def output(errors: Dict[str, str]) -> Dict[str, Any]:
+        widgets = [
+            {"widget_title": name, "status": "FAILED", "error": {"message": errors[name]}}
+            if name in errors
+            else {"widget_title": name, "status": "SUCCESS"}
+            for name in results
+        ]
+        return {"sql_output": {"dashboard_output": {"warehouse_id": warehouse_id, "widgets": widgets}}}
+
+    return _dashboard_outcome(results, output)
 
 
 async def _execute_condition_task(task: Task, context: _Context) -> _Outcome:
@@ -563,6 +613,7 @@ async def _execute_for_each_task(task: Task, context: _Context) -> _Outcome:
 _LOCAL_EXECUTORS: Dict[str, Callable[[Task, _Context], Awaitable[_Outcome]]] = {
     "sql_task": _execute_sql_task,
     "alert_task": _execute_alert_task,
+    "dashboard_task": _execute_dashboard_task,
     "condition_task": _execute_condition_task,
     "run_job_task": _execute_run_job_task,
     "for_each_task": _execute_for_each_task,
@@ -571,8 +622,6 @@ _LOCAL_EXECUTORS: Dict[str, Callable[[Task, _Context], Awaitable[_Outcome]]] = {
 
 def _local_executor(task: Task) -> Optional[Callable[[Task, _Context], Awaitable[_Outcome]]]:
     """What runs this task in this process. None: it needs a container, or cannot run."""
-    if task.sql_task is not None and not (task.sql_task.file or task.sql_task.query or task.sql_task.alert):
-        return None
     return next((run for kind, run in _LOCAL_EXECUTORS.items() if getattr(task, kind) is not None), None)
 
 
@@ -598,6 +647,25 @@ def _resolve_secret_env_vars(spark_env_vars: Optional[Dict[str, str]]) -> Option
         else:
             resolved[key] = value
     return resolved
+
+
+def _on_its_cluster(task: Task, job_clusters: Dict[str, Any]) -> Task:
+    """The task with the settings of the job cluster or the existing cluster that it names.
+
+    MiniLake uses two of them: the environment variables, and the libraries of an existing cluster.
+    """
+    from minilake.services import clusters, libraries
+
+    fields = task.model_extra or {}
+    if task.new_cluster is not None:
+        return task
+    if shared := job_clusters.get(fields.get("job_cluster_key")):
+        return task.model_copy(update={"new_cluster": NewClusterSpec(**shared)})
+    if existing := clusters._state["clusters"].get(fields.get("existing_cluster_id")):
+        installed = [Library(**library) for library in libraries.for_task(existing["cluster_id"])]
+        spec = NewClusterSpec(spark_env_vars=existing.get("spark_env_vars"))
+        return task.model_copy(update={"new_cluster": spec, "libraries": [*(task.libraries or []), *installed]})
+    return task
 
 
 def _maven_packages(task: Task) -> Optional[List[str]]:
@@ -692,9 +760,7 @@ async def _execute_task(task: Task, context: _Context, task_run_id: int, own: Di
         _store_output(task_run_id, None, message)
         return ended(RunResultState.FAILED, message)
 
-    shared_cluster = context.job_clusters.get((task.model_extra or {}).get("job_cluster_key"))
-    if shared_cluster and task.new_cluster is None:
-        task = task.model_copy(update={"new_cluster": NewClusterSpec(**shared_cluster)})
+    task = _on_its_cluster(task, context.job_clusters)
     task, run_argv = _with_run_parameters(task, context.job_defaults, context.params)
     argv = context.argv + run_argv
     own = {"task.name": task.task_key, "task_key": task.task_key, "task.run_id": task_run_id, **own}

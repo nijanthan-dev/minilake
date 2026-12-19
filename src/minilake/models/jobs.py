@@ -111,8 +111,7 @@ class SqlTaskAlert(BaseModel):
 
 
 class SqlTaskDashboard(BaseModel):
-    """A legacy SQL dashboard, referenced by ID. Not supported: minilake has no
-    Dashboards API, so a task using it is SKIPPED rather than faked."""
+    """A legacy SQL dashboard, referenced by ID. The task runs the query of each widget."""
 
     dashboard_id: str
 
@@ -123,11 +122,10 @@ class SqlTaskDashboard(BaseModel):
 class SqlTask(BaseModel):
     """Runs a SQL statement or file against a warehouse.
 
-    `file`, `query` and `alert` all execute for real against minilake's own SQL
-    engine: a file is a .sql file in the workspace, a query is a saved query's
-    text, and an alert is the query it watches plus a condition evaluated over
-    the first row. `dashboard` references Databricks' Dashboards feature, which
-    minilake doesn't implement, so those tasks are SKIPPED rather than faked.
+    All four sources run for real against minilake's own SQL engine: a file is a
+    .sql file in the workspace, a query is a saved query's text, an alert is the
+    query it watches plus a condition evaluated over the first row, and a
+    dashboard is the queries of its widgets.
     """
 
     warehouse_id: str
@@ -169,7 +167,7 @@ class PypiLibrary(BaseModel):
 
 
 class Library(BaseModel):
-    """A task library. `maven` coordinates become `spark-submit --packages` (what a script
+    """A library of a task or of its cluster. `maven` coordinates become `spark-submit --packages` (what a script
     needs to use a format the base Spark image doesn't ship, Delta being the common case);
     `pypi` requirements are `pip install`ed and put on `PYTHONPATH`. `jar`/`whl` are
     accepted for request compatibility but ignored at run time."""

@@ -6,16 +6,10 @@ from pydantic import BaseModel, ConfigDict
 
 
 class CreateClusterRequest(BaseModel):
-    """Accepts (and ignores) the many optional real-Databricks fields we don't
-    model (aws_attributes, docker_image, ...) so real SDK/Terraform payloads
-    don't get rejected just for including them.
+    """The fields that minilake acts on have a type here. `CLUSTER_FIELDS` names every other
+    field of a cluster, such as aws_attributes or data_security_mode. Those come back unchanged."""
 
-    `policy_id` and `instance_pool_id` are the exception: those name resources
-    minilake now really has, so they are kept, validated on create, and reported
-    back: otherwise a cluster would silently forget the policy it was created
-    with and Terraform would see permanent drift."""
-
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="allow")
 
     spark_version: str
     cluster_name: Optional[str] = None
@@ -30,6 +24,33 @@ class CreateClusterRequest(BaseModel):
     policy_id: Optional[str] = None
     instance_pool_id: Optional[str] = None
     driver_instance_pool_id: Optional[str] = None
+    apply_policy_default_values: Optional[bool] = None
+
+
+# What a client can set, as in ClusterAttributes and ClusterSize of the SDK.
+CLUSTER_FIELDS = frozenset(CreateClusterRequest.model_fields) - {"apply_policy_default_values"} | {
+    "aws_attributes",
+    "azure_attributes",
+    "cluster_log_conf",
+    "data_security_mode",
+    "dependency_mode",
+    "docker_image",
+    "driver_node_type_flexibility",
+    "enable_elastic_disk",
+    "enable_local_disk_encryption",
+    "gcp_attributes",
+    "init_scripts",
+    "is_single_node",
+    "kind",
+    "remote_disk_throughput",
+    "runtime_engine",
+    "single_user_name",
+    "ssh_public_keys",
+    "total_initial_remote_disk_size",
+    "use_ml_runtime",
+    "worker_node_type_flexibility",
+    "workload_type",
+}
 
 
 class EditClusterRequest(CreateClusterRequest):
@@ -54,7 +75,7 @@ class CreateClusterResponse(BaseModel):
 
 
 class ClusterInfo(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="allow")
 
     cluster_id: str
     cluster_name: Optional[str] = None
@@ -82,6 +103,7 @@ class ClusterInfo(BaseModel):
 
 class ListClustersResponse(BaseModel):
     clusters: List[ClusterInfo] = []
+    next_page_token: Optional[str] = None
 
 
 class ClusterIdRequest(BaseModel):
@@ -120,6 +142,9 @@ class ClusterEventsRequest(BaseModel):
 
 class ClusterEventsResponse(BaseModel):
     events: List[Dict[str, Any]] = []
+    total_count: int = 0
+    next_page_token: Optional[str] = None
+    next_page: Optional[Dict[str, Any]] = None
 
 
 class NodeType(BaseModel):
