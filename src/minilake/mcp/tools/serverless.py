@@ -18,7 +18,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
 
     @mcp.tool()
     async def set_up_serverless_environment(environment_version: str) -> dict[str, Any]:
-        """Download the image of a serverless environment version. It is up to 1 GB: ask the user first.
+        """Download the image of a serverless environment version. It is about 0.5 GB: ask the user first.
 
         Returns at once. Call list_serverless_environments until the state is READY or FAILED.
 

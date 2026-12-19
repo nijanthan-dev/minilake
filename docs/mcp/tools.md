@@ -88,7 +88,7 @@ A lifecycle state machine with no Spark behind it. For real compute, use Jobs.
 | Tool | Purpose |
 |---|---|
 | `list_serverless_environments()` | Which of the versions 4, 5 and 6 are on this machine |
-| `set_up_serverless_environment(environment_version)` | Download a version, up to 1 GB. Nothing downloads before this or the first use |
+| `set_up_serverless_environment(environment_version)` | Download a version, about 0.5 GB. Nothing downloads before this or the first use |
 | `create_serverless_instance(environment_version, name, dependencies)` | Start an engine that programs connect to with Spark Connect |
 | `list_serverless_instances()` | State and address of each instance |
 | `delete_serverless_instance(name)` | Stop and remove an instance |
