@@ -555,6 +555,7 @@ def test_docker_error_does_not_show_index_credentials(monkeypatch, caplog):
         docker_executor, "_get_client", lambda: SimpleNamespace(containers=SimpleNamespace(create=fail))
     )
     monkeypatch.setattr(docker_executor, "_resolve_network", lambda: None)
+    monkeypatch.setattr(docker_executor, "security_options", lambda: [])
     with caplog.at_level(logging.DEBUG):
         result = docker_executor._run_container_sync("image", ["sh"], {}, 1)
 

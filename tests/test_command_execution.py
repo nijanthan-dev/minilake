@@ -1,5 +1,7 @@
 """Commands on a cluster, through the real SDK. The Python commands run in a real kernel."""
 
+import datetime
+
 import pytest
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import BadRequest, NotFound, NotImplemented
@@ -42,6 +44,24 @@ def test_python_context_keeps_its_variables(workspace_client: WorkspaceClient, c
     api.destroy(cluster_id, context_id)
     with pytest.raises(NotFound):
         api.context_status(cluster_id, context_id)
+
+
+@pytest.mark.workflow
+def test_cancel_stops_a_command_that_ignores_the_first_interrupt(workspace_client: WorkspaceClient, cluster_id: str):
+    """A kernel also ignores an interrupt that comes before the command starts."""
+    api = workspace_client.command_execution
+    context_id = api.create_and_wait(cluster_id=cluster_id, language=Language.PYTHON).id
+    code = "import time\ntry:\n    time.sleep(600)\nexcept KeyboardInterrupt:\n    time.sleep(600)"
+    slow = api.execute(cluster_id=cluster_id, context_id=context_id, language=Language.PYTHON, command=code)
+    cancelled = api.cancel_and_wait(
+        cluster_id=cluster_id,
+        context_id=context_id,
+        command_id=slow.response.id,
+        timeout=datetime.timedelta(seconds=30),
+    )
+    assert cancelled.status == CommandStatus.CANCELLED
+    assert run(workspace_client, cluster_id, context_id, "1 + 1").results.data == "2"
+    api.destroy(cluster_id, context_id)
 
 
 @pytest.mark.workflow

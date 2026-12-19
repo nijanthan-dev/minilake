@@ -24,6 +24,7 @@ router = APIRouter(prefix="/api/1.2", tags=["command_execution"])
 _contexts: Dict[str, "_Context"] = {}
 _MAX_CONTEXTS = 20
 _START_SECONDS = 60
+_INTERRUPT_SECONDS = 1
 
 
 class _Context:
@@ -68,6 +69,12 @@ class _Context:
         if self.manager is not None:
             with contextlib.suppress(Exception):
                 await self.manager.shutdown_kernel(now=True)
+
+    async def interrupt(self, command: Dict[str, Any]) -> None:
+        """Interrupt the kernel until the command stops: a kernel that did not start the command yet ignores it."""
+        while command["status"] == "Cancelling":
+            await self.manager.interrupt_kernel()
+            await asyncio.sleep(_INTERRUPT_SECONDS)
 
     async def run(self, command: Dict[str, Any]) -> None:
         async with self.lock:
@@ -213,7 +220,7 @@ async def cancel(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     elif command["status"] == "Running":
         command["status"] = "Cancelling"
         if context.manager is not None:
-            await context.manager.interrupt_kernel()
+            context.background(context.interrupt(command))
     return {"id": command["id"]}
 
 

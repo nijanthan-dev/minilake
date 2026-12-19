@@ -21,6 +21,7 @@ this file records what changed between releases.
 
 - A job on the default network of rootless Podman can call MiniLake. Before, such a call failed.
 - With SELinux, a job can use the data folder. Before, Spark stopped with `Permission denied`.
+- A cancelled Python command on a cluster always stops. Before, a cancel right after the start could have no effect.
 
 ## [1.13.0] - 2026-12-20
 
