@@ -955,6 +955,10 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
     return TableInfo(**table)
 
 
+# Spark keeps the catalog and the schema that were current at CREATE VIEW in these properties.
+_VIEW_CONTEXT = "view.catalogAndNamespace"
+
+
 async def _create_view(req: CreateTableRequest, catalog_name: str, schema_name: str) -> TableInfo:
     """Store a view of Spark, and make the same view for MiniLake SQL.
 
@@ -970,7 +974,7 @@ async def _create_view(req: CreateTableRequest, catalog_name: str, schema_name: 
     columns = [column.model_dump() for column in req.columns or []]
     properties = req.properties or {}
     # The names in the query start from the catalog and the schema that Spark used at that time.
-    context = [properties.get(f"view.catalogAndNamespace.part.{i}") for i in (0, 1)]
+    context = [properties.get(f"{_VIEW_CONTEXT}.part.{i}") for i in (0, 1)]
     name = ".".join(_quoted(part) for part in (catalog_name, schema_name, req.name))
     names = f" ({', '.join(_quoted(column['name']) for column in columns)})" if columns else ""
     try:
@@ -1008,13 +1012,27 @@ def _view_record(catalog_name: str, schema_name: str, name: str, definition: Opt
     }
 
 
-def register_sql_view(name: List[str], definition: str, catalog: str, schema_name: str) -> None:
+def register_sql_view(
+    name: List[str], definition: str, current_catalog: str, current_schema: str, keep_existing: bool
+) -> None:
     """Keep the query of a view that MiniLake SQL made, so that Spark can read the view too."""
-    catalog, schema_name, view = ([catalog, schema_name][: 3 - len(name)] + name)[-3:]
+    catalog, schema_name, view = ([current_catalog, current_schema][: 3 - len(name)] + name)[-3:]
     catalog, schema_name = _stored_schema(catalog, schema_name)
-    if f"{catalog}.{schema_name}" in _state["schemas"]:
-        record = _view_record(catalog, schema_name, view, definition)
-        _state["tables"][record["full_name"]] = record
+    if f"{catalog}.{schema_name}" not in _state["schemas"]:
+        return
+    record = _view_record(catalog, schema_name, view, definition)
+    # CREATE VIEW IF NOT EXISTS did not change a view that was there.
+    if keep_existing and any(known.lower() == record["full_name"].lower() for known in _state["tables"]):
+        return
+    current = _stored_schema(current_catalog, current_schema)
+    if ".".join(current) in _state["schemas"]:
+        # Spark looks here for the short table names in the query.
+        record["properties"] = {
+            f"{_VIEW_CONTEXT}.numParts": "2",
+            f"{_VIEW_CONTEXT}.part.0": current[0],
+            f"{_VIEW_CONTEXT}.part.1": current[1],
+        }
+    _state["tables"][record["full_name"]] = record
 
 
 def spark_only_view(sql: str) -> Optional[str]:

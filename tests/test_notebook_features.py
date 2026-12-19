@@ -164,6 +164,7 @@ def test_secret_comes_from_the_api_and_is_hidden_in_the_output(lake, monkeypatch
         def log_message(self, *_):
             pass
 
+    lake.write("child", "print('child', dbutils.widgets.get('p'))")
     server = ThreadingHTTPServer(("127.0.0.1", 0), Api)
     Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -171,12 +172,17 @@ def test_secret_comes_from_the_api_and_is_hidden_in_the_output(lake, monkeypatch
         result = lake.run(
             "value = dbutils.secrets.get('app', 'pw')\nprint(len(value), value)",
             "# MAGIC %sh echo synthetic-secret",
+            "dbutils.notebook.run('child', 60, {'p': value})",
+            "dbutils.widgets.text('kept', value)\ndbutils.library.restartPython()",
+            "print('restarted', dbutils.widgets.get('kept'))",
             "dbutils.secrets.get('app', 'none')",
             env=env,
         )
     finally:
         server.shutdown()
-    assert "16 [REDACTED]" in result.logs and "synthetic-secret" not in result.logs
+    for line in ("16 [REDACTED]", "child [REDACTED]", "restarted [REDACTED]"):
+        assert line in result.logs, result.logs
+    assert "synthetic-secret" not in result.logs
     assert result.exit_code == 1 and "Secret does not exist with scope: app and key: none" in result.logs
 
 

@@ -95,6 +95,29 @@ def test_view_of_minilake_sql_keeps_its_query_for_spark(lake):
     assert lake.get(f"{UC}/tables/lake.s.two").status_code == 404
 
 
+def test_view_of_minilake_sql_with_column_names(lake):
+    assert lake.sql("CREATE VIEW lake.s.v (a, `b c`) AS SELECT id, id + 1 FROM lake.s.t").status_code == 200
+    definition = lake.get(f"{UC}/tables/lake.s.v").json()["view_definition"]
+    assert definition == "SELECT * FROM (SELECT id, id + 1 FROM lake.s.t) AS `view`(`a`, `b c`)"
+
+
+def test_view_keeps_the_schema_of_its_short_names(lake):
+    """Spark must look for `t` in the schema that was current, and not in the schema of the view."""
+    lake.post(f"{UC}/schemas", json={"name": "other", "catalog_name": "lake"})
+    made = lake.sql("CREATE VIEW lake.other.v AS SELECT id FROM t", catalog="lake", schema="s")
+    assert made.status_code == 200, made.text
+    properties = lake.get(f"{UC}/tables/lake.other.v").json()["properties"]
+    assert [properties[f"view.catalogAndNamespace.part.{i}"] for i in (0, 1)] == ["lake", "s"]
+
+
+def test_create_view_if_not_exists_keeps_the_old_query(lake):
+    for number in (1, 2):
+        sql = f"CREATE VIEW IF NOT EXISTS lake.s.v AS SELECT {number} AS n"
+        assert lake.sql(sql).status_code == 200
+    assert rows(lake, "SELECT * FROM lake.s.v") == [[1]]
+    assert lake.get(f"{UC}/tables/lake.s.v").json()["view_definition"] == "SELECT 1 AS n"
+
+
 def test_view_needs_a_query(lake):
     view = spark_view("")
     assert lake.post(f"{UC}/tables", json=view).status_code == 400

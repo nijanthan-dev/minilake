@@ -1456,7 +1456,11 @@ def _register_view(databricks_sql: str, catalog: str, schema_name: str) -> None:
     if not isinstance(tree, exp.Create) or tree.expression is None or table is None:
         return
     name = [part.name for part in table.parts]
-    unity_catalog.register_sql_view(name, tree.expression.sql(dialect="databricks"), catalog, schema_name)
+    query = tree.expression.sql(dialect="databricks")
+    if isinstance(tree.this, exp.Schema) and tree.this.expressions:  # CREATE VIEW v (a, b)
+        names = ", ".join(exp.to_identifier(c.name, quoted=True).sql("databricks") for c in tree.this.expressions)
+        query = f"SELECT * FROM ({query}) AS `view`({names})"
+    unity_catalog.register_sql_view(name, query, catalog, schema_name, keep_existing=bool(tree.args.get("exists")))
 
 
 async def _execute_sql_real_typed(

@@ -805,6 +805,7 @@ class Runtime:
         task_values  {task: {name: value}} of the earlier tasks
         output       the file for the exit value and the task values
         next_cell    the first cell to run, after a restart of Python
+        secrets      the texts that the output must not show. Only in a file that this user can read
     """
 
     def __init__(self, context: Dict[str, Any]):
@@ -820,7 +821,7 @@ class Runtime:
         self.cell = 0
         self.spark: Any = None
         self._flags = 0
-        self._secrets: List[str] = []
+        self._secrets: List[str] = list(context.get("secrets") or [])
         self._names: Optional[Dict[str, Any]] = None
         self.dbutils = DBUtils(runtime=self)
 
@@ -1043,6 +1044,7 @@ class Runtime:
             "next_cell": self.cell + 1,
             "widgets": self.widgets,
             "own_task_values": self.output["task_values"],
+            "secrets": self._secrets,
         }
         if self.context.get("spark") == "connect":
             context["session_id"] = self.spark.session_id
@@ -1064,6 +1066,7 @@ class Runtime:
         widgets = {str(name): str(value) for name, value in arguments.items()}
         kind = self.context.get("spark") or ("connect" if os.environ.get("SPARK_REMOTE") else None)
         context = {"path": str(path), "data_dir": self.data_dir, "spark": kind, "widgets": widgets, "output": output}
+        context["secrets"] = self._secrets  # the arguments can hold them
         if kind == "classic":
             context["own_session"] = True
         sys.stdout.flush()

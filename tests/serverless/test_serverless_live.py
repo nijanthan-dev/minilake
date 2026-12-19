@@ -300,15 +300,18 @@ def test_views(api, python, schema):
     """)
     assert out == "[Row(id=3, name='n3')] ['big']"
     assert sql(api, f"SELECT * FROM {schema}.big") == [[3, "n3"]]
-    sql_view = f"CREATE VIEW {schema}.small AS SELECT name FROM {schema}.base WHERE id = 0"
+    catalog = schema.split(".")[0]
+    api("POST", "/api/2.1/unity-catalog/schemas", json={"name": "other", "catalog_name": catalog})
+    sql_view = f"CREATE VIEW {catalog}.other.small (label) AS SELECT name FROM base WHERE id = 0"
     warehouse = api("GET", "/api/2.0/sql/warehouses")["warehouses"][0]["id"]
-    api("POST", "/api/2.0/sql/statements", json={"statement": sql_view, "warehouse_id": warehouse})
+    body = {"statement": sql_view, "warehouse_id": warehouse, "catalog": catalog, "schema": "s"}
+    api("POST", "/api/2.0/sql/statements", json=body)
     out = python(f"""
-        print(spark.table("{schema}.small").collect())
+        print(spark.table("{catalog}.other.small").collect())
         spark.sql("DROP VIEW {schema}.big")
         print(spark.catalog.tableExists("{schema}.big"))
     """)
-    assert out.splitlines() == ["[Row(name='n0')]", "False"]
+    assert out.splitlines() == ["[Row(label='n0')]", "False"]
 
 
 def test_parameters_in_sql(python):
