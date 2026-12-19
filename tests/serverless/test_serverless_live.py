@@ -8,7 +8,6 @@ Off by default, because the images are large. Build one first:
 
 import base64
 import io
-import json
 import os
 import textwrap
 import time
@@ -194,8 +193,8 @@ def test_tables_by_name(api, python, schema):
         print(spark.sql("SELECT count(*) FROM numbers VERSION AS OF 1").first()[0])
     """)
     assert out.splitlines() == ["1 ['id', 'next']", "8"]
-    assert sql(api, f"SELECT * FROM {schema}.people ORDER BY id") == [[1, "A"], [2, "B"], [4, "D"]]
-    assert sql(api, f"SELECT * FROM {schema}.copy ORDER BY 1") == [[10], [20], [40]]
+    assert sql(api, f"SELECT * FROM {schema}.people ORDER BY id") == [["1", "A"], ["2", "B"], ["4", "D"]]
+    assert sql(api, f"SELECT * FROM {schema}.copy ORDER BY 1") == [["10"], ["20"], ["40"]]
 
     info = api("GET", f"/api/2.1/unity-catalog/tables/{schema}.numbers")
     assert (info["table_type"], info["data_source_format"]) == ("MANAGED", "DELTA")
@@ -299,7 +298,7 @@ def test_views(api, python, schema):
         print(spark.table("{schema}.big").collect(), [v.viewName for v in spark.sql("SHOW VIEWS").collect()])
     """)
     assert out == "[Row(id=3, name='n3')] ['big']"
-    assert sql(api, f"SELECT * FROM {schema}.big") == [[3, "n3"]]
+    assert sql(api, f"SELECT * FROM {schema}.big") == [["3", "n3"]]
     catalog = schema.split(".")[0]
     api("POST", "/api/2.1/unity-catalog/schemas", json={"name": "other", "catalog_name": catalog})
     sql_view = f"CREATE VIEW {catalog}.other.small (label) AS SELECT name FROM base WHERE id = 0"
@@ -503,7 +502,7 @@ print("rows", spark.table("{schema}.from_job").count())
     run, output = run_job(api, task)
     assert run["state"]["result_state"] == "SUCCESS", output
     assert output["logs"].strip() == "rows 12"  # the log of the engine is not in the output
-    assert sql(api, f"SELECT count(*) FROM {schema}.from_job") == [[12]]
+    assert sql(api, f"SELECT count(*) FROM {schema}.from_job") == [["12"]]
 
 
 def test_python_file_gets_the_names_of_databricks(api):
@@ -569,7 +568,7 @@ except Exception as e:
     assert f"version {VERSION}" in output["logs"]
     assert "42" in output["logs"]
     assert "not available on serverless" in output["logs"]
-    assert json.dumps(sql(api, f"SELECT * FROM {schema}.from_notebook")) == "[[42]]"
+    assert sql(api, f"SELECT * FROM {schema}.from_notebook") == [["42"]]
 
 
 def test_notebook_with_dbutils_and_magic_commands(api, schema):

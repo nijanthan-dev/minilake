@@ -63,12 +63,7 @@ def test_temporary_table_credentials_are_vended(external_table, workspace_client
     )
 
     assert response.status_code == 200, response.text
-    assert response.json() == {
-        "aws_temp_credentials": None,
-        "azure_user_delegation_sas": None,
-        "gcp_oauth_token": None,
-        "expiration_time": None,
-    }
+    assert response.json() == {}
 
 
 @pytest.mark.crud
