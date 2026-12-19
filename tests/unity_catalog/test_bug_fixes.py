@@ -248,9 +248,9 @@ def test_external_table_stays_without_native_table(api, names, prefix, tmp_path)
 
 
 @pytest.mark.error
-def test_storage_location_that_cannot_be_created_is_rejected(api, names, prefix, tmp_path):
-    (tmp_path / "file").write_text("x")
-    response = _external(api, names, tmp_path / "file" / "t")
+def test_storage_location_that_cannot_be_created_is_rejected(api, names, prefix):
+    # A folder inside a file. The server can run in another container, so the file must exist there too.
+    response = _external(api, names, "/etc/passwd/t")
     assert response.status_code == 400
     assert api("GET", f"{UC}/tables/{prefix}.ext").status_code == 404
 
