@@ -1538,7 +1538,7 @@ wheels = [
 
 [[package]]
 name = "minilake"
-version = "1.12.3"
+version = "1.12.4"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },

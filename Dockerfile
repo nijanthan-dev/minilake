@@ -33,13 +33,17 @@ USER root
 ARG DELTA_PACKAGE=io.delta:delta-spark_2.12:3.2.1
 ARG UC_PACKAGE=io.unitycatalog:unitycatalog-spark_2.12:0.2.1
 
-RUN mkdir -p /opt/ivy/cache /opt/ivy/jars && \
-    echo 'pass' > /tmp/warmup.py && \
-    /opt/spark/bin/spark-submit \
-        --packages "${DELTA_PACKAGE},${UC_PACKAGE}" \
-        --conf spark.jars.ivy=/opt/ivy \
-        /tmp/warmup.py && \
-    ls /opt/ivy/jars/*.jar > /dev/null
+# Maven Central sometimes refuses a download, so this tries three times, each time from an empty folder.
+RUN echo 'pass' > /tmp/warmup.py && \
+    for try in 1 2 3; do \
+        rm -rf /opt/ivy && mkdir -p /opt/ivy/cache /opt/ivy/jars && \
+        /opt/spark/bin/spark-submit \
+            --packages "${DELTA_PACKAGE},${UC_PACKAGE}" \
+            --conf spark.jars.ivy=/opt/ivy \
+            /tmp/warmup.py && \
+        ls /opt/ivy/jars/*.jar > /dev/null && exit 0; \
+        sleep $((try * 20)); \
+    done; exit 1
 
 # Ivy keeps every jar twice: in `cache/` and, under another name, in `jars/`. Keep one copy
 # and a link, which halves this layer. docker_executor._seed_ivy_cache copies the content

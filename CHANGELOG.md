@@ -8,6 +8,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
+## [1.12.4] - 2026-12-20
+
+### Fixed
+
+- The build of the main image tries a refused download from Maven Central again, up to three times.
+
+### Changed
+
+- The [page for the Databricks CLI](docs/databricks-cli.md) shows a permanent profile, and explains port 8000 (HTTP) and
+  port 8443 (HTTPS). The CLI accepts both, and HTTPS is optional.
+
 ## [1.12.3] - 2026-12-20
 
 Every feature of 1.12.2 is still here.
