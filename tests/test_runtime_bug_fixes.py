@@ -364,7 +364,7 @@ def test_old_single_task_format_runs(local_app):
 def _fake_results(monkeypatch, results):
     """Replace the executor: `results` maps a task key to its result state."""
 
-    async def execute(task, argv, environments):
+    async def execute(task, argv, environments, *_):
         state = jobs.RunState(life_cycle_state="TERMINATED", result_state=results.get(task.task_key, "SUCCESS"))
         return jobs.RunTaskInfo(task_key=task.task_key, state=state)
 

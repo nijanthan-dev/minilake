@@ -83,7 +83,8 @@ Jobs run `spark-submit` in a sibling container from `apache/spark:3.5.3-scala2.1
 Through the MCP server, `run_python_script` does the whole cycle in one call; through the
 REST API, create a job with a `spark_python_task` and trigger it. A `spark_python_task` script
 makes its own `SparkSession`. A `notebook_task` gets a ready `spark`, as on Databricks, and with
-the Delta library below that session can already use Delta.
+the Delta library below that session can already use Delta. It also has `dbutils` and the magic commands, see
+[Notebooks](serverless.md#notebooks).
 
 Anything touching Delta needs the jars, which the base image does not ship. Over MCP that
 is `delta=True`; over the Jobs API it is a `libraries` entry with the Maven coordinate
@@ -181,6 +182,8 @@ effect of each Delta operation is visible from the Databricks side. `OPTIMIZE`, 
 `DESCRIBE HISTORY` and `VERSION AS OF` are Delta protocol operations and run in Spark; they
 are not part of minilake's DuckDB SQL dialect, and the notebook says so rather than hiding
 it.
+
+`dbutils` is ready in each notebook, for files, secrets and widgets.
 
 **The kernel has no `pyspark`, deliberately**: the image carries no second Spark. Both
 notebooks submit their Spark work through the Jobs API, into the same sibling containers a

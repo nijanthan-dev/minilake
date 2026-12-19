@@ -27,8 +27,6 @@ from databricks.sdk.service.jobs import (
 )
 from databricks.sdk.service.workspace import ImportFormat, Language
 
-from minilake import notebook_source
-
 RUN_TIMEOUT = timedelta(minutes=15)
 
 
@@ -352,49 +350,98 @@ def test_job_run_notebook_writes_delta_with_the_delta_library(workspace_client: 
 
 
 @pytest.mark.workflow
-@pytest.mark.parametrize(
-    "content, message",
-    [
-        (
-            b"x = 1\n\n# COMMAND ----------\n\n# MAGIC %sql\n# MAGIC SELECT 1\n",
-            "Cell 2, line 5: '%sql' is not supported",
-        ),
-        (b"# MAGIC %run ./other\n", "Cell 1, line 1: '%run' is not supported"),
-        (b"-- Databricks notebook source\nSELECT 1\n", "This is a SQL notebook"),
-        (b'{"cells": [], "nbformat": 4}', "Jupyter (.ipynb) notebooks cannot run"),
-    ],
-    ids=["sql-cell", "run", "sql-notebook", "jupyter"],
-)
-def test_job_run_notebook_fails_with_the_reason_when_not_supported(
-    workspace_client: WorkspaceClient, content: bytes, message: str
-):
+def test_job_run_notebook_fails_with_the_reason_when_not_supported(workspace_client: WorkspaceClient):
     """A cell that cannot run fails the task with a reason. It is never skipped in silence."""
+    content = b"# Databricks notebook source\nx = 1\n\n# COMMAND ----------\n\n# MAGIC %scala\n# MAGIC val x = 1\n"
     run, _ = _run_notebook(workspace_client, _import_script(workspace_client, content, ""))
 
     assert run.state.result_state.value == "FAILED"
-    assert message in run.tasks[0].state.state_message
-
-    print(f"✓ Unsupported notebook fails with: {run.tasks[0].state.state_message}")
+    assert "Cell 2, line 6: '%scala' is not supported" in run.tasks[0].state.state_message
 
 
-@pytest.mark.crud
-def test_notebook_source_keeps_line_numbers():
-    """Text cells stay comments, %python cells become code, and no line moves."""
-    source = notebook_source.to_python(
-        b"# MAGIC %md\r\n# MAGIC %sql is only text here\r\n# COMMAND ----------\r\n"
-        b"# MAGIC %python\r\n# MAGIC if True:\r\n# MAGIC     x = 1\r\n"
+# Uses each feature that needs Spark. After the restart, Python must find the same Spark session.
+FULL_NOTEBOOK = """# Databricks notebook source
+dbutils.widgets.text("day", "mon")
+
+# COMMAND ----------
+
+# MAGIC %run {lib}
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC CREATE OR REPLACE TEMP VIEW t AS SELECT id, concat('n;', id) AS name FROM range(5);
+# MAGIC SELECT count(*) AS c, {day} AS d FROM t
+
+# COMMAND ----------
+
+print("SQL:", _sqldf.first(), inc(1))
+print("SECRET:", dbutils.secrets.get("{scope}", "k"))
+dbutils.fs.put("dbfs:/{scope}/in/a.json", '{{"a": 1}}', True)
+print("DBFS:", spark.read.json("dbfs:/{scope}/in").first())
+print("CHILD:", dbutils.notebook.run("{child}", 120, {{"n": 4}}))
+dbutils.jobs.taskValues.set("rows", 5)
+
+# COMMAND ----------
+
+dbutils.library.restartPython()
+
+# COMMAND ----------
+
+print("AFTER:", spark.table("t").count(), dbutils.widgets.get("day"))
+dbutils.notebook.exit("finished")
+"""
+
+
+@pytest.mark.serial
+@pytest.mark.workflow
+def test_job_run_notebook_with_dbutils_and_magic_commands(workspace_client: WorkspaceClient):
+    """End-to-end, with classic Spark. The second task gets a value from the first one."""
+    scope = f"scope_{uuid4().hex[:8]}"
+    workspace_client.secrets.create_scope(scope=scope)
+    workspace_client.secrets.put_secret(scope=scope, key="k", string_value="synthetic-secret")
+    lib = _import_script(workspace_client, b"# Databricks notebook source\ndef inc(x):\n    return x + 1\n", "")
+    child = _import_script(
+        workspace_client,
+        b"# Databricks notebook source\ndbutils.notebook.exit(spark.range(int(dbutils.widgets.get('n'))).count())\n",
+        "",
     )
-
-    assert source.split("\n") == [
-        "# MAGIC %md",
-        "# MAGIC %sql is only text here",
-        "# COMMAND ----------",
+    # Spark 3.5 has `:day` too.
+    source = FULL_NOTEBOOK.format(lib=lib, child=child, scope=scope, day=":day")
+    first = _import_script(workspace_client, source.encode(), "")
+    second = _import_script(
+        workspace_client,
+        b"# Databricks notebook source\nprint('GOT:', dbutils.widgets.get('p'), dbutils.jobs.taskValues.get('one', 'rows'))\n",
         "",
-        "if True:",
-        "    x = 1",
-        "",
-    ]
-    print("✓ Notebook source converted with the same line numbers")
+    )
+    job = workspace_client.jobs.create(
+        name="full-notebook",
+        tasks=[
+            Task(task_key="one", notebook_task=NotebookTask(notebook_path=first, base_parameters={"day": "tue"})),
+            Task(
+                task_key="two",
+                depends_on=[TaskDependency(task_key="one")],
+                notebook_task=NotebookTask(notebook_path=second, base_parameters={"p": "{{tasks.one.values.rows}}"}),
+            ),
+        ],
+    )
+    run = workspace_client.jobs.run_now(job_id=job.job_id).result(timeout=RUN_TIMEOUT)
+    one, two = (
+        workspace_client.jobs.get_run_output(run_id=next(t.run_id for t in run.tasks if t.task_key == key))
+        for key in ("one", "two")
+    )
+    assert run.state.result_state.value == "SUCCESS", one.logs + (two.logs or "")
+    for line in (
+        "SQL: Row(c=5, d='tue') 2",
+        "SECRET: [REDACTED]",
+        "DBFS: Row(a=1)",
+        "CHILD: 4",
+        "AFTER: 5 tue",
+    ):
+        assert line in one.logs, one.logs
+    assert "synthetic-secret" not in one.logs
+    assert one.notebook_output.result == "finished"
+    assert "GOT: 5 5" in two.logs
 
 
 @pytest.mark.serial

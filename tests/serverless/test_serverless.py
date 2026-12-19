@@ -1,7 +1,6 @@
 """Serverless without Docker: which environment a task gets, and the rules of the API."""
 
 import asyncio
-import json
 import uuid
 from pathlib import Path
 
@@ -243,11 +242,11 @@ def test_spark_gets_locations_as_uris(api, tmp_path):
     api.delete(f"/api/2.1/unity-catalog/catalogs/{catalog}", params={"force": "true"})
 
 
-def test_tables_api_refuses_views(api):
+def test_tables_api_refuses_other_types(api):
     catalog = f"c_{uuid.uuid4().hex[:6]}"
     api.post("/api/2.1/unity-catalog/catalogs", json={"name": catalog})
     api.post("/api/2.1/unity-catalog/schemas", json={"name": "s", "catalog_name": catalog})
-    view = {"catalog_name": catalog, "schema_name": "s", "name": "v", "table_type": "VIEW"}
+    view = {"catalog_name": catalog, "schema_name": "s", "name": "v", "table_type": "MATERIALIZED_VIEW"}
     assert api.post("/api/2.1/unity-catalog/tables", json=view).status_code == 501
     api.delete(f"/api/2.1/unity-catalog/catalogs/{catalog}", params={"force": "true"})
 
@@ -296,21 +295,11 @@ def test_dependency_folder_follows_the_content_of_a_wheel(program, tmp_path):
     assert program._dependency_folder(["-r /Workspace/r.txt"]).parent == Path("/tmp")
 
 
-def test_new_catalogs_are_added_once(program, monkeypatch, minilake_server, api):
-    catalog = f"c_{uuid.uuid4().hex[:6]}"
-    api.post("/api/2.1/unity-catalog/catalogs", json={"name": catalog})
-    monkeypatch.setenv("MINILAKE_URL", minilake_server)
-    conf, known = {}, set()
-
-    class Conf:
-        def set(self, key, value):
-            assert key not in conf
-            conf[key] = value
-
-    assert program.add_catalogs(Conf(), known) is None
-    assert program.add_catalogs(Conf(), known) is None
-    assert conf[f"spark.sql.catalog.{catalog}"] == "io.minilake.MiniLakeCatalog"
-    assert json.dumps(conf)  # plain text only
-    api.delete(f"/api/2.1/unity-catalog/catalogs/{catalog}", params={"force": "true"})
-    monkeypatch.setenv("MINILAKE_URL", "http://127.0.0.1:9")
-    assert isinstance(program.add_catalogs(Conf(), known), OSError)
+def test_engine_settings(program, monkeypatch):
+    monkeypatch.setenv("MINILAKE_DATA_DIR", "/data")
+    monkeypatch.setenv("SPARK_HOME", "/opt/spark")
+    command = program.engine_command("127.0.0.1")
+    assert "spark.hadoop.fs.viewfs.mounttable.default.link./Volumes=file:///data/volumes" in command
+    assert "spark.sql.variable.substitute=false" in command
+    monkeypatch.setenv("MINILAKE_SERVERLESS_STRICT", "0")
+    assert "spark.sql.variable.substitute=false" not in program.engine_command("127.0.0.1")

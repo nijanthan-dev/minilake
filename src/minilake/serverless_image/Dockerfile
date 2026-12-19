@@ -51,6 +51,8 @@ COPY --from=spark /opt/spark /opt/spark
 COPY --from=libraries /usr/local/lib/python3.12 /usr/local/lib/python3.12
 COPY --from=libraries /usr/local/bin /usr/local/bin
 COPY minilake_serverless.py /opt/minilake/minilake_serverless.py
+COPY dbruntime.py /usr/local/lib/python3.12/dist-packages/dbruntime.py
+RUN echo 'from dbruntime import DBUtils' > /usr/local/lib/python3.12/dist-packages/pyspark/dbutils.py
 # Four of these variables stop libraries that would send usage data or download at an import.
 ENV SPARK_HOME=/opt/spark \
     SPARK_REMOTE=sc://localhost:15002 \

@@ -98,6 +98,26 @@ Use the same job definition as on Databricks:
 - Versions 1 to 3 have no image here. Those tasks run with classic Spark, without the dependencies, and
   the server log says so.
 
+## Notebooks
+
+A `notebook_task` can be a Python or SQL source notebook, or an `.ipynb` file. These work as on Databricks:
+
+| In a cell | Notes |
+|---|---|
+| `dbutils.fs`, `%fs` | Paths in `/Volumes`, `/Workspace` and `dbfs:/`. There is no `mount` |
+| `dbutils.secrets` | The output shows `[REDACTED]` in place of a value |
+| `dbutils.widgets` | The parameters of the task give the values |
+| `dbutils.notebook.run` and `exit` | The other notebook has its own Python and its own Spark session |
+| `dbutils.jobs.taskValues` | Later tasks can also use `{{tasks.<name>.values.<key>}}` in their parameters |
+| `%sql` | `:name` gets the value of a widget. The last result is in `_sqldf` |
+| `%pip`, `dbutils.library.restartPython()` | The Spark session and its temporary views stay |
+| `%run`, `%sh`, `%md`, `%python` | `%run ./other $name="value"` also works |
+
+Notebooks in classic Spark have the same commands. In the built-in JupyterLab, `dbutils` is ready in each
+notebook, but there is no Spark.
+
+In your own code, `from databricks.sdk.runtime import dbutils` and `DBUtils(spark)` work too.
+
 ## Tables
 
 `spark.table("catalog.schema.table")` works without any setting, also for a catalog that you create
@@ -107,24 +127,72 @@ its files go away when you drop it.
 
 With `MINILAKE_PERSIST=1`, these tables are still there after a restart of MiniLake, like all other tables.
 
+`CREATE VIEW` makes a permanent view. MiniLake SQL can read it, if DuckDB can run its query. If not, the error
+gives the reason, and Spark can still read the view. A view that MiniLake SQL creates also works in Spark.
+
 Spark cannot read a managed table that MiniLake SQL created, because DuckDB holds its rows. Create the
 table in Spark, or make it an EXTERNAL table.
 
+## Auto Loader
+
+```python
+(spark.readStream.format("cloudFiles")
+    .option("cloudFiles.format", "json")
+    .option("cloudFiles.schemaLocation", "/Volumes/sales/store/landing/_schema")
+    .load("/Volumes/sales/store/landing/in")
+    .writeStream.option("checkpointLocation", "/Volumes/sales/store/landing/_checkpoint")
+    .option("mergeSchema", "true").trigger(availableNow=True).toTable("sales.store.orders"))
+```
+
+- It reads each file once, finds the schema, and keeps it in `schemaLocation`. A new column stops the stream with
+  `UNKNOWN_FIELD_EXCEPTION`, and the next start has the column, as on Databricks.
+- `inferColumnTypes`, `schemaHints`, `maxFilesPerTrigger`, partition folders, and the modes `addNewColumns`,
+  `failOnNewColumns` and `none` work.
+- MiniLake finds files by a list of the folder. It ignores the options for cloud notifications.
+- The `rescue` mode, `includeExistingFiles=false`, `allowOverwrites=true` and `cleanSource` give an error.
+- `_rescued_data` holds the whole record that did not parse, not only the wrong fields.
+
+## ai_query
+
+Databricks has its own models. MiniLake has none, so `ai_query` is off until you name a model server that you run.
+It must have the API format of OpenAI:
+
+```bash
+docker run ... -e MINILAKE_AI_URL=http://host.docker.internal:11434/v1 -e MINILAKE_AI_MODEL=<model> ...
+```
+
+```sql
+SELECT ai_query('my-endpoint', concat('Summarize: ', text), responseFormat => 'STRUCT<title: STRING>') FROM notes
+```
+
+- Without `MINILAKE_AI_MODEL`, the endpoint name is the model name.
+- `modelParameters`, `responseFormat`, `returnType` and `failOnError` work.
+- MiniLake refuses an address outside this machine and private networks, so your data does not go to the
+  internet. What the model server does with it is up to that server.
+- It works in Spark on serverless compute, not in MiniLake SQL or classic Spark.
+
+## What serverless refuses
+
+Code that Databricks serverless refuses also fails here, with the same error class: RDDs, `CACHE TABLE` and
+`REFRESH TABLE`, `DataFrame.checkpoint`, global temporary views, streams with another trigger than `availableNow` or
+`once`, `${name}` in SQL, and Spark settings other than the six that serverless has. `DataFrame.cache` and `persist`
+fail in version 4 and work from version 5.
+
+`MINILAKE_SERVERLESS_STRICT=0` turns these checks off.
+
 ## Differences from Databricks
 
-- The engine is open source Spark 4.3 with Delta Lake 4.5. Features that only Databricks has are not
-  there, such as Photon, `ai_query` and Auto Loader.
+- The engine is open source Spark 4.3 with Delta Lake 4.5. Photon and other features that only Databricks has
+  are not there.
 - `databricks.connect` is a small replacement on the open source Spark client. The real
   `databricks-connect` and `databricks-agents` packages are not in the images, because their licence
   allows use only with Databricks.
 - In version 5, `protobuf`, `grpcio`, `grpcio-status`, `googleapis-common-protos` and `zstandard` are newer
   than on Databricks. The Spark client needs that.
-- `%pip`, `%sql`, permanent views, `project_environment` and `base_environment` do not work.
-- There is no ready `dbutils` name. `WorkspaceClient().dbutils` from the Databricks SDK works for `fs` and
-  for the lists of `secrets`, but not for `secrets.get`, `notebook` and `fs.mounts`.
+- `project_environment`, `base_environment`, `%scala`, `%r`, `dbutils.fs.mount` and `dbutils.credentials` do not work.
 - There are no limits on memory or time as on real serverless, and no usage costs.
-- The local engine accepts some code that Databricks refuses: `CACHE TABLE`, global temporary views, and
-  streams with a `processingTime` trigger. A local pass does not prove that such code works there.
+- The engine can accept code that Databricks refuses for a reason that is not in the list above. Run your code once
+  on Databricks before you depend on it.
 
 ## Images
 

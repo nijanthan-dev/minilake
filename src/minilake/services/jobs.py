@@ -9,6 +9,8 @@ types are accepted but marked SKIPPED at run time (documented limitation).
 """
 
 import asyncio
+import functools
+import json
 import logging
 import re
 import time
@@ -49,6 +51,7 @@ from minilake.models.jobs import (
     single_task_to_tasks,
 )
 from minilake.notebook_source import UnsupportedNotebookError
+from minilake.serverless_image.dbruntime import find_notebook
 from minilake.services import workspace
 
 logger = logging.getLogger(__name__)
@@ -337,11 +340,21 @@ async def delete_job(req: DeleteJobRequest) -> dict:
 # ============================================================================
 
 
-def _store_output(task_run_id: int, logs: Optional[str], error: Optional[str]) -> None:
+def _store_output(
+    task_run_id: int, logs: Optional[str], error: Optional[str], notebook_result: Optional[str] = None
+) -> None:
     """Keep the output of a task, unless a reset removed its run in the meantime."""
     run = _current_run.get()
     if run is None or _state["runs"].get(run["run_id"]) is run:
-        _state.setdefault("task_outputs", {})[task_run_id] = {"logs": logs, "error": error}
+        output = {"logs": logs, "error": error}
+        if notebook_result is not None:
+            result = notebook_result.encode()
+            limit = notebook_source.MAX_RESULT_BYTES
+            output["notebook_output"] = {
+                "result": result[:limit].decode(errors="ignore"),
+                "truncated": len(result) > limit,
+            }
+        _state.setdefault("task_outputs", {})[task_run_id] = output
 
 
 def _read_sql_task_file(sql_path, display_path: str) -> str:
@@ -585,17 +598,61 @@ def _find_notebook(notebook_path: str) -> Optional[Path]:
     `databricks bundle` names a notebook without its extension but uploads the file with it.
     The formats that cannot run are found too, so their error is better than "not found".
     """
-    for extension in ("", ".py", ".ipynb", ".sql", ".scala"):
-        candidate = workspace.resolve_workspace_path(f"{notebook_path}{extension}")
-        if candidate.is_file():
-            return candidate
-    return None
+    return find_notebook(workspace.resolve_workspace_path(notebook_path))
+
+
+_TASK_VALUE_RE = re.compile(r"\{\{\s*tasks\.([\w-]+)\.values\.([\w-]+)\s*\}\}")
+
+
+def _with_task_values(parameter: str, values: Dict[str, Dict[str, Any]]) -> str:
+    """Replace `{{tasks.<task>.values.<name>}}` with the value that the earlier task set."""
+
+    def value(match: "re.Match[str]") -> str:
+        task, name = match.groups()
+        if name not in values.get(task, {}):
+            message = f"The task '{task}' did not set the value '{name}', which '{match.group(0)}' needs"
+            raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=message, status_code=400)
+        found = values[task][name]
+        return found if isinstance(found, str) else json.dumps(found)
+
+    return _TASK_VALUE_RE.sub(value, parameter)
+
+
+def _task_with_values(task: Task, values: Dict[str, Dict[str, Any]]) -> Task:
+    """The task, with the values of earlier tasks in its parameters."""
+
+    def replace(parameters: Any) -> Any:
+        if isinstance(parameters, dict):
+            return {name: replace(value) for name, value in parameters.items()}
+        if isinstance(parameters, list):
+            return [replace(value) for value in parameters]
+        return _with_task_values(parameters, values) if isinstance(parameters, str) else parameters
+
+    fields = {
+        "notebook_task": ("base_parameters",),
+        "spark_python_task": ("parameters",),
+        "python_wheel_task": ("parameters", "named_parameters"),
+        "sql_task": ("parameters",),
+    }
+    changed = {}
+    for kind, names in fields.items():
+        settings = getattr(task, kind)
+        if settings is not None:
+            changed[kind] = settings.model_copy(update={name: replace(getattr(settings, name)) for name in names})
+    return task.model_copy(update=changed)
 
 
 async def _execute_task(
-    task: Task, argv: List[str], environments: Optional[List[Dict[str, Any]]] = None
+    task: Task,
+    argv: List[str],
+    environments: Optional[List[Dict[str, Any]]] = None,
+    task_values: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> RunTaskInfo:
-    """Execute a single task for real. Returns its terminal RunTaskInfo."""
+    """Execute a single task for real. Returns its terminal RunTaskInfo.
+
+    `task_values` has the values that the earlier tasks of the run set. The task adds its own.
+    """
+    task_values = {} if task_values is None else task_values
     now_ms = int(time.time() * 1000)
     task_run_id = _next_run_id()
 
@@ -614,6 +671,11 @@ async def _execute_task(
     def failed(message: str) -> RunTaskInfo:
         _store_output(task_run_id, None, message)
         return ended(RunResultState.FAILED, message)
+
+    try:
+        task = _task_with_values(task, task_values)
+    except DatabricksError as e:
+        return failed(e.message)
 
     script_path = None
     if task.notebook_task is not None:
@@ -673,10 +735,12 @@ async def _execute_task(
     }
     try:
         if environment is not None:
-            result = await _run_serverless(task, environment, script_path, static_args + argv, common)
+            result = await _run_serverless(task, environment, script_path, static_args + argv, common, task_values)
         else:
             pypi_packages, pypi_index_urls = _pypi_libraries(task)
-            run_task = docker_executor.run_notebook_task if task.notebook_task else docker_executor.run_python_task
+            run_task = docker_executor.run_python_task
+            if task.notebook_task:
+                run_task = functools.partial(docker_executor.run_notebook_task, task_values=task_values)
             result = await run_task(
                 str(script_path),
                 args=static_args + argv,
@@ -688,7 +752,10 @@ async def _execute_task(
     except (docker_executor.InvalidLibraryError, UnsupportedNotebookError) as e:
         return failed(str(e))
 
-    _store_output(task_run_id, result.logs, result.error)
+    output = result.notebook_output or {}
+    _store_output(task_run_id, result.logs, result.error, output.get("result"))
+    if output.get("task_values"):
+        task_values[task.task_key] = output["task_values"]
     if result.timed_out:
         return ended(RunResultState.TIMEDOUT, "Task execution timed out")
     if result.stopped:
@@ -706,6 +773,7 @@ async def _run_serverless(
     script_path: Optional[Path],
     args: List[str],
     common: Dict[str, Any],
+    task_values: Dict[str, Dict[str, Any]],
 ) -> docker_executor.ExecutionResult:
     """Run a notebook, a Python file or a wheel in its serverless environment."""
     if task.python_wheel_task is not None:
@@ -715,10 +783,10 @@ async def _run_serverless(
         return await serverless.run_task(environment, command, **common)
     if task.notebook_task is None:
         return await serverless.run_task(environment, ["script", str(script_path), *args], **common)
-    source = notebook_source.to_python(script_path.read_bytes())
-    launcher = notebook_source.build_launcher(str(script_path), source, with_spark=True, serverless=True)
-    with docker_executor.notebook_launcher(launcher) as launcher_path:
-        return await serverless.run_task(environment, ["script", launcher_path, *args], **common)
+    with docker_executor.notebook_run(str(script_path), "connect", task_values=task_values) as run:
+        result = await serverless.run_task(environment, ["script", str(run.launcher), *args], **common)
+        result.notebook_output = notebook_source.read_output(run.folder)
+        return result
 
 
 def _stopped_result(run: Dict[str, Any]) -> Tuple[RunResultState, str]:
@@ -827,6 +895,7 @@ async def _execute_run_tasks(run_id: int, argv: List[str], params: Optional[RunN
     deps_by_key = {t.task_key: [d.task_key for d in (t.depends_on or [])] for t in tasks}
 
     results: Dict[str, RunTaskInfo] = {}
+    task_values: Dict[str, Dict[str, Any]] = {}
     job_clusters = {c["job_cluster_key"]: c.get("new_cluster") for c in settings.get("job_clusters") or []}
     job_defaults = {p["name"]: str(p.get("default") or "") for p in settings.get("parameters") or []}
     handle = _stop_handles[run_id]
@@ -854,7 +923,7 @@ async def _execute_run_tasks(run_id: int, argv: List[str], params: Optional[RunN
             if shared_cluster and task.new_cluster is None:
                 task = task.model_copy(update={"new_cluster": NewClusterSpec(**shared_cluster)})
             task, run_argv = _with_run_parameters(task, job_defaults, params or RunNowRequest(job_id=0))
-            results[task_key] = await _execute_task(task, argv + run_argv, settings.get("environments"))
+            results[task_key] = await _execute_task(task, argv + run_argv, settings.get("environments"), task_values)
 
     timeout_seconds = settings.get("timeout_seconds")
     timer = asyncio.get_running_loop().call_later(timeout_seconds, time_out) if timeout_seconds else None
@@ -1144,13 +1213,16 @@ async def get_run_output(run_id: int = Query(...)) -> RunOutputResponse:
 
     if run_id in task_outputs:
         out = task_outputs[run_id]
-        return RunOutputResponse(logs=out.get("logs"), error=out.get("error"))
+        return RunOutputResponse(**out)
 
     if run_id in _state["runs"]:
         run = _state["runs"][run_id]
         logs_parts = []
         error_parts = []
-        for task in run.get("tasks", []):
+        tasks = run.get("tasks", [])
+        # Databricks gives the exit value only for one task at a time.
+        only = task_outputs.get(tasks[0].get("run_id"), {}) if len(tasks) == 1 else {}
+        for task in tasks:
             task_run_id = task.get("run_id")
             out = task_outputs.get(task_run_id)
             if out:
@@ -1161,6 +1233,7 @@ async def get_run_output(run_id: int = Query(...)) -> RunOutputResponse:
         return RunOutputResponse(
             logs="\n".join(logs_parts) or None,
             error="\n".join(error_parts) or None,
+            notebook_output=only.get("notebook_output"),
         )
 
     raise DatabricksError(

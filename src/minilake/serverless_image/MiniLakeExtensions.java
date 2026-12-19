@@ -6,22 +6,35 @@ import org.apache.spark.sql.SparkSessionExtensions;
 import org.apache.spark.sql.catalyst.FunctionIdentifier;
 import org.apache.spark.sql.catalyst.TableIdentifier;
 import org.apache.spark.sql.catalyst.expressions.Expression;
+import org.apache.spark.sql.catalyst.expressions.ExpressionInfo;
 import org.apache.spark.sql.catalyst.parser.ParameterContext;
+import org.apache.spark.sql.catalyst.parser.ParameterHandler;
 import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.apache.spark.sql.catalyst.parser.ParserInterface;
 import org.apache.spark.sql.catalyst.parser.SqlStatementSplitResult;
 import org.apache.spark.sql.catalyst.plans.logical.LogicalPlan;
 import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.StructType;
+import scala.Tuple3;
 import scala.collection.immutable.Seq;
 import scala.runtime.AbstractFunction1;
 import scala.runtime.BoxedUnit;
 
-/** Adds `USE CATALOG name`, which Databricks has. Open source Spark writes it `SET CATALOG name`. */
+/**
+ * Adds what Databricks has and open source Spark does not: `USE CATALOG name` (Spark writes it `SET
+ * CATALOG name`), `ai_query` and Auto Loader. Also refuses SQL that serverless does not have.
+ */
 public class MiniLakeExtensions extends AbstractFunction1<SparkSessionExtensions, BoxedUnit> {
   @Override
   public BoxedUnit apply(SparkSessionExtensions extensions) {
     extensions.injectParser((session, parser) -> new Parser(parser));
+    extensions.injectFunction(
+        new Tuple3<>(
+            FunctionIdentifier.apply("ai_query"),
+            new ExpressionInfo(AiQuery.class.getName(), "ai_query"),
+            AiQuery::build));
+    // Not a normal resolution rule: those run after Spark looks for a data source with this name.
+    extensions.injectHintResolutionRule(AutoLoader::new);
     return BoxedUnit.UNIT;
   }
 
@@ -41,14 +54,30 @@ public class MiniLakeExtensions extends AbstractFunction1<SparkSessionExtensions
       return match.find() ? match.replaceFirst("$1SET") : sql;
     }
 
-    @Override
-    public LogicalPlan parsePlan(String sql) throws ParseException {
-      return spark.parsePlan(translate(sql));
+    private static LogicalPlan checked(LogicalPlan statement) {
+      Serverless.check(statement);
+      return statement;
     }
 
     @Override
+    public LogicalPlan parsePlan(String sql) throws ParseException {
+      return checked(spark.parsePlan(translate(sql)));
+    }
+
+    /** The parser of Delta ignores the parameters, so put their values in the text before it. */
+    @Override
     public LogicalPlan parsePlanWithParameters(String sql, ParameterContext parameters) throws ParseException {
-      return spark.parsePlanWithParameters(translate(sql), parameters);
+      String statement = translate(sql);
+      String filled;
+      try {
+        filled = ParameterHandler.substituteParameters(statement, parameters)._1();
+      } catch (RuntimeException e) {
+        if (!(((Throwable) e) instanceof ParseException)) {
+          throw e;
+        }
+        filled = statement; // a statement of Delta, or an error that the next line reports better
+      }
+      return parsePlan(filled);
     }
 
     @Override

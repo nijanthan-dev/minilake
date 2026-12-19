@@ -74,9 +74,8 @@ Start/stop are state flags; statements execute regardless.
 `create_secret_scope` · `list_secret_scopes` · `delete_secret_scope` · `put_secret` ·
 `list_secrets` · `delete_secret`
 
-There is deliberately **no `get_secret`**. Values are readable only from inside a job
-container, through `{{secrets/scope/key}}` resolution into environment variables, which is
-what real Databricks does.
+There is deliberately **no `get_secret`**, so that values do not reach the model. A job reads them with
+`dbutils.secrets.get`, or through `{{secrets/scope/key}}` in its environment variables.
 
 ## Clusters
 

@@ -80,7 +80,7 @@ def python(instance):
     def run(code, setup="from pyspark.sql import SparkSession\nspark = SparkSession.builder.getOrCreate()\n"):
         result = instance.exec_run(["python", "-W", "ignore", "-c", setup + textwrap.dedent(code)], demux=True)
         out, err = (part.decode() if part else "" for part in result.output)
-        assert result.exit_code == 0, err[-3000:]
+        assert result.exit_code == 0, f"{err[:2000]} ... {err[-2000:]}"
         return out.strip()
 
     return run
@@ -278,7 +278,6 @@ def test_external_table_and_volume_paths(api, python, schema):
 def test_catalog_made_after_the_start(api, python):
     catalog = f"late_{uuid.uuid4().hex[:6]}"
     api("POST", "/api/2.1/unity-catalog/catalogs", json={"name": catalog})
-    time.sleep(3)  # the engine looks every 2 seconds
     out = python(f"""
         spark.sql("CREATE SCHEMA {catalog}.s")
         spark.sql("CREATE TABLE {catalog}.s.t AS SELECT 'here' AS a")
@@ -287,6 +286,118 @@ def test_catalog_made_after_the_start(api, python):
     assert out == "here"
     assert sql(api, f"SELECT * FROM {catalog}.s.t") == [["here"]]
     api("DELETE", f"/api/2.1/unity-catalog/catalogs/{catalog}", params={"force": "true"})
+
+
+def test_views(api, python, schema):
+    """Spark and MiniLake SQL read the views of each other."""
+    out = python(f"""
+        spark.sql("USE CATALOG {schema.split(".")[0]}")
+        spark.sql("USE SCHEMA s")
+        spark.sql("CREATE TABLE base AS SELECT id, concat('n', id) AS name FROM range(4)")
+        spark.sql("CREATE VIEW big AS SELECT id, name FROM base WHERE id > 1")
+        spark.sql("CREATE OR REPLACE VIEW big AS SELECT id, name FROM base WHERE id > 2")
+        print(spark.table("{schema}.big").collect(), [v.viewName for v in spark.sql("SHOW VIEWS").collect()])
+    """)
+    assert out == "[Row(id=3, name='n3')] ['big']"
+    assert sql(api, f"SELECT * FROM {schema}.big") == [[3, "n3"]]
+    sql_view = f"CREATE VIEW {schema}.small AS SELECT name FROM {schema}.base WHERE id = 0"
+    warehouse = api("GET", "/api/2.0/sql/warehouses")["warehouses"][0]["id"]
+    api("POST", "/api/2.0/sql/statements", json={"statement": sql_view, "warehouse_id": warehouse})
+    out = python(f"""
+        print(spark.table("{schema}.small").collect())
+        spark.sql("DROP VIEW {schema}.big")
+        print(spark.catalog.tableExists("{schema}.big"))
+    """)
+    assert out.splitlines() == ["[Row(name='n0')]", "False"]
+
+
+def test_parameters_in_sql(python):
+    out = python("""
+        print(list(spark.sql("SELECT :x AS a, ':x' AS b", args={"x": "it is"}).first()))
+        print(list(spark.sql("SELECT ? + ? AS a", args=[1, 2]).first()))
+    """)
+    assert out.splitlines() == ["['it is', ':x']", "[3]"]
+
+
+def test_auto_loader(python, schema):
+    volume = f"/Volumes/{schema.replace('.', '/')}/landing"
+    out = python(f"""
+        import os
+        os.makedirs("{volume}/in", exist_ok=True)
+
+        def load():
+            stream = (spark.readStream.format("cloudFiles").option("cloudFiles.format", "json")
+                      .option("cloudFiles.schemaLocation", "{volume}/schema").load("{volume}/in"))
+            query = (stream.writeStream.option("checkpointLocation", "{volume}/checkpoint")
+                     .option("mergeSchema", "true").trigger(availableNow=True).toTable("{schema}.loaded"))
+            query.awaitTermination()
+            return spark.table("{schema}.loaded").count()
+
+        open("{volume}/in/a.json", "w").write('{{"a": 1}}')
+        print(load(), load())
+        open("{volume}/in/b.json", "w").write('{{"a": 2, "b": "new"}}')
+        try:
+            load()
+        except Exception as e:
+            print("UNKNOWN_FIELD_EXCEPTION" in str(e))
+        print(load(), sorted(spark.table("{schema}.loaded").columns))
+    """)
+    assert out.splitlines() == ["1 1", "True", "2 ['_rescued_data', 'a', 'b']"]
+
+
+def test_engine_refuses_what_serverless_does_not_have(python):
+    out = python("""
+        df = spark.range(1)
+        for name, call in {
+            "checkpoint": lambda: df.checkpoint(),
+            "cache table": lambda: spark.sql("CACHE TABLE x AS SELECT 1"),
+            "global view": lambda: df.createGlobalTempView("g"),
+            "setting": lambda: spark.conf.set("spark.executor.memory", "1g"),
+            "setting in sql": lambda: spark.sql("SET spark.sql.autoBroadcastJoinThreshold = 1"),
+            "stream": lambda: spark.readStream.format("rate").load().writeStream.format("noop")
+                .option("checkpointLocation", "/tmp/c").start(),
+            "cache": lambda: df.cache().count(),
+        }.items():
+            try:
+                call()
+                print(name, "works")
+            except Exception as e:
+                print(name, type(e).__name__)
+        spark.conf.set("spark.sql.shuffle.partitions", "7")
+        print(spark.conf.get("spark.sql.shuffle.partitions"))
+    """)
+    refused = "UnsupportedOperationException"
+    assert out.splitlines() == [
+        f"checkpoint {refused}",
+        f"cache table {refused}",
+        f"global view {refused}",
+        f"setting {refused}",
+        f"setting in sql {refused}",
+        f"stream {refused}",
+        f"cache {refused}" if VERSION == "4" else "cache works",
+        "7",
+    ]
+
+
+def test_dbfs_paths(python):
+    out = python("""
+        spark.range(3).write.format("delta").mode("overwrite").save("dbfs:/tmp/live")
+        spark.range(2).write.format("delta").mode("append").save("dbfs:/tmp/live")
+        from pyspark.dbutils import DBUtils
+        print(spark.read.load("dbfs:/tmp/live").count(), DBUtils(spark).fs.ls("dbfs:/tmp/live/_delta_log")[0].name[:5])
+        DBUtils(spark).fs.rm("dbfs:/tmp/live", True)
+    """)
+    assert out == "5 00000"
+
+
+def test_ai_query_is_off_without_a_server(python):
+    out = python("""
+        try:
+            spark.sql("SELECT ai_query('m', 'x')").collect()
+        except Exception as e:
+            print("MINILAKE_AI_URL" in str(e))
+    """)
+    assert out == "True"
 
 
 def test_instance_listens_only_on_this_machine(instance):
@@ -444,3 +555,53 @@ except Exception as e:
     assert "42" in output["logs"]
     assert "not available on serverless" in output["logs"]
     assert json.dumps(sql(api, f"SELECT * FROM {schema}.from_notebook")) == "[[42]]"
+
+
+def test_notebook_with_dbutils_and_magic_commands(api, schema):
+    scope = f"sl_{uuid.uuid4().hex[:6]}"
+    api("POST", "/api/2.0/secrets/scopes/create", json={"scope": scope})
+    api("POST", "/api/2.0/secrets/put", json={"scope": scope, "key": "k", "string_value": "synthetic-secret"})
+    filename, content = wheel("sl_pip")
+    upload(api, f"/Workspace/sl/{filename}", content)
+    upload(api, "/Workspace/sl/lib.py", b"# Databricks notebook source\ndef inc(x):\n    return x + 1\n")
+    child = b"# Databricks notebook source\ndbutils.notebook.exit(spark.range(int(dbutils.widgets.get('n'))).count())\n"
+    upload(api, "/Workspace/sl/child.py", child)
+    notebook = f"""# Databricks notebook source
+# MAGIC %run ./lib
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC CREATE OR REPLACE TABLE {schema}.magic AS SELECT id FROM range(5);
+# MAGIC SELECT count(*) AS c, :day AS d FROM {schema}.magic
+
+# COMMAND ----------
+
+from pyspark.sql.functions import udf
+print("SQL:", _sqldf.first(), spark.range(1).select(udf(inc, "long")("id").alias("x")).first())
+print("SECRET:", dbutils.secrets.get("{scope}", "k"))
+print("CHILD:", dbutils.notebook.run("child", 120, {{"n": 4}}))
+spark.range(3).createOrReplaceTempView("temporary")
+
+# COMMAND ----------
+
+# MAGIC %pip install --no-index /Workspace/sl/{filename}
+
+# COMMAND ----------
+
+dbutils.library.restartPython()
+
+# COMMAND ----------
+
+import sl_pip
+print("AFTER:", spark.table("temporary").count(), dbutils.widgets.get("day"))
+dbutils.notebook.exit("finished")
+"""
+    upload(api, "/Workspace/sl/full.py", notebook.encode())
+    task = {"notebook_path": "/Workspace/sl/full", "base_parameters": {"day": "tue"}}
+    run, output = run_job(api, {"environment_key": "default", "notebook_task": task})
+    assert run["state"]["result_state"] == "SUCCESS", output
+    for line in ("SQL: Row(c=5, d='tue') Row(x=1)", "SECRET: [REDACTED]", "CHILD: 4", "AFTER: 3 tue"):
+        assert line in output["logs"], output["logs"]
+    assert "synthetic-secret" not in output["logs"]
+    assert output["notebook_output"] == {"result": "finished", "truncated": False}

@@ -1428,6 +1428,37 @@ async def _translate_insert(sql: str, catalog: Optional[str], schema_name: Optio
     return statements[-1] if statements else sql
 
 
+_CREATE_VIEW_RE = re.compile(r"\s*CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\b", re.IGNORECASE)
+
+
+async def create_native_view(sql: str, catalog: str, schema_name: str) -> None:
+    """Make a view of Spark in DuckDB. The SQL is always Databricks SQL, whatever the setting is."""
+    async with _uc_session(catalog, schema_name) as conn:
+        try:
+            for statement in _translate_databricks_sql(conn, sql) or [sql]:
+                conn.execute(_rewrite_sql_for_duckdb(statement, conn))
+        except Exception as e:
+            raise DatabricksError(error_code="INVALID_REQUEST", message=str(e), status_code=400) from e
+
+
+def _register_view(databricks_sql: str, catalog: str, schema_name: str) -> None:
+    """After a CREATE VIEW: keep its query for Spark."""
+    import sqlglot
+    from sqlglot import exp
+
+    from minilake.services import unity_catalog
+
+    try:
+        tree = sqlglot.parse_one(databricks_sql, read="databricks")
+    except sqlglot.errors.SqlglotError:
+        return
+    table = tree.find(exp.Table)
+    if not isinstance(tree, exp.Create) or tree.expression is None or table is None:
+        return
+    name = [part.name for part in table.parts]
+    unity_catalog.register_sql_view(name, tree.expression.sql(dialect="databricks"), catalog, schema_name)
+
+
 async def _execute_sql_real_typed(
     warehouse_id: str,
     sql: str,
@@ -1518,6 +1549,8 @@ async def _execute_sql_real_typed(
             formatted_rows = [[_format_value(cell) for cell in row] for row in rows]
 
             logger.debug(f"SQL execution returned {len(rows)} rows")
+            if _CREATE_VIEW_RE.match(original_sql):
+                _register_view(original_sql, *_current_namespace(conn))
             return columns, column_types, formatted_rows, arrow_table, truncated
 
         except Exception as e:
@@ -1534,7 +1567,7 @@ async def _execute_sql_real_typed(
             logger.error(f"SQL execution failed: {type(e).__name__}")
             raise DatabricksError(
                 error_code="INVALID_REQUEST",
-                message=f"SQL execution failed: {str(e)}",
+                message=unity_catalog.spark_only_view(sql) or f"SQL execution failed: {str(e)}",
                 status_code=400,
             )
 

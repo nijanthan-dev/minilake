@@ -111,9 +111,11 @@ Jobs with an `environment_key` run in the same images.
 | Python, and the libraries of each version | The same, with a few newer versions in 5 | |
 | Job definition with `environment_key` and `dependencies` | The same | |
 | Engine | Open source Spark 4.3 and Delta Lake 4.5, in one container | Databricks engine with Photon, scales by itself |
-| `dbutils` from the Databricks SDK | `fs`, and `secrets` without `get` | Complete |
-| `%pip`, `%sql`, Auto Loader, `ai_query` | Not available | Available |
-| `CACHE TABLE`, global temporary views, `processingTime` streams | Accepted | Refused |
+| `dbutils`, `%sql`, `%pip`, `%run`, `%sh` in notebooks | Available, without `fs.mount` and `credentials` | Available |
+| Permanent views | Available, also from MiniLake SQL | Available |
+| Auto Loader (`cloudFiles`) | Finds new files by a folder list. No cloud notifications, no `rescue` mode | Complete |
+| `ai_query` | Uses a model server that you run. Off by default | Uses the models of Databricks |
+| `CACHE TABLE`, global temporary views, `processingTime` streams, most Spark settings | Refused, with the same error class | Refused |
 | Access | No password, only from your machine | Unity Catalog permissions |
 
 Test your logic here, and run it once on Databricks before you depend on it.
@@ -222,9 +224,9 @@ These are deliberate. MiniLake targets one developer running it locally.
   Spark-only syntax fails, and `arr[0]`, `ORDER BY` with NULLs, and `split` give other results.
 - **Clusters are a state machine.** There is no Spark on them; Spark runs through Jobs and serverless
   instances.
-- **A notebook job has no `dbutils`, and only `%md` and `%python` magic commands.** Other cells,
-  such as `%sql`, `%run` and `%pip`, fail the task with a message. The task parameters are in
-  `sys.argv`, as `name=value`.
+- **Notebook jobs run Python and SQL.** `%scala` and `%r` cells fail the task with a message. `dbutils`
+  has no `fs.mount` and no `credentials`.
+- **The built-in JupyterLab has `dbutils` but no Spark.** `%sql` cells work in notebook jobs, not there.
 - **MANAGED tables that SQL creates are DuckDB tables with no files**, so Spark cannot see them. Use
   EXTERNAL Delta tables, or create the table in serverless Spark.
 - **Single process.** DuckDB is single-writer, so concurrent load serializes on a lock.

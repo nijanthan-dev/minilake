@@ -384,7 +384,13 @@ class ListRunsResponse(BaseModel):
     prev_page_token: Optional[str] = None
 
 
+class NotebookOutput(BaseModel):
+    result: Optional[str] = None
+    truncated: bool = False
+
+
 class RunOutputResponse(BaseModel):
+    notebook_output: Optional[NotebookOutput] = None
     logs: Optional[str] = None
     logs_truncated: Optional[bool] = False
     error: Optional[str] = None

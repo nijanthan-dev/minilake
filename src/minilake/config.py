@@ -134,6 +134,13 @@ class Settings(BaseSettings):
     # context. The full logs stay available through get_run_output.
     mcp_max_log_chars: int = int(os.getenv("MINILAKE_MCP_MAX_LOG_CHARS") or "8000")
 
+    # What Databricks does not allow on serverless compute fails here too. "0" allows it.
+    serverless_strict: bool = True
+    # The address of an OpenAI-compatible model server, such as http://localhost:11434/v1, for
+    # `ai_query`. It must be on this machine or in a private network. Empty turns `ai_query` off.
+    ai_url: str = ""
+    # The model for every endpoint name. Empty sends the endpoint name as the model name.
+    ai_model: str = ""
     # Image of a serverless environment. `{version}` becomes 4, 5 or 6.
     serverless_image: str = f"ghcr.io/nijanthan-dev/minilake:serverless-{{version}}-{_package_version()}"
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 import shutil
 import time
 import uuid
@@ -359,6 +360,10 @@ async def _native_table(full_name: str) -> Optional[tuple[str, str]]:
         ) from e
 
 
+def _is_in_duckdb(record: dict) -> bool:
+    return record["table_type"] != "EXTERNAL" and not record.get("sql_error")
+
+
 def _forget_table(full_name: str) -> None:
     _state["tables"].pop(full_name, None)
     _state["external_tables"].pop(full_name, None)
@@ -372,7 +377,7 @@ async def _table_record(full_name: str) -> Optional[dict]:
     table that UC never saw gets a new record, and the record of a dropped table goes away.
     """
     record = _state["tables"].get(full_name)
-    if record is not None and (record["table_type"] == "EXTERNAL" or not get_duckdb_pool()):
+    if record is not None and (not _is_in_duckdb(record) or not get_duckdb_pool()):
         return record
     native = await _native_table(full_name)
     if native is None:
@@ -380,7 +385,7 @@ async def _table_record(full_name: str) -> Optional[dict]:
             _forget_table(full_name)
         return None
     catalog_name, schema_name, _ = _split_three_part(full_name, "table")
-    return record or _adopt_unregistered(catalog_name, schema_name, native[0])
+    return record or _adopt_unregistered(catalog_name, schema_name, *native)
 
 
 async def _duckdb_columns(catalog_name: str, schema_name: str, table_name: str) -> list[dict]:
@@ -834,13 +839,12 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
             status_code=409,
         )
 
+    if req.table_type == "VIEW":
+        return await _create_view(req, catalog_name, schema_name)
     if req.table_type not in ("MANAGED", "EXTERNAL"):
         raise DatabricksError(
             error_code="NOT_IMPLEMENTED",
-            message=(
-                f"This API cannot create an object of the type '{req.table_type}'. "
-                "Create a view with CREATE VIEW in a SQL statement. In Spark, use a temporary view"
-            ),
+            message=f"This API cannot create an object of the type '{req.table_type}'",
             status_code=501,
         )
 
@@ -951,7 +955,80 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
     return TableInfo(**table)
 
 
-def _adopt_unregistered(catalog_name: str, schema_name: str, table_name: str) -> dict:
+async def _create_view(req: CreateTableRequest, catalog_name: str, schema_name: str) -> TableInfo:
+    """Store a view of Spark, and make the same view for MiniLake SQL.
+
+    Spark always reads the stored query. DuckDB gets a translation of it, and some queries have
+    none. Then only Spark can read the view, and `sql_error` has the reason.
+    """
+    from minilake.services import sql_statements
+
+    if not req.view_definition:
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE", message="A VIEW needs view_definition", status_code=400
+        )
+    columns = [column.model_dump() for column in req.columns or []]
+    properties = req.properties or {}
+    # The names in the query start from the catalog and the schema that Spark used at that time.
+    context = [properties.get(f"view.catalogAndNamespace.part.{i}") for i in (0, 1)]
+    name = ".".join(_quoted(part) for part in (catalog_name, schema_name, req.name))
+    names = f" ({', '.join(_quoted(column['name']) for column in columns)})" if columns else ""
+    try:
+        await sql_statements.create_native_view(
+            f"CREATE VIEW {name}{names} AS {req.view_definition}", context[0] or catalog_name, context[1] or schema_name
+        )
+        sql_error = None
+    except DatabricksError as e:
+        sql_error = e.message
+    record = _view_record(catalog_name, schema_name, req.name, req.view_definition)
+    record.update(
+        columns=columns,
+        comment=req.comment,
+        properties=properties,
+        view_dependencies=req.view_dependencies,
+        sql_error=sql_error,
+        made_by_spark=True,
+    )
+    _state["tables"][record["full_name"]] = record
+    return await _table_info(record)
+
+
+def _quoted(name: str) -> str:
+    return "`" + name.replace("`", "``") + "`"
+
+
+def _view_record(catalog_name: str, schema_name: str, name: str, definition: Optional[str]) -> dict:
+    now_ms = _now_ms()
+    return {
+        **_adopt_unregistered(catalog_name, schema_name, name, "VIEW"),
+        "table_id": str(uuid.uuid4()),
+        "view_definition": definition,
+        "created_at": now_ms,
+        "updated_at": now_ms,
+    }
+
+
+def register_sql_view(name: List[str], definition: str, catalog: str, schema_name: str) -> None:
+    """Keep the query of a view that MiniLake SQL made, so that Spark can read the view too."""
+    catalog, schema_name, view = ([catalog, schema_name][: 3 - len(name)] + name)[-3:]
+    catalog, schema_name = _stored_schema(catalog, schema_name)
+    if f"{catalog}.{schema_name}" in _state["schemas"]:
+        record = _view_record(catalog, schema_name, view, definition)
+        _state["tables"][record["full_name"]] = record
+
+
+def spark_only_view(sql: str) -> Optional[str]:
+    """Why MiniLake SQL cannot read a view of Spark that this statement names."""
+    for record in _state["tables"].values():
+        if record.get("sql_error") and re.search(rf"\b{re.escape(record['name'])}\b", sql, re.IGNORECASE):
+            return (
+                f"MiniLake SQL cannot read the view '{record['full_name']}', because DuckDB cannot run its query. "
+                f"Spark can read it. The reason: {record['sql_error']}"
+            )
+    return None
+
+
+def _adopt_unregistered(catalog_name: str, schema_name: str, table_name: str, native_type: str = "BASE TABLE") -> dict:
     """A record for a DuckDB table UC never saw: created by raw DDL via the statements
     API. It is a real, queryable table, so it must still list and describe."""
     return {
@@ -961,7 +1038,7 @@ def _adopt_unregistered(catalog_name: str, schema_name: str, table_name: str) ->
         "full_name": f"{catalog_name}.{schema_name}.{table_name}",
         # Deterministic, so a table adopted from DuckDB keeps the same id across reads.
         "table_id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{catalog_name}.{schema_name}.{table_name}")),
-        "table_type": "MANAGED",
+        "table_type": "VIEW" if native_type == "VIEW" else "MANAGED",
         "data_source_format": None,
         "storage_location": None,
         "comment": None,
@@ -980,6 +1057,8 @@ async def _table_info(record: dict) -> TableInfo:
         record = {**record, "table_type": "MANAGED"}
     if external_tables.for_spark.get() and location and (path := external_tables.local_path(location)):
         record = {**record, "storage_location": path.as_uri()}
+    if record.get("made_by_spark"):
+        return TableInfo(**record)  # the columns have the types of Spark
     if external := _state["external_tables"].get(record["full_name"]):
         actual = await _external_columns(external)
     else:
@@ -1006,12 +1085,12 @@ async def list_tables(
     try:
         native = await _native_tables(catalog_name, schema_name)
         for full_name, record in list(records.items()):
-            if native.pop(record["name"].lower(), None) is None and record["table_type"] != "EXTERNAL":
+            if native.pop(record["name"].lower(), None) is None and _is_in_duckdb(record):
                 _forget_table(full_name)
                 del records[full_name]
-        for table_name, _ in native.values():
+        for table_name, native_type in native.values():
             full_name = f"{catalog_name}.{schema_name}.{table_name}"
-            records[full_name] = _adopt_unregistered(catalog_name, schema_name, table_name)
+            records[full_name] = _adopt_unregistered(catalog_name, schema_name, table_name, native_type)
     except Exception as e:
         logger.warning(f"Failed to list tables from DuckDB: {e}")
 
@@ -1030,7 +1109,7 @@ async def get_table(full_name: str) -> TableInfo:
             message=f"Table '{full_name}' not found",
             status_code=404,
         )
-    if external_tables.for_spark.get() and not record.get("storage_location"):
+    if external_tables.for_spark.get() and not (record.get("storage_location") or record.get("view_definition")):
         raise DatabricksError(
             error_code="INVALID_PARAMETER_VALUE",
             message=(

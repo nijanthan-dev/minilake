@@ -1,7 +1,7 @@
 """Unity Catalog Pydantic models."""
 
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -198,6 +198,9 @@ class CreateTableRequest(BaseModel):
     columns: Optional[List[ColumnInfo]] = None
     comment: Optional[str] = None
     properties: Optional[Dict[str, str]] = None
+    # For a VIEW: its query in Spark SQL, and the tables that the query reads.
+    view_definition: Optional[str] = None
+    view_dependencies: Optional[Dict[str, Any]] = None
 
 
 class CreateVolumeRequest(BaseModel):

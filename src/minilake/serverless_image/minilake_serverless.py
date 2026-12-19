@@ -17,26 +17,28 @@ import json
 import os
 import shutil
 import signal
+import site
 import socket
 import subprocess
 import sys
 import time
-import urllib.request
 import uuid
 from pathlib import Path
 
 PORT = 15002
 READY = "MiniLake serverless engine is ready"
 ENGINE_LOG = Path("/tmp/engine.log")
-CATALOG_REFRESH_SECONDS = 2
 START_TIMEOUT_SECONDS = 180
 
 SPARK_CONF = {
     "spark.master": "local[*]",
     "spark.plugins": "org.apache.spark.sql.connect.SparkConnectPlugin",
     "spark.connect.grpc.binding.port": str(PORT),
+    "spark.connect.grpc.interceptor.classes": "io.minilake.MiniLakeInterceptor",
     "spark.connect.extensions.relation.classes": "org.apache.spark.sql.connect.delta.DeltaRelationPlugin",
     "spark.connect.extensions.command.classes": "org.apache.spark.sql.connect.delta.DeltaCommandPlugin",
+    # An error is the message of Spark, without 80 lines of Java after it.
+    "spark.sql.connect.serverStacktrace.enabled": "false",
     "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension,io.minilake.MiniLakeExtensions",
     "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
     # As on Databricks: Delta is the default format, and the time zone is UTC.
@@ -47,6 +49,19 @@ SPARK_CONF = {
     "spark.ui.enabled": "false",
     "spark.log.level": "WARN",
 }
+
+
+def dbfs_conf(data_dir):
+    """Settings that let Spark use the `dbfs:/...` paths that `dbutils.fs.ls` returns."""
+    mounts = "spark.hadoop.fs.viewfs.mounttable.default"
+    return {
+        "spark.hadoop.fs.dbfs.impl": "org.apache.hadoop.fs.viewfs.ViewFileSystemOverloadScheme",
+        f"{mounts}.link./Volumes": f"file://{data_dir}/volumes",
+        f"{mounts}.link./Workspace": f"file://{data_dir}/workspace/Workspace",
+        f"{mounts}.linkFallback": f"file://{data_dir}/dbfs",
+        # How Delta writes its log there. The default needs a class that `dbfs` does not have.
+        "spark.delta.logStore.dbfs.impl": "io.delta.storage.LocalLogStore",
+    }
 
 
 def link_paths():
@@ -66,6 +81,8 @@ def link_paths():
 def install_dependencies(lines):
     """Install the dependencies of the environment on top of its own libraries."""
     if not lines:
+        # Python looks for this folder only at its start, so it exists before a notebook fills it.
+        Path(site.getusersitepackages()).mkdir(parents=True, exist_ok=True)
         return
     target = _dependency_folder(lines)
     if not target.is_dir():
@@ -112,47 +129,18 @@ def engine():
     """Run the engine in this process. `spark-submit` starts it, see `engine_command`."""
     from pyspark.sql import SparkSession
 
-    spark = SparkSession.builder.appName("minilake-serverless").getOrCreate()
-    conf = spark.sparkContext._jsc.sc().conf()
-    known = set()
-    failed = None
-    ready = False
-    while True:
-        error = add_catalogs(conf, known)
-        if error and not failed:
-            print(f"Cannot read the catalogs of MiniLake: {error}", flush=True)
-        failed = error
-        if not ready:
-            ready = True
-            print(READY, flush=True)
-        time.sleep(CATALOG_REFRESH_SECONDS)
-
-
-def add_catalogs(conf, known):
-    """Tell Spark about the catalogs of MiniLake. A new session sees each one from then on."""
-    url = os.environ.get("MINILAKE_URL")
-    if not url:
-        return None
-    try:
-        # No proxy: the address is always on this machine.
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(f"{url}/api/2.1/unity-catalog/catalogs", timeout=5) as response:
-            catalogs = json.load(response).get("catalogs") or []
-    except (OSError, ValueError) as e:
-        return e
-    for name in {catalog["name"] for catalog in catalogs} - known:
-        prefix = f"spark.sql.catalog.{name}"
-        conf.set(f"{prefix}.uri", f"{url}/_minilake/serverless/catalog")
-        conf.set(f"{prefix}.token", os.environ.get("DATABRICKS_TOKEN") or "minilake")
-        conf.set(f"{prefix}.deltaRestApi.enabled", "false")
-        conf.set(f"{prefix}.managedRoot", f"file://{os.environ['MINILAKE_DATA_DIR']}/managed-tables")
-        conf.set(prefix, "io.minilake.MiniLakeCatalog")
-        known.add(name)
-    return None
+    SparkSession.builder.appName("minilake-serverless").getOrCreate()
+    print(READY, flush=True)
+    signal.pause()
 
 
 def engine_command(bind_address):
     conf = {**SPARK_CONF, "spark.connect.grpc.binding.address": bind_address}
+    if os.environ.get("MINILAKE_SERVERLESS_STRICT") != "0":
+        conf["spark.sql.variable.substitute"] = "false"  # serverless has no `${name}`
+    data_dir = os.environ.get("MINILAKE_DATA_DIR")
+    if data_dir:
+        conf.update(dbfs_conf(data_dir))
     command = [f"{os.environ['SPARK_HOME']}/bin/spark-submit"]
     for key, value in conf.items():
         command += ["--conf", f"{key}={value}"]

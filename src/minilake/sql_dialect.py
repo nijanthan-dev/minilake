@@ -757,6 +757,9 @@ def _translate_expressions(tree: exp.Expression, column_types: Callable[[str], D
         if alias is not None and alias.find(exp.Placeholder, exp.Parameter):
             raise UnsupportedSQLError("Time travel (table@v1) is not available")
 
+    if any(node.name.lower() == "ai_query" for node in tree.find_all(exp.Anonymous)):
+        raise UnsupportedSQLError("ai_query is not available in MiniLake SQL. Use it in Spark, on serverless compute")
+
     columns = _Columns(tree, column_types)
 
     for select in list(tree.find_all(exp.Select)):

@@ -1,10 +1,12 @@
-"""Secrets endpoints tests: real CRUD; values never readable via the API
-(matches real Databricks: dbutils.secrets.get() only, not direct API calls)."""
+"""Secrets endpoints tests: real CRUD, and values that programs can read but web pages cannot."""
 
+import base64
 from uuid import uuid4
 
+import httpx
 import pytest
 from databricks.sdk import WorkspaceClient
+from databricks.sdk.errors import NotFound
 
 
 @pytest.mark.crud
@@ -48,18 +50,28 @@ def test_secrets_delete_secret_and_scope(workspace_client: WorkspaceClient):
     print("✓ Secret and scope deletion works for real")
 
 
-@pytest.mark.error
-def test_secrets_get_secret_always_rejected(workspace_client: WorkspaceClient):
-    """Test: get_secret (direct API call) is always rejected, matching real
-    Databricks: secrets are only readable via dbutils inside a running job."""
+@pytest.mark.crud
+def test_secrets_get_secret(workspace_client: WorkspaceClient):
+    """Test: the SDK reads a value in base64, which is what `dbutils.secrets.get` uses."""
     scope = f"scope_{uuid4().hex[:8]}"
     workspace_client.secrets.create_scope(scope=scope)
-    workspace_client.secrets.put_secret(scope=scope, key="k", string_value="v")
+    workspace_client.secrets.put_secret(scope=scope, key="k", string_value="väl")
 
-    with pytest.raises(Exception):
-        workspace_client.secrets.get_secret(scope=scope, key="k")
+    assert base64.b64decode(workspace_client.secrets.get_secret(scope=scope, key="k").value).decode() == "väl"
+    assert workspace_client.dbutils.secrets.get(scope, "k") == "väl"
+    with pytest.raises(NotFound):
+        workspace_client.secrets.get_secret(scope=scope, key="other")
 
-    print("✓ Direct get_secret call correctly rejected")
+
+@pytest.mark.error
+@pytest.mark.parametrize("header", [{"Origin": "http://localhost:3000"}, {"Sec-Fetch-Site": "same-origin"}])
+def test_secrets_are_not_for_web_pages(workspace_client: WorkspaceClient, minilake_server, header):
+    scope = f"scope_{uuid4().hex[:8]}"
+    workspace_client.secrets.create_scope(scope=scope)
+    workspace_client.secrets.put_secret(scope=scope, key="k", string_value="synthetic")
+
+    reply = httpx.get(f"{minilake_server}/api/2.0/secrets/get", params={"scope": scope, "key": "k"}, headers=header)
+    assert reply.status_code == 403 and "synthetic" not in reply.text
 
 
 @pytest.mark.error

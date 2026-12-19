@@ -14,6 +14,7 @@ import org.apache.spark.sql.connector.catalog.StagedTable;
 import org.apache.spark.sql.connector.catalog.StagingTableCatalog;
 import org.apache.spark.sql.connector.catalog.Table;
 import org.apache.spark.sql.connector.catalog.TableCatalog;
+import org.apache.spark.sql.connector.catalog.View;
 import org.apache.spark.sql.connector.expressions.Transform;
 import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
@@ -133,9 +134,22 @@ public class MiniLakeCatalog extends UCSingleCatalog {
     }
   }
 
+  /** The connector cannot replace a view. Put the old one back if the new one is not possible. */
+  @Override
+  public View replaceView(Identifier name, View view) {
+    View old = loadView(name);
+    dropView(name);
+    try {
+      return createView(name, view);
+    } catch (RuntimeException e) {
+      createView(name, old);
+      throw e;
+    }
+  }
+
   /** Spark handles these exceptions, but the Scala class above does not declare them for Java. */
   @SuppressWarnings("unchecked")
-  private static <E extends Throwable> RuntimeException unchecked(Throwable e) throws E {
+  static <E extends Throwable> RuntimeException unchecked(Throwable e) throws E {
     throw (E) e;
   }
 }

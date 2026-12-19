@@ -28,7 +28,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 from urllib.parse import urlparse
 
 import docker
@@ -36,6 +36,7 @@ from docker.errors import APIError, DockerException
 
 from minilake import notebook_source
 from minilake.config import ensure_writable_dir, settings
+from minilake.serverless_image import minilake_serverless
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ _IVY_SEED_MARKER = ".minilake-seeded"
 # directory per distinct set of libraries, so an unchanged set is installed once.
 _PIP_LIBS_DIRNAME = ".pip-libs"
 
-# Where the launcher script of a notebook run is kept while it runs, on the shared data volume.
+# Where the launcher and the output of a notebook run are while it runs, on the shared data volume.
 _NOTEBOOK_RUNS_DIRNAME = ".notebook-runs"
 
 # Delta is built in on Databricks. Here a task adds it as a Maven library, and the session that
@@ -155,6 +156,7 @@ class ExecutionResult:
     timed_out: bool = False
     error: Optional[str] = None
     stopped: bool = False  # ended by StopHandle.stop(), not by itself
+    notebook_output: Optional[Dict[str, Any]] = None  # see notebook_source.read_output
 
 
 class StopHandle:
@@ -291,8 +293,8 @@ def _run_container_sync(
     volumes: dict,
     timeout_seconds: Optional[int],
     env: Optional[Dict[str, str]] = None,
-    handle: Optional[StopHandle] = None,
     extra_hosts: Optional[Dict[str, str]] = None,
+    handle: Optional[StopHandle] = None,
 ) -> ExecutionResult:
     """Blocking: spawn a container, wait for it, collect logs, remove it."""
     handle = handle or StopHandle()
@@ -376,9 +378,8 @@ def _job_api_env(in_container: bool) -> Dict[str, str]:
     """DATABRICKS_HOST / DATABRICKS_TOKEN for a job, so `WorkspaceClient()` needs no arguments.
 
     `MINILAKE_JOB_API_URL` overrides the address. Otherwise it is derived: loopback for a
-    plain subprocess, or this container's own address on the job container's network. If
-    that cannot be determined, nothing is injected rather than pointing the job at a
-    `localhost` that is not minilake.
+    plain subprocess, or this container's own address on the job container's network. The
+    result is empty if minilake does not run in a container, see `container_api`.
     """
     host = os.environ.get("MINILAKE_JOB_API_URL", "").strip().rstrip("/")
     if not host:
@@ -394,6 +395,19 @@ def _job_api_env(in_container: bool) -> Dict[str, str]:
         "DATABRICKS_HOST": host,
         "DATABRICKS_TOKEN": os.environ.get("MINILAKE_JOB_TOKEN") or DEFAULT_JOB_TOKEN,
     }
+
+
+def container_api() -> "tuple[Dict[str, str], Optional[Dict[str, str]]]":
+    """Blocking: (variables with the address of MiniLake, extra hosts) for a container."""
+    api = _job_api_env(in_container=True)
+    if api:
+        return api, None
+    # MiniLake runs without a container. Docker gives its machine this name.
+    api = {
+        "DATABRICKS_HOST": f"http://host.docker.internal:{settings.port}",
+        "DATABRICKS_TOKEN": os.environ.get("MINILAKE_JOB_TOKEN") or DEFAULT_JOB_TOKEN,
+    }
+    return api, {"host.docker.internal": "host-gateway"}
 
 
 def _run_process(
@@ -562,12 +576,15 @@ async def run_python_task(
         libs_target = _pip_libs_target(pypi_packages, pypi_index_urls)
         ensure_writable_dir(libs_target.parent)
         command = _container_command(command, pypi_packages, pypi_index_urls, libs_target)
-    job_env = {**await asyncio.to_thread(_job_api_env, True), **(env or {})}
+    api, extra_hosts = await asyncio.to_thread(container_api)
+    job_env = {**api, **(env or {})}
 
     # Not the command: it holds the package index URLs, which can have credentials, and the job
     # parameters. services/jobs.py logs the run and the task.
     logger.info(f"Running job task in container: image={spark_image}")
-    return await _run_in_thread(handle, _run_container_sync, spark_image, command, volumes, timeout_seconds, job_env)
+    return await _run_in_thread(
+        handle, _run_container_sync, spark_image, command, volumes, timeout_seconds, job_env, extra_hosts
+    )
 
 
 async def run_notebook_task(
@@ -579,43 +596,71 @@ async def run_notebook_task(
     pypi_packages: Optional[List[str]] = None,
     pypi_index_urls: Optional[List[str]] = None,
     handle: Optional[StopHandle] = None,
+    task_values: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> ExecutionResult:
-    """Run a Databricks Python notebook as a job task, with `spark` ready to use.
+    """Run a Databricks notebook as a job task, with `spark` and `dbutils` ready to use.
 
     spark-submit gets a launcher that ends in `.py`, so the notebook itself needs no file
-    extension. Raises `UnsupportedNotebookError` for a notebook that cannot run here. The
-    other arguments are those of `run_python_task`.
+    extension. Raises `UnsupportedNotebookError` for a notebook that cannot run here.
+    `task_values` are those of the earlier tasks. The other arguments are those of
+    `run_python_task`.
     """
+    has_spark = _executor_mode() != "subprocess"
     has_delta = any(package.startswith("io.delta:") for package in packages or [])
-    launcher = notebook_source.build_launcher(
-        notebook_path,
-        notebook_source.to_python(Path(notebook_path).read_bytes()),
-        with_spark=_executor_mode() != "subprocess",
-        spark_conf=DELTA_SPARK_CONF if has_delta else None,
-    )
-    with notebook_launcher(launcher) as launcher_path:
-        return await run_python_task(
-            script_path=launcher_path,
+    conf = {
+        **minilake_serverless.dbfs_conf(str(settings.data_dir)),  # `dbfs:/...` paths also work in classic Spark
+        **(DELTA_SPARK_CONF if has_delta else {}),
+    }
+    with notebook_run(notebook_path, "classic" if has_spark else None, conf, task_values) as run:
+        # `%pip install` puts its libraries here: in the container, or in the folder of the run.
+        libraries = "/tmp/notebook-libraries" if has_spark else str(run.folder / "libraries")
+        result = await run_python_task(
+            script_path=str(run.launcher),
             args=args,
             timeout_seconds=timeout_seconds,
-            env=env,
+            env={"MINILAKE_DATA_DIR": str(settings.data_dir), "PYTHONUSERBASE": libraries, **(env or {})},
             packages=packages,
             pypi_packages=pypi_packages,
             pypi_index_urls=pypi_index_urls,
             handle=handle,
         )
+        result.notebook_output = notebook_source.read_output(run.folder)
+        return result
+
+
+@dataclass
+class NotebookRun:
+    folder: Path
+    launcher: Path
 
 
 @contextlib.contextmanager
-def notebook_launcher(source: str) -> Iterator[str]:
-    """Keep a launcher script on the shared data volume while its notebook runs."""
-    path = settings.data_dir / _NOTEBOOK_RUNS_DIRNAME / f"{uuid.uuid4().hex}.py"
-    ensure_writable_dir(path.parent)
-    path.write_text(source, encoding="utf-8")
+def notebook_run(
+    notebook_path: str,
+    spark: Optional[str],
+    spark_conf: Optional[Dict[str, str]] = None,
+    task_values: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Iterator[NotebookRun]:
+    """Keep the launcher and the output of a notebook on the shared data volume while it runs."""
+    folder = settings.data_dir / _NOTEBOOK_RUNS_DIRNAME / uuid.uuid4().hex
+    ensure_writable_dir(folder)
     try:
-        yield str(path)
+        launcher = notebook_source.write_launcher(
+            folder, notebook_path, settings.data_dir, spark, spark_conf, task_values
+        )
+        make_files_writable()
+        # The notebook runs in its own folder, and can write there.
+        ensure_writable_dir(Path(notebook_path).parent)
+        yield NotebookRun(folder, launcher)
     finally:
-        path.unlink(missing_ok=True)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def make_files_writable() -> None:
+    """Let the user of a job container change the files of volumes and of the DBFS root."""
+    for name in ("volumes", "dbfs"):
+        ensure_writable_dir(settings.data_dir / name)
+        make_tree_writable(settings.data_dir / name)
 
 
 def _prepare_ivy_cache() -> str:

@@ -1,20 +1,15 @@
-"""Secrets API endpoints: real CRUD, values never readable via the API.
+"""Secrets API endpoints: real CRUD.
 
-Real Databricks restricts `GET /api/2.0/secrets/get` to DBUtils calls made
-*inside* a running notebook/job: a direct API/SDK call gets BAD_REQUEST.
-minilake matches that: secret values are stored for real, but the only way
-to actually *use* one is by referencing it from a Job task's
-`spark_env_vars` with `{{secrets/scope/key}}` syntax (the same syntax real
-Databricks cluster specs use), which gets resolved to the real value and
-injected as a real environment variable into the job's execution container
-(see services/jobs.py's `_resolve_secret_env_vars`).
+A notebook reads a secret with `dbutils.secrets.get`, and a program with the Databricks SDK. Both
+call `GET /api/2.0/secrets/get`. A job can also get one as an environment variable, with
+`{{secrets/scope/key}}` in `spark_env_vars` (see `_resolve_secret_env_vars` in services/jobs.py).
 """
 
 import base64
 import time
 from typing import Any, Dict
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
 from minilake.errors import DatabricksError
 from minilake.models.secrets import (
@@ -116,18 +111,16 @@ async def list_secrets(scope: str = Query(...)) -> ListSecretsResponse:
 
 
 @router.get("/get")
-async def get_secret(scope: str = Query(...), key: str = Query(...)) -> dict:
-    """Matches real Databricks: this call is only valid from DBUtils inside a
-    running notebook/job, never as a direct API call: always BAD_REQUEST."""
-    raise DatabricksError(
-        error_code="BAD_REQUEST",
-        message=(
-            "Secrets can only be read via dbutils.secrets.get() inside a running notebook/job, "
-            "not via a direct API call. Reference {{secrets/scope/key}} in a Task's "
-            "spark_env_vars to consume a secret in a job."
-        ),
-        status_code=400,
-    )
+async def get_secret(request: Request, scope: str = Query(...), key: str = Query(...)) -> dict:
+    """The value of a secret in base64. Programs can read it, but a page in a browser cannot."""
+    if "origin" in request.headers or "sec-fetch-site" in request.headers:
+        raise DatabricksError(
+            error_code="PERMISSION_DENIED",
+            message="A web page cannot read a secret. Use dbutils.secrets.get in a notebook, or the Databricks SDK.",
+            status_code=403,
+        )
+    value = resolve_secret_value(scope, key)
+    return {"key": key, "value": base64.b64encode(value.encode(errors="surrogateescape")).decode()}
 
 
 # ============================================================================
@@ -203,9 +196,10 @@ async def delete_acl(req: DeleteAclRequest) -> dict:
 
 
 def resolve_secret_value(scope: str, key: str) -> str:
-    """Internal helper (used by jobs.py): real value lookup, not exposed via HTTP."""
     if scope not in _state["scopes"] or key not in _state["scopes"][scope]["secrets"]:
-        raise DatabricksError(error_code="NOT_FOUND", message=f"Secret '{scope}/{key}' not found", status_code=400)
+        raise DatabricksError(
+            error_code="RESOURCE_DOES_NOT_EXIST", message=f"Secret '{scope}/{key}' not found", status_code=404
+        )
     return _state["scopes"][scope]["secrets"][key]["value"]
 
 

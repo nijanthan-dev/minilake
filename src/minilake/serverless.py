@@ -9,7 +9,6 @@ See `serverless_image/` for what is in the image.
 
 import json
 import logging
-import os
 import re
 import threading
 import tomllib
@@ -206,24 +205,19 @@ def container_options(environment: Environment) -> Dict[str, Any]:
     """The Docker options that every serverless container needs."""
     ensure_writable_dir(settings.data_dir)
     ensure_writable_dir(settings.data_dir / external_tables.MANAGED_TABLES_DIRNAME)
-    # Older versions made volumes that only MiniLake itself can write to.
-    docker_executor.make_tree_writable(settings.data_dir / "volumes")
-    api = docker_executor._job_api_env(in_container=True)
+    docker_executor.make_files_writable()
+    api, extra_hosts = docker_executor.container_api()
     options: Dict[str, Any] = {
         "volumes": docker_executor._resolve_volume_mount(),
         "network": docker_executor._resolve_network(),
     }
-    if not api:
-        # MiniLake runs without a container. Docker gives its machine this name.
-        api = {
-            "DATABRICKS_HOST": f"http://host.docker.internal:{settings.port}",
-            "DATABRICKS_TOKEN": os.environ.get("MINILAKE_JOB_TOKEN") or docker_executor.DEFAULT_JOB_TOKEN,
-        }
-        options["extra_hosts"] = {"host.docker.internal": "host-gateway"}
+    if extra_hosts:
+        options["extra_hosts"] = extra_hosts
     options["environment"] = {
         **api,
         "MINILAKE_URL": api["DATABRICKS_HOST"],
         "MINILAKE_DATA_DIR": str(settings.data_dir),
+        "MINILAKE_SERVERLESS_STRICT": str(int(settings.serverless_strict)),
         "MINILAKE_DEPENDENCIES": json.dumps(environment.dependencies),
     }
     return options
@@ -262,6 +256,6 @@ def _run_task_sync(
         options.pop("volumes"),
         timeout_seconds,
         options.pop("environment"),
+        options.get("extra_hosts"),
         handle,
-        extra_hosts=options.get("extra_hosts"),
     )

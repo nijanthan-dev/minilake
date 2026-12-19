@@ -77,6 +77,9 @@ Changes to that service are not saved until a reset.
 | `MINILAKE_DOCKER_NETWORK` | unset | Network to attach job containers to, so a task can call back into the API. Falls back to introspection when minilake is on exactly one network |
 | `MINILAKE_IVY_SEED` | unset (`/opt/ivy-cache` in the image) | Pre-resolved Delta / Unity Catalog jars, copied onto the shared data volume on first job run so `spark-submit --packages` resolves without Maven Central |
 | `MINILAKE_SERVERLESS_IMAGE` | `ghcr.io/nijanthan-dev/minilake:serverless-{version}-<version of MiniLake>` | Image of a [serverless environment](serverless.md). `{version}` becomes 4, 5 or 6 |
+| `MINILAKE_SERVERLESS_STRICT` | `1` | `0` allows code in serverless compute that [Databricks refuses](serverless.md#what-serverless-refuses) |
+| `MINILAKE_AI_URL` | unset | OpenAI-compatible model server for [`ai_query`](serverless.md#ai_query), such as `http://host.docker.internal:11434/v1`. Only this machine and private networks |
+| `MINILAKE_AI_MODEL` | unset | Model for every endpoint name. Unset sends the endpoint name as the model |
 | `MINILAKE_SPARK_PREWARM` | unset | `0` skips the best-effort `docker pull` of the Spark image at startup: worth setting on a machine with no network, where the attempt only costs a timeout. Also silences the "Docker is not reachable" warning on a machine without Docker |
 
 ### TLS
@@ -112,7 +115,8 @@ it. Serving it same-origin is load-bearing, not cosmetic: jupyter-server sends
 server running on its own port without weakening that policy.
 
 Two cells inside a notebook get their bearings from the environment minilake injects:
-`MINILAKE_HOST` (the server that launched it) and `MINILAKE_DATA_DIR`.
+`MINILAKE_HOST` (the server that launched it) and `MINILAKE_DATA_DIR`. `DATABRICKS_HOST` and
+`DATABRICKS_TOKEN` also name this server, so `WorkspaceClient()` needs no arguments, and `dbutils` is ready.
 
 ### MCP
 
@@ -139,6 +143,7 @@ version that you ask for:
 | You run a job with libraries | PyPI or your package index, Maven Central | Do not add libraries |
 | You run SQL that reads a URL or needs a DuckDB extension | That URL. In a `pip` install, also `extensions.duckdb.org` | Do not run it |
 | You run code in a notebook or a job | Whatever the code contacts | Your code decides |
+| You use `ai_query` and set `MINILAKE_AI_URL` | That model server, which must be local or in a private network | Leave `MINILAKE_AI_URL` unset |
 
 `MINILAKE_VERBOSE=1` logs the image and the task of a job, not its command, its parameters or the
 credentials in a package index URL. The output of your own job is not changed. With

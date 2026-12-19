@@ -556,7 +556,8 @@ after each item, run via
 
 **Supported task types (execute for real):**
 
-- ✅ `notebook_task`: runs a Databricks Python notebook (source format) via `spark-submit` (or subprocess). A small launcher (`minilake/notebook_source.py`) creates `spark`, `sc` and `display`, then runs all cells from top to bottom as one script. The path can be with or without `.py`. `%md` cells are text and `%python` cells are code; any other magic command, a SQL or Scala notebook, or an `.ipynb` file fails the task with the reason, before a container starts. `dbutils` is not supported. In subprocess mode there is no Spark, so `spark` raises an error that says so
+- ✅ `notebook_task`: runs a Databricks Python or SQL notebook (source format or `.ipynb`) via `spark-submit` (or subprocess). `minilake/serverless_image/dbruntime.py` gives it `spark`, `sc`, `display` and `dbutils`, and runs the cells: `%md`, `%python`, `%sql`, `%run`, `%pip`, `%sh` and `%fs`. Any other magic command or a Scala notebook fails the task with the reason, before a container starts. The path can be with or without its extension. In subprocess mode there is no Spark, so `spark` raises an error that says so
+- ✅ `dbutils`: `fs` (without mounts), `secrets` (with hidden values in the output), `widgets`, `notebook`, `jobs.taskValues`, `library.restartPython` and `data.summarize`. `get-output` returns the value of `dbutils.notebook.exit`, and `{{tasks.x.values.y}}` works in parameters
 - ✅ `spark_python_task`: runs the plain Python script in `python_file` as it is, with no `spark` variable
 - ✅ `sql_task.file`, `sql_task.query` and `sql_task.alert`: all execute for real via minilake's own SQL engine (no container needed). A `query` resolves the saved query's text through the Queries API; an `alert` re-runs the watched query and evaluates its condition. Only `sql_task.dashboard` is `SKIPPED` (no Dashboards API)
 - ✅ `environment_key`: the task runs in a [serverless environment](docs/serverless.md), version 4, 5 or 6, with its own engine and the `dependencies` of the environment. `python_wheel_task` runs only there
@@ -584,12 +585,16 @@ after each item, run via
 ### 10b. **Serverless compute** ✅
 
 **Modules:** `minilake/serverless.py`, `minilake/services/serverless.py`, `minilake/serverless_cli.py`, `minilake/serverless_image/`
-**Endpoints:** `GET|POST /_minilake/serverless/instances`, `GET|DELETE /_minilake/serverless/instances/{name}`
+**Endpoints:** `GET|POST /_minilake/serverless/instances`, `GET|DELETE /_minilake/serverless/instances/{name}`, `POST /_minilake/ai/query`
 
 - ✅ Environment versions 4, 5 and 6: Python 3.12 and the library versions that Databricks lists, with a Spark Connect engine (open source Spark 4.3, Delta 4.5) in the same image
 - ✅ Local instances from the command line, the web UI or the API, on `127.0.0.1` only
 - ✅ Jobs: `spark_python_task`, `notebook_task` and `python_wheel_task`. Each task has its own container and engine
-- ✅ Table names: a small Java class on top of the Unity Catalog connector gives a managed table normal Delta files, because DuckDB cannot read the `catalogManaged` tables that the connector makes. The engine reads the catalogs of MiniLake every 2 seconds
+- ✅ Table names: a small Java class on top of the Unity Catalog connector gives a managed table normal Delta files, because DuckDB cannot read the `catalogManaged` tables that the connector makes. The engine reads the catalogs of MiniLake at each request, so a new one works at once
+- ✅ Permanent views, in both directions: Spark stores its views through the tables API, and MiniLake SQL keeps the query of its own views for Spark
+- ✅ Strict mode: what serverless refuses on Databricks fails here with the same error class. `MINILAKE_SERVERLESS_STRICT=0` turns it off
+- ✅ Auto Loader (`cloudFiles`) with schema inference, evolution and hints, on top of the file stream of Spark. ⚠️ No cloud notifications, `rescue` mode or `cleanSource`
+- ✅ `ai_query` in Spark, with a model server that the user runs (`MINILAKE_AI_URL`, `minilake/services/ai.py`). Off by default, and it refuses addresses on the internet
 - ⚠️ MiniLake serves Spark its catalog API below `/_minilake/serverless/catalog`, because Spark needs locations as `file://` URIs and other clients must get back what they sent
 - 🚫 No `databricks-connect` or `databricks-agents` in the images, because of their licence. `databricks.connect` is a small replacement
 
@@ -704,6 +709,7 @@ minilake's own origin. On by default; `MINILAKE_NOTEBOOK=0` turns it off.
   once and never overwritten afterwards, so edits survive an upgrade
 - ✅ `MINILAKE_HOST` / `MINILAKE_DATA_DIR` injected into the kernel environment, so a
   notebook never hardcodes a port
+- ✅ `dbutils` is ready in each notebook (`minilake/notebook_startup.py`), and `WorkspaceClient()` needs no arguments
 
 **Limitations:**
 
@@ -790,14 +796,14 @@ verified by executing them non-interactively end to end
 - `POST /api/2.0/secrets/scopes/delete`: Delete scope
 - `GET /api/2.0/secrets/scopes/list`: List scopes
 - `POST /api/2.0/secrets/put`: Store secret
-- `GET /api/2.0/secrets/get`: Always rejected (`400 BAD_REQUEST`, see below)
+- `GET /api/2.0/secrets/get`: Get a value in base64
 - `POST /api/2.0/secrets/delete`: Delete secret
 - `GET /api/2.0/secrets/list`: List secret metadata in scope (no values)
 
 **Key Features:**
 
 - ✅ Real in-memory CRUD for scopes and secrets
-- ✅ `GET /secrets/get` always raises `BAD_REQUEST`, matching real Databricks (secret values are documented as only readable via `dbutils.secrets.get()`, never the direct REST API)
+- ✅ `GET /secrets/get` returns the value, because `dbutils.secrets.get` and the Databricks SDK read it there. A request from a web page gets `403`
 - ✅ `{{secrets/scope/key}}` templates in the `spark_env_vars` of a job task's cluster are resolved into real environment variables at job-run time (see Jobs); a missing secret fails the run loudly rather than silently
 - ✅ `bytes_value` is decoded from base64, so a job gets the same value that the client stored
 
@@ -1323,7 +1329,7 @@ Running job containers and open SQL statement cursors are not resumable across a
 #### Secrets
 
 - ✅ **Real CRUD** for scopes/secrets (T2.8)
-- 🚫 **`get_secret` always rejected** (`BAD_REQUEST`), matching real Databricks: secret values can only be read via `dbutils.secrets.get()`, never the REST API directly
+- ✅ **`get_secret` returns the value** to programs and notebooks, and not to web pages
 
 #### General
 
@@ -1354,7 +1360,7 @@ An automated pytest suite (138+ tests) runs against a real running `minilake` in
 | **EXTERNAL Delta Tables** | ✅ Automated | real Delta write (via `deltalake`/delta-rs, and via generated Spark jobs for `INSERT`/`UPDATE`/`DELETE`) read back through SQL, including overwrite visibility |
 | **Workspace** | ✅ Automated | import/export round-trip, get-status, list, mkdirs, delete |
 | **DBFS / Files** | ✅ Automated | chunked upload, put, read, list, mkdirs, delete, move |
-| **Secrets** | ✅ Automated | scope/secret CRUD, `get_secret` rejection, job env-var injection, missing-secret failure |
+| **Secrets** | ✅ Automated | scope/secret CRUD, `get_secret`, no access for web pages, job env-var injection, missing-secret failure |
 | **Clusters** | ✅ Automated | CRUD + real state-machine transitions (create/start/restart/resize/terminate/permanent-delete), reference endpoints |
 | **Permissions** | ✅ Automated | default allow-all, `set` replace, `update` merge, permission levels |
 | **Persistence** (`MINILAKE_PERSIST=1`) | ✅ Automated | isolated process-restart test: catalog + real per-catalog DuckDB database survive a real subprocess restart |
@@ -1440,7 +1446,7 @@ curl -X POST http://localhost:8000/api/2.0/sql/statements \
 - ✅ `sql_task` execution (in Jobs)
 - ✅ Per-catalog DuckDB `ATTACH` isolation (native 3-part naming)
 - ❌ Repos / Git integration
-- ❌ Multi-language notebooks (.ipynb, SQL, Scala): currently .py SOURCE/PYTHON only
+- ✅ SQL and `.ipynb` notebooks run in jobs. ❌ Scala and R notebooks do not
 - ❌ Performance tuning (DuckDB optimization, caching), not planned; see [General limitations](#general)
 
 ### Phase 7: Advanced Features (Future, not currently planned)

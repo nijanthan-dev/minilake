@@ -165,6 +165,12 @@ async def start() -> bool:
         # The Delta files a notebook writes must land where a sibling Spark container
         # will also see them, which is this same data volume.
         "MINILAKE_DATA_DIR": str(settings.data_dir),
+        # `WorkspaceClient()` and `dbutils` use this MiniLake, and never a real workspace that
+        # the environment of MiniLake names.
+        "DATABRICKS_HOST": f"http://127.0.0.1:{settings.port}",
+        "DATABRICKS_TOKEN": "minilake",
+        # IPython runs this file in each new kernel.
+        "PYTHONSTARTUP": str(Path(__file__).with_name("notebook_startup.py")),
     }
 
     try:

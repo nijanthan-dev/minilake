@@ -8,7 +8,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
-## [1.12.1] - 2026-12-19
+## [1.12.1] - 2026-12-20
 
 ### Added
 
@@ -22,6 +22,15 @@ this file records what changed between releases.
 - **Managed tables from Spark.** In serverless, `saveAsTable`, `CREATE TABLE AS`, `MERGE` and the like work with
   `catalog.schema.table` names, and MiniLake SQL reads the result. See [Serverless compute](docs/serverless.md).
 - The MCP tool `create_job` takes `environments`.
+- **`dbutils` and magic commands in notebooks.** Notebook jobs, classic and serverless, now have `dbutils` (`fs`,
+  `secrets`, `widgets`, `notebook`, `jobs.taskValues`, `library`), `%sql`, `%pip`, `%run`, `%sh` and `%fs`. SQL
+  notebooks and `.ipynb` files run too. The built-in JupyterLab also has `dbutils`.
+- **Auto Loader** on serverless compute: `spark.readStream.format("cloudFiles")`, with schema inference and new columns.
+- **`ai_query`** on serverless compute, with a model server that you run. Set `MINILAKE_AI_URL`. It is off by
+  default, and it refuses an address on the internet.
+- **Permanent views.** Spark and MiniLake SQL read the views of each other.
+- **Serverless refuses what Databricks refuses**, such as `CACHE TABLE`, global temporary views and most Spark
+  settings. `MINILAKE_SERVERLESS_STRICT=0` turns this off.
 
 ### Fixed
 
@@ -40,7 +49,11 @@ this file records what changed between releases.
   table with partitions is not supported: write those files with Spark.
 - A job with an `environment_key` that the job does not define, or with an `environment_key` and
   `libraries` on one task, is a `400` error, as in Databricks.
-- The tables API refuses types such as `VIEW` with a `501`. Before, it made an empty table.
+- `GET /api/2.0/secrets/get` returns the value of a secret, because `dbutils.secrets.get` and the Databricks SDK
+  need it. Before, it was always an error. Web pages get a `403`. MiniLake has no passwords, so every program
+  that can reach it can read the secrets in it.
+- The tables API makes a view for the type `VIEW`, and refuses other types such as `MATERIALIZED_VIEW` with a `501`.
+  Before, it made an empty table.
 - An export as `DBC` or `R_MARKDOWN` is a `501` error, and an unknown format is a `400`.
 - If an EXTERNAL Parquet table in your saved state already has rows from an `INSERT`, it keeps them and
   does not read its files. The server log names the table.

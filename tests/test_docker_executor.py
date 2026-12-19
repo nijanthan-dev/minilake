@@ -85,25 +85,6 @@ def test_subprocess_notebook_runs_like_a_script_and_leaves_no_launcher(monkeypat
 
 
 @pytest.mark.crud
-@pytest.mark.parametrize(
-    "code, reason",
-    [("spark.range(1)", "There is no Spark when"), ("dbutils.widgets.get('x')", "dbutils is not supported")],
-)
-def test_subprocess_notebook_explains_what_is_missing(monkeypatch, tmp_path: Path, code: str, reason: str):
-    """`spark` and `dbutils` give a reason instead of a NameError."""
-    monkeypatch.setenv("MINILAKE_JOB_EXECUTOR", "subprocess")
-    monkeypatch.setattr(docker_executor.settings, "data_dir", tmp_path)
-    notebook = tmp_path / "count"
-    notebook.write_text(code + "\n")
-
-    result = asyncio.run(docker_executor.run_notebook_task(str(notebook)))
-
-    assert result.exit_code == 1
-    assert reason in result.logs
-    print(f"✓ {code} explains: {reason}")
-
-
-@pytest.mark.crud
 def test_prepare_ivy_cache_creates_resolution_dir(monkeypatch, tmp_path: Path):
     """Ivy's `cache/` subdir must exist before spark-submit --packages runs.
 
