@@ -18,9 +18,10 @@ import uuid
 from typing import Any, Dict
 
 from fastapi import APIRouter, Query
+from pydantic import ValidationError
 
 from minilake.config import settings
-from minilake.errors import DatabricksError
+from minilake.errors import DatabricksError, invalid_fields_error
 from minilake.models.clusters import (
     ChangeClusterOwnerRequest,
     ClusterEventsRequest,
@@ -217,11 +218,16 @@ async def update_cluster(req: UpdateClusterRequest) -> ClusterInfo:
         )
 
     payload = req.cluster or {}
-    updates = payload if "*" in fields else {f: payload.get(f) for f in fields if f in payload}
+    updates = {f: payload[f] for f in (_UPDATABLE_FIELDS if "*" in fields else fields) if f in payload}
+    _validate_references(updates.get("policy_id"), updates.get("instance_pool_id"))
+    try:
+        result = _to_info({**cluster, **updates})
+    except ValidationError as e:
+        raise invalid_fields_error(e) from e
     cluster.update(updates)
 
     logger.info(f"Updated cluster {req.cluster_id} (fields: {', '.join(fields)})")
-    return _to_info(cluster)
+    return result
 
 
 @router.post("/pin")
@@ -280,8 +286,12 @@ async def permanent_delete_cluster(req: ClusterIdRequest) -> dict:
 
 @router.post("/restart", response_model=ClusterInfo)
 async def restart_cluster(req: RestartClusterRequest) -> ClusterInfo:
-    """Restart a running cluster: RESTARTING -> RUNNING after the start delay."""
+    """Restart a running cluster: RESTARTING -> RUNNING after the start delay.
+
+    Nothing happens if the cluster is not RUNNING, as on Databricks."""
     cluster = _get_or_404(req.cluster_id)
+    if cluster["state"] != "RUNNING":
+        return _to_info(cluster)
     cluster["state"] = "RESTARTING"
     cluster["state_message"] = "Restarting cluster"
     cluster["last_restarted_time"] = int(time.time() * 1000)
@@ -293,6 +303,12 @@ async def restart_cluster(req: RestartClusterRequest) -> ClusterInfo:
 async def resize_cluster(req: ResizeClusterRequest) -> ClusterInfo:
     """Resize a cluster's worker count: RESIZING -> RUNNING after the start delay."""
     cluster = _get_or_404(req.cluster_id)
+    if cluster["state"] != "RUNNING":
+        raise DatabricksError(
+            error_code="INVALID_STATE",
+            message=f"Cluster '{req.cluster_id}' is {cluster['state']}. Only a RUNNING cluster can be resized",
+            status_code=400,
+        )
     if req.num_workers is not None:
         cluster["num_workers"] = req.num_workers
     if req.autoscale is not None:
@@ -382,6 +398,12 @@ def get_state() -> Dict[str, Any]:
 def restore_state(data: Dict[str, Any]) -> None:
     global _state
     _state.update(data)
+    # The timers that end a transition did not survive the restart.
+    for cluster in _state["clusters"].values():
+        if cluster["state"] == "TERMINATING":
+            cluster.update(state="TERMINATED", state_message="", terminated_time=int(time.time() * 1000))
+        elif cluster["state"] in ("PENDING", "RESTARTING", "RESIZING"):
+            cluster.update(state="RUNNING", state_message="")
 
 
 async def reset() -> None:

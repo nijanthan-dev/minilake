@@ -13,7 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCatalogs, useSchemas } from "@/hooks/use-catalog-tree";
 import { errorMessage } from "@/lib/api/client";
-import { createSavedQuery, updateSavedQuery } from "@/lib/api/saved-queries";
+import { saveQuery } from "@/lib/api/saved-queries";
 import { useEditorTabsStore, type QueryTab } from "@/stores/editor-tabs";
 import { useWorkspaceStore } from "@/stores/workspace";
 
@@ -43,18 +43,14 @@ export function EditorToolbar({ tab, isRunning, onRun, onCancel, onExplain }: Ed
   const { data: schemas = [] } = useSchemas(catalog);
 
   const save = useMutation({
-    mutationFn: async () => {
-      const payload = {
+    mutationFn: () =>
+      saveQuery(tab.savedQueryId, {
         display_name: tab.title,
         query_text: tab.sql,
         catalog,
         schema,
         warehouse_id: warehouseId,
-      };
-      return tab.savedQueryId
-        ? updateSavedQuery(tab.savedQueryId, payload)
-        : createSavedQuery(payload);
-    },
+      }),
     onSuccess: async (saved) => {
       updateTab(tab.id, { savedQueryId: saved.id, title: saved.display_name ?? tab.title, dirty: false });
       await queryClient.invalidateQueries({ queryKey: ["saved-queries"] });

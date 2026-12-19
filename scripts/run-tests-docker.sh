@@ -40,6 +40,8 @@ done
 
 # Step 3: Run tests
 echo -e "${BLUE}[3/5] Running tests...${NC}"
+# `set -e` must not end the script here: the report and the cleanup come after the tests.
+set +e
 $DC -f docker-compose.test.yml run --rm test-runner pytest \
     tests/ \
     -v \
@@ -49,10 +51,13 @@ $DC -f docker-compose.test.yml run --rm test-runner pytest \
     --cov-report=json:coverage.json \
     --tb=short \
     2>&1 | tee test-results.log
+PYTEST_EXIT=${PIPESTATUS[0]}
+set -e
 
 # Step 4: Extract coverage metrics
 echo -e "${BLUE}[4/5] Extracting coverage metrics...${NC}"
-COVERAGE=$(tail -20 test-results.log | grep "TOTAL" | awk '{print $NF}' || echo "N/A")
+COVERAGE=$(tail -20 test-results.log | grep "TOTAL" | awk '{print $NF}')
+COVERAGE=${COVERAGE:-N/A}
 echo "📊 Overall coverage: $COVERAGE"
 
 # Step 5: Cleanup and report
@@ -63,9 +68,10 @@ docker cp minilake-test-runner:/opt/minilake/htmlcov . 2>/dev/null || true
 docker cp minilake-test-runner:/opt/minilake/coverage.json . 2>/dev/null || true
 
 # Parse test results
-TOTAL_TESTS=$(grep -c "PASSED" test-results.log || echo "0")
-FAILED_TESTS=$(grep -c "FAILED" test-results.log || echo "0")
-ERRORS=$(grep -c "ERROR" test-results.log || echo "0")
+# `grep -c` prints 0 and fails when nothing matches.
+TOTAL_TESTS=$(grep -c "PASSED" test-results.log || true)
+FAILED_TESTS=$(grep -c "FAILED" test-results.log || true)
+ERRORS=$(grep -c "ERROR" test-results.log || true)
 
 echo ""
 echo "=========================================="
@@ -73,8 +79,8 @@ echo -e "${GREEN}✅ TEST EXECUTION COMPLETE${NC}"
 echo "=========================================="
 echo ""
 echo "📊 Results:"
-COLLECTED=$(grep "collected" test-results.log | grep -oP '\d+(?= items)' || echo "91")
-echo "  • Total tests collected: $COLLECTED"
+COLLECTED=$(sed -nE 's/.*collected ([0-9]+) items?.*/\1/p' test-results.log | head -1)
+echo "  • Total tests collected: ${COLLECTED:-unknown}"
 if [ "$TOTAL_TESTS" -gt 0 ]; then
     echo -e "  • ${GREEN}Passed: $TOTAL_TESTS${NC}"
 fi
@@ -112,8 +118,8 @@ echo "✨ Done!"
 echo ""
 
 # Exit with appropriate code
-if [ "$FAILED_TESTS" -gt 0 ] || [ "$ERRORS" -gt 0 ]; then
-    echo -e "${RED}❌ Some tests failed!${NC}"
+if [ "$PYTEST_EXIT" -ne 0 ]; then
+    echo -e "${RED}❌ The test run failed (exit code $PYTEST_EXIT)${NC}"
     exit 1
 else
     echo -e "${GREEN}✅ All tests passed!${NC}"

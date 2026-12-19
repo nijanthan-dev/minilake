@@ -1,7 +1,10 @@
 """Resolve Unity Catalog volume URIs to their on-disk storage."""
 
+import errno
 import shutil
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 from minilake.config import settings
 from minilake.errors import DatabricksError
@@ -90,6 +93,38 @@ def migrate_legacy_volume_data() -> int:
     return migrated
 
 
+@contextmanager
+def path_errors() -> Iterator[None]:
+    """Report a path that the file system refuses as an error of the request."""
+    try:
+        yield
+    except (FileExistsError, NotADirectoryError, IsADirectoryError) as e:
+        raise DatabricksError(
+            error_code="RESOURCE_ALREADY_EXISTS",
+            message="The path, or a parent of it, already exists as an object of another type",
+            status_code=400,
+        ) from e
+    except ValueError as e:  # a null character
+        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message="Invalid path", status_code=400) from e
+    except OSError as e:
+        if e.errno != errno.ENAMETOOLONG:
+            raise
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE", message="The path is too long", status_code=400
+        ) from e
+
+
+def reject_volume_root(target: Path) -> None:
+    """Only the volumes API removes a volume, because it also removes the metadata."""
+    volumes_root = (settings.data_dir / "volumes").resolve()
+    if target.is_relative_to(volumes_root) and len(target.relative_to(volumes_root).parts) <= 3:
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE",
+            message="The root folder of a volume cannot be moved or deleted. Delete the volume instead",
+            status_code=400,
+        )
+
+
 def resolve_volume_path(path: str) -> Path | None:
     """Resolve a `/Volumes/...` URI to its Unity Catalog volume directory.
 
@@ -110,7 +145,10 @@ def resolve_volume_path(path: str) -> Path | None:
     if len(parts) < 3 or any(part in {"", ".", ".."} for part in parts[:3]):
         raise DatabricksError(error_code="INVALID_REQUEST", message="Invalid volume path", status_code=400)
 
-    catalog_name, schema_name, volume_name = parts[:3]
+    from minilake.services import unity_catalog
+
+    stored = unity_catalog._stored_name("volumes", ".".join(parts[:3])).split(".")  # names ignore case
+    catalog_name, schema_name, volume_name = stored if len(stored) == 3 else parts[:3]
     volumes_root = (settings.data_dir / "volumes").resolve()
     volume_root = volumes_root.joinpath(catalog_name, schema_name, volume_name)
 

@@ -12,6 +12,7 @@ import logging
 import re
 import time
 from collections import defaultdict, deque
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -28,6 +29,7 @@ from minilake.models.jobs import (
     JobInfo,
     ListJobsResponse,
     ListRunsResponse,
+    NewClusterSpec,
     ResetJobRequest,
     RunIf,
     RunInfo,
@@ -43,6 +45,7 @@ from minilake.models.jobs import (
     SubmitRunResponse,
     Task,
     UpdateJobRequest,
+    single_task_to_tasks,
 )
 from minilake.notebook_source import UnsupportedNotebookError
 from minilake.services import workspace
@@ -60,6 +63,12 @@ _state: Dict[str, Any] = {
     "next_job_id": 1,
     "next_run_id": 1,
 }
+
+# Run ID -> what stops the processes and containers of that run, while the run is active.
+_stop_handles: Dict[int, docker_executor.StopHandle] = {}
+
+# The run that the current asyncio task works for.
+_current_run: ContextVar[Optional[Dict[str, Any]]] = ContextVar("current_run", default=None)
 
 
 def _next_job_id() -> int:
@@ -91,21 +100,27 @@ def _run_page_url(request: Request, job_id: Optional[int], run_id: int) -> str:
     return f"{base}/#job/{job_id}/run/{run_id}"
 
 
-def _params_to_argv(
-    static_list: Optional[List[str]],
-    static_dict: Optional[Dict[str, str]],
-    runtime_list: Optional[List[str]],
-    runtime_dicts: List[Optional[Dict[str, str]]],
-) -> List[str]:
-    """Flatten task + run-now parameters into argv strings for the executed script."""
-    argv: List[str] = list(static_list or [])
-    for key, value in (static_dict or {}).items():
-        argv.append(f"{key}={value}")
-    argv.extend(runtime_list or [])
-    for d in runtime_dicts:
-        for key, value in (d or {}).items():
-            argv.append(f"{key}={value}")
-    return argv
+def _with_run_parameters(task: Task, job_defaults: Dict[str, str], params: RunNowRequest) -> Tuple[Task, List[str]]:
+    """The task with the parameters of this run, and the argv that does not belong to the task.
+
+    A run-now value replaces the value of the job. Job parameters replace task parameters of
+    the same name. A Python task has a plain list without names, so it does not get the defaults
+    of the job parameters, only the values that run-now sends, as `name=value`.
+    """
+    job_params = params.job_parameters or {}
+    if task.notebook_task is not None:
+        values = {**(task.notebook_task.base_parameters or {}), **job_defaults, **job_params}
+        values.update(params.notebook_params or {})
+        notebook_task = task.notebook_task.model_copy(update={"base_parameters": values})
+        return task.model_copy(update={"notebook_task": notebook_task}), list(params.python_params or [])
+    if task.sql_task is not None:
+        values = {**(task.sql_task.parameters or {}), **job_defaults, **job_params, **(params.sql_params or {})}
+        sql_task = task.sql_task.model_copy(update={"parameters": values})
+        return task.model_copy(update={"sql_task": sql_task}), []
+    if task.spark_python_task is not None and params.python_params is not None:
+        python_task = task.spark_python_task.model_copy(update={"parameters": params.python_params})
+        task = task.model_copy(update={"spark_python_task": python_task})
+    return task, [f"{k}={v}" for d in (params.notebook_params, job_params) for k, v in (d or {}).items()]
 
 
 def _task_graph_error(tasks: List[Task]) -> Optional[str]:
@@ -148,6 +163,40 @@ def _validate_task_graph(tasks: List[Task]) -> None:
         raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=error, status_code=400)
 
 
+# The arrays that `jobs/update` merges, with the field that identifies an entry.
+_ARRAY_KEYS = {"tasks": "task_key", "job_clusters": "job_cluster_key"}
+
+
+def _merge_by_key(existing: List[dict], sent: List[dict], key: str) -> List[dict]:
+    """The sent entries replace those with the same key. The other entries stay."""
+    sent_keys = {entry.get(key) for entry in sent}
+    return [entry for entry in existing if entry.get(key) not in sent_keys] + sent
+
+
+def _page(
+    entries: List[Any], limit: Optional[int], offset: int, page_token: Optional[str], max_limit: int
+) -> Tuple[List[Any], Optional[str], Optional[str]]:
+    """(entries of the page, next token, previous token). A token is an offset.
+
+    Without a limit and without a token, the page has everything: the web UI and the MCP tools
+    read the full list in one request.
+    """
+    if limit is not None and not 1 <= limit <= max_limit:
+        message = f"limit must be between 1 and {max_limit}"
+        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=message, status_code=400)
+    if page_token:
+        if not page_token.isdecimal():
+            message = f"Invalid page_token '{page_token}'"
+            raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=message, status_code=400)
+        offset = int(page_token)
+        limit = limit or 20
+    if limit is None:
+        return entries[offset:], None, None
+    end = offset + limit
+    next_token = str(end) if end < len(entries) else None
+    return entries[offset:end], next_token, str(max(offset - limit, 0)) if offset else None
+
+
 def _tasks_from_settings(settings: Dict[str, Any]) -> List[Task]:
     return [Task(**task) for task in (settings.get("tasks") or [])]
 
@@ -186,10 +235,25 @@ async def get_job(job_id: int = Query(...)) -> JobInfo:
 
 
 @router.get("/list", response_model=ListJobsResponse)
-async def list_jobs() -> ListJobsResponse:
-    """List all jobs."""
-    jobs = [JobInfo(**j) for j in _state["jobs"].values()]
-    return ListJobsResponse(jobs=jobs, has_more=False)
+async def list_jobs(
+    name: Optional[str] = Query(None),
+    limit: Optional[int] = Query(None),
+    offset: int = Query(0, ge=0),
+    page_token: Optional[str] = Query(None),
+) -> ListJobsResponse:
+    """List jobs, newest first, optionally filtered by their exact name (case insensitive)."""
+    jobs = [
+        job
+        for job in reversed(_state["jobs"].values())
+        if name is None or (job["settings"].get("name") or "").lower() == name.lower()
+    ]
+    page, next_token, prev_token = _page(jobs, limit, offset, page_token, max_limit=100)
+    return ListJobsResponse(
+        jobs=[JobInfo(**job) for job in page],
+        has_more=next_token is not None,
+        next_page_token=next_token,
+        prev_page_token=prev_token,
+    )
 
 
 @router.post("/update")
@@ -208,10 +272,18 @@ async def update_job(req: UpdateJobRequest) -> dict:
         # carries model defaults (name="Untitled"), which would overwrite stored values the
         # caller never touched. exclude_unset is not used because it would also strip the
         # nested defaults (e.g. a task's run_if) that create_job stores.
-        sent = req.new_settings.model_fields_set
-        new_settings.update(req.new_settings.model_dump(exclude_none=True, include=sent))
+        sent = req.new_settings.model_dump(exclude_none=True, include=req.new_settings.model_fields_set)
+        for field, key in _ARRAY_KEYS.items():
+            if field in sent:
+                sent[field] = _merge_by_key(new_settings.get(field) or [], sent[field], key)
+        new_settings.update(sent)
     for field in req.fields_to_remove or []:
-        new_settings.pop(field, None)
+        array, _, name = field.partition("/")
+        if name and array in _ARRAY_KEYS:
+            entries = new_settings.get(array) or []
+            new_settings[array] = [entry for entry in entries if entry.get(_ARRAY_KEYS[array]) != name]
+        else:
+            new_settings.pop(field, None)
     _validate_task_graph(_tasks_from_settings(new_settings))
     job["settings"] = new_settings
     return {}
@@ -248,6 +320,13 @@ async def delete_job(req: DeleteJobRequest) -> dict:
 # ============================================================================
 # Runs: real execution
 # ============================================================================
+
+
+def _store_output(task_run_id: int, logs: Optional[str], error: Optional[str]) -> None:
+    """Keep the output of a task, unless a reset removed its run in the meantime."""
+    run = _current_run.get()
+    if run is None or _state["runs"].get(run["run_id"]) is run:
+        _state.setdefault("task_outputs", {})[task_run_id] = {"logs": logs, "error": error}
 
 
 def _read_sql_task_file(sql_path, display_path: str) -> str:
@@ -328,6 +407,7 @@ async def _execute_sql_task(task: Task, task_run_id: int, now_ms: int) -> RunTas
     warehouse_id = sql_task.warehouse_id
 
     if warehouse_id not in sql_warehouses._state["warehouses"]:
+        _store_output(task_run_id, None, f"Warehouse '{warehouse_id}' not found")
         return RunTaskInfo(
             task_key=task.task_key,
             run_id=task_run_id,
@@ -341,15 +421,13 @@ async def _execute_sql_task(task: Task, task_run_id: int, now_ms: int) -> RunTas
             end_time=int(time.time() * 1000),
         )
 
-    _state["task_outputs"] = _state.get("task_outputs", {})
-
     if sql_task.alert is not None:
         return await _execute_alert_task(task, task_run_id, now_ms, warehouse_id)
 
     try:
         sql_text, catalog, schema_name = _resolve_sql_task(sql_task)
     except DatabricksError as e:
-        _state["task_outputs"][task_run_id] = {"logs": None, "error": e.message}
+        _store_output(task_run_id, None, e.message)
         return RunTaskInfo(
             task_key=task.task_key,
             run_id=task_run_id,
@@ -368,10 +446,7 @@ async def _execute_sql_task(task: Task, task_run_id: int, now_ms: int) -> RunTas
 
     try:
         columns, rows = await sql_statements._execute_sql_real(warehouse_id, sql_text, catalog, schema_name)
-        _state["task_outputs"][task_run_id] = {
-            "logs": f"columns={columns}\nrows={rows}",
-            "error": None,
-        }
+        _store_output(task_run_id, f"columns={columns}\nrows={rows}", None)
         return RunTaskInfo(
             task_key=task.task_key,
             run_id=task_run_id,
@@ -381,7 +456,7 @@ async def _execute_sql_task(task: Task, task_run_id: int, now_ms: int) -> RunTas
             end_time=int(time.time() * 1000),
         )
     except DatabricksError as e:
-        _state["task_outputs"][task_run_id] = {"logs": None, "error": e.message}
+        _store_output(task_run_id, None, e.message)
         return RunTaskInfo(
             task_key=task.task_key,
             run_id=task_run_id,
@@ -409,7 +484,7 @@ async def _execute_alert_task(task: Task, task_run_id: int, now_ms: int, warehou
     try:
         evaluation = await alerts.evaluate_alert(sql_task.alert.alert_id, warehouse_id)
     except DatabricksError as e:
-        _state["task_outputs"][task_run_id] = {"logs": None, "error": e.message}
+        _store_output(task_run_id, None, e.message)
         return RunTaskInfo(
             task_key=task.task_key,
             run_id=task_run_id,
@@ -423,10 +498,8 @@ async def _execute_alert_task(task: Task, task_run_id: int, now_ms: int, warehou
             end_time=int(time.time() * 1000),
         )
 
-    _state["task_outputs"][task_run_id] = {
-        "logs": f"alert_state={evaluation.state}\ntriggered={evaluation.triggered}\n{evaluation.message}",
-        "error": None,
-    }
+    logs = f"alert_state={evaluation.state}\ntriggered={evaluation.triggered}\n{evaluation.message}"
+    _store_output(task_run_id, logs, None)
     return RunTaskInfo(
         task_key=task.task_key,
         run_id=task_run_id,
@@ -539,6 +612,7 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
         script_path = None
 
     if script_path is None or not script_path.exists():
+        _store_output(task_run_id, None, f"Workspace file '{script_ref}' not found")
         return RunTaskInfo(
             task_key=task.task_key,
             run_id=task_run_id,
@@ -557,6 +631,7 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
         env_vars = task.new_cluster.spark_env_vars if task.new_cluster else None
         resolved_env = _resolve_secret_env_vars(env_vars)
     except DatabricksError as e:
+        _store_output(task_run_id, None, e.message)
         return RunTaskInfo(
             task_key=task.task_key,
             run_id=task_run_id,
@@ -569,18 +644,21 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
 
     logger.info(f"Running task '{task.task_key}' (run {task_run_id})")
     pypi_packages, pypi_index_urls = _pypi_libraries(task)
+    run = _current_run.get() or {}
     run_task = docker_executor.run_notebook_task if task.notebook_task else docker_executor.run_python_task
     try:
         result = await run_task(
             str(script_path),
             args=static_args + argv,
-            timeout_seconds=task.timeout_seconds or docker_executor.DEFAULT_TIMEOUT_SECONDS,
+            timeout_seconds=task.timeout_seconds or None,  # 0 means no limit, as on Databricks
             env=resolved_env,
             packages=_maven_packages(task),
             pypi_packages=pypi_packages,
             pypi_index_urls=pypi_index_urls,
+            handle=_stop_handles.get(run.get("run_id")),
         )
     except (docker_executor.InvalidLibraryError, UnsupportedNotebookError) as e:
+        _store_output(task_run_id, None, str(e))
         return RunTaskInfo(
             task_key=task.task_key,
             run_id=task_run_id,
@@ -592,15 +670,13 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
         )
     end_ms = int(time.time() * 1000)
 
-    _state["task_outputs"] = _state.get("task_outputs", {})
-    _state["task_outputs"][task_run_id] = {
-        "logs": result.logs,
-        "error": result.error,
-    }
+    _store_output(task_run_id, result.logs, result.error)
 
     if result.timed_out:
         result_state = RunResultState.TIMEDOUT
         message = "Task execution timed out"
+    elif result.stopped:
+        result_state, message = _stopped_result(run)
     elif result.error:
         result_state = RunResultState.FAILED
         message = result.error
@@ -626,6 +702,13 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
     )
 
 
+def _stopped_result(run: Dict[str, Any]) -> Tuple[RunResultState, str]:
+    """The result of a run that was stopped, and of its tasks that did not finish."""
+    if run.get("_timed_out"):
+        return RunResultState.TIMEDOUT, "Run timed out"
+    return RunResultState.CANCELED, "Run canceled"
+
+
 def _run_if_satisfied(run_if: RunIf, dep_results: List[RunTaskInfo]) -> bool:
     """Evaluate a task's run_if condition against its *direct* dependencies'
     real outcomes (matches real Databricks semantics, not transitive)."""
@@ -647,11 +730,11 @@ def _run_if_satisfied(run_if: RunIf, dep_results: List[RunTaskInfo]) -> bool:
     if run_if == RunIf.AT_LEAST_ONE_FAILED:
         return failed >= 1
     if run_if == RunIf.NONE_FAILED:
-        return failed == 0
+        return failed == 0 and RunLifeCycleState.TERMINATED in life_cycles
     return succeeded == total  # ALL_SUCCESS (default)
 
 
-async def _execute_run(run_id: int, argv: List[str]) -> None:
+async def _execute_run(run_id: int, argv: List[str], params: Optional[RunNowRequest] = None) -> None:
     """Background coroutine: real DAG scheduler.
 
     Tasks with no unmet dependencies run concurrently (via asyncio.gather),
@@ -664,9 +747,11 @@ async def _execute_run(run_id: int, argv: List[str]) -> None:
         return
     run["state"] = {"life_cycle_state": "RUNNING", "result_state": None, "state_message": None}
     run["start_time"] = int(time.time() * 1000)
+    _current_run.set(run)
+    handle = _stop_handles.setdefault(run_id, docker_executor.StopHandle())
 
     try:
-        await _execute_run_tasks(run_id, argv)
+        await _execute_run_tasks(run_id, argv, params)
     except Exception as e:
         import traceback
 
@@ -679,10 +764,14 @@ async def _execute_run(run_id: int, argv: List[str]) -> None:
             "result_state": RunResultState.FAILED.value,
             "state_message": message,
         }
-        _state.setdefault("task_outputs", {})[run_id] = {"logs": None, "error": diagnostic}
+        _store_output(run_id, None, diagnostic)
+    finally:
+        # After a reset, a new run can have the same ID.
+        if _stop_handles.get(run_id) is handle:
+            del _stop_handles[run_id]
 
 
-async def _execute_run_tasks(run_id: int, argv: List[str]) -> None:
+async def _execute_run_tasks(run_id: int, argv: List[str], params: Optional[RunNowRequest]) -> None:
     """Run the shared DAG scheduler after the outer run boundary is established."""
     run = _state["runs"][run_id]
     # A submitted run carries its own tasks (no job_id); a triggered run reads them
@@ -692,6 +781,8 @@ async def _execute_run_tasks(run_id: int, argv: List[str]) -> None:
     if task_source is None:
         task_source = (job["settings"].get("tasks") if job else []) or []
     tasks = [Task(**t) for t in task_source]
+    # A submitted run carries these fields itself, like its tasks.
+    settings = job["settings"] if job else {k: run.get(f"_{k}") for k in ("job_clusters", "timeout_seconds")}
     graph_error = _task_graph_error(tasks)
     if graph_error:
         end_ms = int(time.time() * 1000)
@@ -715,41 +806,61 @@ async def _execute_run_tasks(run_id: int, argv: List[str]) -> None:
     deps_by_key = {t.task_key: [d.task_key for d in (t.depends_on or [])] for t in tasks}
 
     results: Dict[str, RunTaskInfo] = {}
+    job_clusters = {c["job_cluster_key"]: c.get("new_cluster") for c in settings.get("job_clusters") or []}
+    job_defaults = {p["name"]: str(p.get("default") or "") for p in settings.get("parameters") or []}
+    handle = _stop_handles[run_id]
+
+    def is_stopped() -> bool:
+        return bool(run.get("_cancel_requested") or run.get("_timed_out") or handle.stopped)
+
+    def time_out() -> None:
+        run["_timed_out"] = True
+        handle.stop()
 
     async def run_one(task_key: str) -> None:
         task = task_by_key[task_key]
         dep_results = [results[d] for d in deps_by_key[task_key] if d in results]
 
-        if run.get("_cancel_requested"):
+        if is_stopped():
             results[task_key] = RunTaskInfo(
                 task_key=task_key,
-                state=RunState(life_cycle_state="TERMINATED", result_state=RunResultState.CANCELED),
+                state=RunState(life_cycle_state="TERMINATED", result_state=_stopped_result(run)[0]),
             )
         elif not _run_if_satisfied(task.run_if or RunIf.ALL_SUCCESS, dep_results):
             results[task_key] = RunTaskInfo(task_key=task_key, state=RunState(life_cycle_state="SKIPPED"))
         else:
-            results[task_key] = await _execute_task(task, argv)
+            shared_cluster = job_clusters.get((task.model_extra or {}).get("job_cluster_key"))
+            if shared_cluster and task.new_cluster is None:
+                task = task.model_copy(update={"new_cluster": NewClusterSpec(**shared_cluster)})
+            task, run_argv = _with_run_parameters(task, job_defaults, params or RunNowRequest(job_id=0))
+            results[task_key] = await _execute_task(task, argv + run_argv)
 
+    timeout_seconds = settings.get("timeout_seconds")
+    timer = asyncio.get_running_loop().call_later(timeout_seconds, time_out) if timeout_seconds else None
     pending = set(task_by_key.keys())
     unschedulable = False
-    while pending:
-        ready = [k for k in pending if all(d in results for d in deps_by_key[k])]
-        if not ready:
-            # Defensive fallback in case the graph changes after validation.
-            unschedulable = True
-            for k in pending:
-                results[k] = RunTaskInfo(
-                    task_key=k,
-                    state=RunState(life_cycle_state="SKIPPED", state_message="Unresolvable dependency or cycle"),
-                )
-            break
-        outcomes = await asyncio.gather(*(run_one(k) for k in ready), return_exceptions=True)
-        for outcome in outcomes:
-            if isinstance(outcome, asyncio.CancelledError):
-                raise RuntimeError("A job task was cancelled unexpectedly") from outcome
-            if isinstance(outcome, Exception):
-                raise outcome
-        pending -= set(ready)
+    try:
+        while pending:
+            ready = [k for k in pending if all(d in results for d in deps_by_key[k])]
+            if not ready:
+                # Defensive fallback in case the graph changes after validation.
+                unschedulable = True
+                for k in pending:
+                    results[k] = RunTaskInfo(
+                        task_key=k,
+                        state=RunState(life_cycle_state="SKIPPED", state_message="Unresolvable dependency or cycle"),
+                    )
+                break
+            outcomes = await asyncio.gather(*(run_one(k) for k in ready), return_exceptions=True)
+            for outcome in outcomes:
+                if isinstance(outcome, asyncio.CancelledError):
+                    raise RuntimeError("A job task was cancelled unexpectedly") from outcome
+                if isinstance(outcome, Exception):
+                    raise outcome
+            pending -= set(ready)
+    finally:
+        if timer is not None:
+            timer.cancel()
 
     task_results = [results[t.task_key] for t in tasks]
     run["tasks"] = [t.model_dump(exclude_none=True) for t in task_results]
@@ -758,12 +869,22 @@ async def _execute_run_tasks(run_id: int, argv: List[str]) -> None:
     any_failed = any(
         t.state and t.state.result_state in (RunResultState.FAILED, RunResultState.TIMEDOUT) for t in task_results
     )
+    # The leaf tasks, which no other task depends on, decide the result of the run.
+    leaf_keys = set(task_by_key) - {d for dependencies in deps_by_key.values() for d in dependencies}
+    leaves_succeeded = all(results[k].state.result_state == RunResultState.SUCCESS for k in leaf_keys)
 
-    if run.get("_cancel_requested"):
+    if is_stopped():
+        result_state, message = _stopped_result(run)
         run["state"] = {
             "life_cycle_state": "TERMINATED",
-            "result_state": RunResultState.CANCELED.value,
-            "state_message": "Run canceled",
+            "result_state": result_state.value,
+            "state_message": message,
+        }
+    elif any_failed and leaves_succeeded:
+        run["state"] = {
+            "life_cycle_state": "TERMINATED",
+            "result_state": RunResultState.SUCCESS_WITH_FAILURES.value,
+            "state_message": "One or more tasks failed, but all leaf tasks succeeded",
         }
     elif any_failed or unschedulable:
         run["state"] = {
@@ -780,19 +901,25 @@ async def _execute_run_tasks(run_id: int, argv: List[str]) -> None:
     logger.info(f"Run {run_id} terminated: {run['state']}")
 
 
+def _run_for_token(tokens: Dict[str, int], token: str) -> Optional[int]:
+    """The run that this idempotency token started, or None. An error if that run was deleted."""
+    run_id = tokens.get(token)
+    if run_id is not None and run_id not in _state["runs"]:
+        raise DatabricksError(
+            error_code="NOT_FOUND",
+            message=f"Run {run_id} for idempotency token was deleted",
+            status_code=404,
+        )
+    return run_id
+
+
 @router.post("/run-now", response_model=RunNowResponse)
 async def run_now(req: RunNowRequest) -> RunNowResponse:
     """Trigger a job run. Executes tasks for real in the background."""
     token = req.idempotency_token
-    if token is not None:
-        existing_run_id = _state["run_now_tokens"].get(token)
+    if token:
+        existing_run_id = _run_for_token(_state["run_now_tokens"], token)
         if existing_run_id is not None:
-            if existing_run_id not in _state["runs"]:
-                raise DatabricksError(
-                    error_code="NOT_FOUND",
-                    message=f"Run {existing_run_id} for idempotency token was deleted",
-                    status_code=404,
-                )
             logger.info(f"Run-now with idempotency token reused run {existing_run_id}")
             return RunNowResponse(run_id=existing_run_id, number_in_job=existing_run_id)
 
@@ -817,19 +944,12 @@ async def run_now(req: RunNowRequest) -> RunNowResponse:
         "tasks": [],
         "_cancel_requested": False,
     }
-    if token is not None:
+    if token:
         # There is no await between checking the token and recording the new run,
         # so retries are serialized by the single-process event loop.
         _state["run_now_tokens"][token] = run_id
 
-    argv = _params_to_argv(
-        static_list=None,
-        static_dict=None,
-        runtime_list=req.python_params,
-        runtime_dicts=[req.notebook_params, req.job_parameters],
-    )
-
-    asyncio.create_task(_execute_run(run_id, argv))
+    asyncio.create_task(_execute_run(run_id, [], req))
 
     return RunNowResponse(run_id=run_id, number_in_job=run_id)
 
@@ -851,7 +971,7 @@ async def submit_run(req: SubmitRunRequest) -> SubmitRunResponse:
 
     token = req.idempotency_token
     if token:
-        existing = _state["submit_tokens"].get(token)
+        existing = _run_for_token(_state["submit_tokens"], token)
         if existing is not None:
             logger.info(f"Submit with idempotency_token '{token}' reused run {existing}")
             return SubmitRunResponse(run_id=existing)
@@ -870,6 +990,8 @@ async def submit_run(req: SubmitRunRequest) -> SubmitRunResponse:
         "tasks": [],
         "_cancel_requested": False,
         "_tasks": [t.model_dump(exclude_none=True) for t in req.tasks],
+        "_job_clusters": [c.model_dump(exclude_none=True) for c in req.job_clusters or []],
+        "_timeout_seconds": req.timeout_seconds,
     }
     if token:
         _state["submit_tokens"][token] = run_id
@@ -908,10 +1030,25 @@ async def list_runs(
     job_id: Optional[int] = Query(None),
     active_only: Optional[bool] = Query(None),
     completed_only: Optional[bool] = Query(None),
+    start_time_from: Optional[int] = Query(None),
+    start_time_to: Optional[int] = Query(None),
+    limit: Optional[int] = Query(None),
+    offset: int = Query(0, ge=0),
+    page_token: Optional[str] = Query(None),
 ) -> ListRunsResponse:
-    """List runs, optionally filtered by job_id / active_only / completed_only."""
+    """List runs, latest start first, optionally filtered by job, activity and start time."""
+    if active_only and completed_only:
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE",
+            message="active_only and completed_only cannot both be true",
+            status_code=400,
+        )
     runs = []
-    for run in _state["runs"].values():
+    for run in sorted(_state["runs"].values(), key=lambda r: (r["start_time"], r["run_id"]), reverse=True):
+        if start_time_from is not None and run["start_time"] < start_time_from:
+            continue
+        if start_time_to is not None and run["start_time"] > start_time_to:
+            continue
         if job_id is not None and run["job_id"] != job_id:
             continue
         life_cycle_state = run["state"]["life_cycle_state"]
@@ -932,12 +1069,18 @@ async def list_runs(
                 run_page_url=_run_page_url(request, run["job_id"], run["run_id"]),
             )
         )
-    return ListRunsResponse(runs=runs, has_more=False)
+    # A limit of 0 means the maximum here, but not for jobs/list.
+    page, next_token, prev_token = _page(runs, 25 if limit == 0 else limit, offset, page_token, max_limit=25)
+    return ListRunsResponse(
+        runs=page, has_more=next_token is not None, next_page_token=next_token, prev_page_token=prev_token
+    )
 
 
 @router.post("/runs/cancel")
 async def cancel_run(req: CancelRunRequest) -> dict:
-    """Request cancellation of a run. Best-effort: stops before the next task."""
+    """Cancel a run: stop its processes and containers, and start no more tasks.
+
+    A SQL task that already runs finishes first."""
     if req.run_id not in _state["runs"]:
         raise DatabricksError(
             error_code="NOT_FOUND",
@@ -945,6 +1088,8 @@ async def cancel_run(req: CancelRunRequest) -> dict:
             status_code=404,
         )
     _state["runs"][req.run_id]["_cancel_requested"] = True
+    if req.run_id in _stop_handles:
+        _stop_handles[req.run_id].stop()
     return {}
 
 
@@ -1020,12 +1165,25 @@ def restore_state(data: Dict[str, Any]) -> None:
     for registry in ("jobs", "runs", "task_outputs"):
         if registry in restored:
             restored[registry] = {int(key): value for key, value in restored[registry].items()}
+    for job in restored.get("jobs", {}).values():
+        job["settings"] = single_task_to_tasks(job["settings"])
+    for run in restored.get("runs", {}).values():
+        if run["state"]["life_cycle_state"] not in ("TERMINATED", "SKIPPED", "INTERNAL_ERROR"):
+            run["end_time"] = int(time.time() * 1000)
+            run["state"] = {
+                "life_cycle_state": "INTERNAL_ERROR",
+                "result_state": RunResultState.FAILED.value,
+                "state_message": "MiniLake was restarted while the run was active",
+            }
     _state.update(restored)
 
 
 async def reset() -> None:
-    """Reset jobs/runs state."""
+    """Reset jobs/runs state, and stop the active runs."""
     global _state
+    for handle in _stop_handles.values():
+        handle.stop()
+    _stop_handles.clear()
     _state = {
         "jobs": {},
         "runs": {},

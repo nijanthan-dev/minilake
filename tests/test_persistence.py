@@ -100,6 +100,8 @@ def test_persist_state_survives_restart():
         client = WorkspaceClient(host=f"http://127.0.0.1:{port}", token="dev", auth_type="pat")
         catalog_name = "persisted_catalog"
         client.catalogs.create(name=catalog_name)
+        warehouse = client.warehouses.create(name="w", cluster_size="Small").id
+        cut = client.statement_execution.execute_statement("SELECT * FROM range(5)", warehouse, row_limit=2)
         _stop_minilake(proc)
         proc = None
 
@@ -108,6 +110,10 @@ def test_persist_state_survives_restart():
         client = WorkspaceClient(host=f"http://127.0.0.1:{port}", token="dev", auth_type="pat")
         restored = client.catalogs.get(name=catalog_name)
         assert restored.name == catalog_name
+
+        # A cut result stays marked as cut.
+        statement = client.statement_execution.get_statement(cut.statement_id)
+        assert statement.manifest.truncated and statement.result.data_array == [[0], [1]]
 
         # And it must be a REAL, still-queryable catalog after restart, not
         # just restored metadata - proves the catalog's DuckDB database was

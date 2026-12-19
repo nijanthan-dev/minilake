@@ -45,7 +45,7 @@ import {
 } from "@/lib/api/workspace";
 import type { WorkspaceObject } from "@/lib/api/types";
 
-const ROOT = "/Workspace";
+const ROOT = "/";
 
 function formatSize(bytes?: number | null): string {
   if (bytes === null || bytes === undefined) return "-";
@@ -97,9 +97,9 @@ export default function WorkspacePage() {
     onError,
   });
 
-  // Breadcrumbs are rooted at /Workspace: paths below it are what the CLI and the
-  // Jobs API address, and navigating above it only ever 404s.
-  const segments = path.replace(ROOT, "").split("/").filter(Boolean);
+  // Rooted at `/`: /Workspace exists only after the first write into it, and /Shared and
+  // /Users are next to it.
+  const segments = path.split("/").filter(Boolean);
 
   return (
     <WorkspaceShell title="Workspace">
@@ -114,7 +114,7 @@ export default function WorkspacePage() {
               variant="ghost"
               size="sm"
               className="h-7 px-1.5 text-xs"
-              onClick={() => setPath(`${ROOT}/${segments.slice(0, index + 1).join("/")}`)}
+              onClick={() => setPath(`/${segments.slice(0, index + 1).join("/")}`)}
             >
               {segment}
             </Button>

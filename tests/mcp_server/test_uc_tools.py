@@ -2,6 +2,8 @@
 
 import pytest
 
+from minilake.mcp.tools import composite
+
 pytestmark = pytest.mark.anyio
 
 
@@ -294,3 +296,63 @@ async def test_setup_fixture_is_idempotent(mcp):
     await mcp.call("setup_fixture", {"catalog": "idem"})
     again = await mcp.call("setup_fixture", {"catalog": "idem"})
     assert again["catalog"] == "idem"
+
+
+@pytest.mark.parametrize("suffix", ["#old", "?x=1", "%23old"])
+async def test_table_tools_use_the_exact_name(mcp, suffix):
+    """A special character in a name must not cut the URL and reach another table."""
+    await mcp.call(
+        "seed_table",
+        {"full_name": "exactname.s.orders", "columns": [{"name": "id", "type_text": "INT"}], "rows": [[1]]},
+    )
+    other = f"orders{suffix}"
+    await mcp.call("run_sql", {"statement": f'CREATE OR REPLACE TABLE "exactname"."s"."{other}" (other_id INTEGER)'})
+
+    described = await mcp.call("describe_table", {"full_name": f"exactname.s.{other}"})
+    assert [c["name"] for c in described["columns"]] == ["other_id"]
+
+    await mcp.call("delete_table", {"full_name": f"exactname.s.{other}"})
+    assert (await mcp.call("table_exists", {"full_name": "exactname.s.orders"}))["table_exists"] is True
+    result = await mcp.call("run_sql", {"statement": "SELECT id FROM exactname.s.orders"})
+    assert result["rows"] == [[1]]
+
+
+async def test_seed_table_keeps_nested_values(mcp):
+    """A null inside a list or a dict stays a null, and text stays as it is."""
+    texts = ["p", None, "it's", 'say "hi"', "a, b", "C:\\new\\tab", "null", "", "line 1\nline 2"]
+    await mcp.call(
+        "seed_table",
+        {
+            "full_name": "nested.s.t",
+            "columns": [
+                {"name": "texts", "type_text": "ARRAY<STRING>"},
+                {"name": "numbers", "type_text": "ARRAY<INT>"},
+                {"name": "item", "type_text": "STRUCT<x:INT,y:STRING>"},
+            ],
+            "rows": [[texts, [1, None], {"x": 1, "y": None}]],
+        },
+    )
+    result = await mcp.call(
+        "run_sql",
+        {
+            "statement": "SELECT numbers[2] IS NULL, item.y IS NULL, "
+            + ", ".join(f"texts[{i + 1}]" for i in range(len(texts)))
+            + " FROM nested.s.t"
+        },
+    )
+    assert result["rows"] == [[True, True, *texts]]
+
+
+@pytest.mark.parametrize(
+    ("dialect", "value", "expected"),
+    [
+        ("duckdb", "it's C:\\new\\", "'it''s C:\\new\\'"),
+        ("databricks", "it's C:\\new\\", "'it\\'s C:\\\\new\\\\'"),
+        ("duckdb", ["it's", None, True, 1.5], "'[\"it''s\", null, true, 1.5]'"),
+        ("databricks", {"a": ["it's", None]}, '\'{"a": ["it\\\'s", null]}\''),
+    ],
+)
+def test_seed_literal_follows_the_dialect(monkeypatch, dialect, value, expected):
+    """A backslash is an escape character in a Databricks string and plain text in DuckDB."""
+    monkeypatch.setattr(composite.settings, "sql_dialect", dialect)
+    assert composite._literal(value) == expected

@@ -1,9 +1,9 @@
 """Jobs API Pydantic models."""
 
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class RunLifeCycleState(str, Enum):
@@ -28,6 +28,7 @@ class RunResultState(str, Enum):
     TIMEDOUT = "TIMEDOUT"
     CANCELED = "CANCELED"
     UPSTREAM_FAILED = "UPSTREAM_FAILED"
+    SUCCESS_WITH_FAILURES = "SUCCESS_WITH_FAILURES"
 
 
 class RunIf(str, Enum):
@@ -176,17 +177,52 @@ class Task(BaseModel):
         extra = "allow"
 
 
+class JobCluster(BaseModel):
+    """A cluster that several tasks share. A task names it in `job_cluster_key`."""
+
+    job_cluster_key: str
+    new_cluster: Optional[NewClusterSpec] = None
+
+    class Config:
+        extra = "allow"
+
+
+# What a job without `tasks` has at its top level, in the format of the Jobs API 2.0.
+_TASK_TYPE_FIELDS = (
+    "notebook_task",
+    "spark_python_task",
+    "sql_task",
+    "spark_jar_task",
+    "spark_submit_task",
+    "python_wheel_task",
+    "pipeline_task",
+    "dbt_task",
+)
+_SINGLE_TASK_FIELDS = (*_TASK_TYPE_FIELDS, "new_cluster", "existing_cluster_id", "libraries")
+
+
+def single_task_to_tasks(data: Any) -> Any:
+    """Convert the old format, with one task at the top level, into a list with one task."""
+    if not isinstance(data, dict) or data.get("tasks") or not any(data.get(f) for f in _TASK_TYPE_FIELDS):
+        return data
+    task = {"task_key": "main", **{f: data[f] for f in _SINGLE_TASK_FIELDS if f in data}}
+    return {**{k: v for k, v in data.items() if k not in _SINGLE_TASK_FIELDS}, "tasks": [task]}
+
+
 class JobSettings(BaseModel):
     """Job definition."""
 
     name: Optional[str] = "Untitled"
     tasks: Optional[List[Task]] = None
+    job_clusters: Optional[List[JobCluster]] = None
     tags: Optional[Dict[str, str]] = None
     max_concurrent_runs: Optional[int] = None
     timeout_seconds: Optional[int] = None
 
     class Config:
         extra = "allow"
+
+    _convert_single_task = model_validator(mode="before")(single_task_to_tasks)
 
 
 class CreateJobRequest(JobSettings):
@@ -212,6 +248,8 @@ class JobInfo(BaseModel):
 class ListJobsResponse(BaseModel):
     jobs: List[JobInfo] = Field(default_factory=list)
     has_more: bool = False
+    next_page_token: Optional[str] = None
+    prev_page_token: Optional[str] = None
 
 
 class UpdateJobRequest(BaseModel):
@@ -230,14 +268,15 @@ class DeleteJobRequest(BaseModel):
 
 
 class RunNowRequest(BaseModel):
-    """Request body for POST /jobs/run-now. Parameter fields are flattened into
-    argv strings passed to the executed script (see services/jobs.py). An
+    """Request body for POST /jobs/run-now. Parameter fields replace those of the
+    tasks (see `_with_run_parameters` in services/jobs.py). An
     idempotency token makes retries return the original run instead of starting
     another one."""
 
     job_id: int
     notebook_params: Optional[Dict[str, str]] = None
     python_params: Optional[List[str]] = None
+    sql_params: Optional[Dict[str, str]] = None
     job_parameters: Optional[Dict[str, str]] = None
     idempotency_token: Optional[str] = Field(default=None, max_length=64)
 
@@ -259,12 +298,15 @@ class SubmitRunRequest(BaseModel):
     """
 
     tasks: Optional[List[Task]] = None
+    job_clusters: Optional[List[JobCluster]] = None
     run_name: Optional[str] = None
     idempotency_token: Optional[str] = None
     timeout_seconds: Optional[int] = None
 
     class Config:
         extra = "allow"
+
+    _convert_single_task = model_validator(mode="before")(single_task_to_tasks)
 
 
 class SubmitRunResponse(BaseModel):
@@ -310,6 +352,8 @@ class RunInfo(BaseModel):
 class ListRunsResponse(BaseModel):
     runs: List[RunInfo] = Field(default_factory=list)
     has_more: bool = False
+    next_page_token: Optional[str] = None
+    prev_page_token: Optional[str] = None
 
 
 class RunOutputResponse(BaseModel):

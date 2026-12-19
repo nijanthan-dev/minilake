@@ -1,3 +1,10 @@
+# Two build arguments choose the optional parts. The defaults give the full image.
+#   core image:  docker build --build-arg EXTRAS= --build-arg SPARK_JARS=no-jars .
+# The core image has the REST API, the web UI, DuckDB SQL and Delta reads. Without the jars, a
+# Spark job gets them from Maven Central on its first run.
+ARG EXTRAS=mcp,notebook
+ARG SPARK_JARS=sparkjars
+
 # Build the embedded web UI (Next.js static export). Its `prebuild` step also copies
 # Monaco out of node_modules into public/, so the SQL editor is served by minilake
 # rather than fetched from a CDN at runtime: the image is meant to work offline.
@@ -43,6 +50,11 @@ RUN for jar in /opt/ivy/jars/*.jar; do \
     done && \
     test -z "$(find /opt/ivy/jars -type f)"
 
+FROM python:3.14-slim AS no-jars
+RUN mkdir -p /opt/ivy
+
+FROM ${SPARK_JARS} AS jars
+
 # pyproject.toml with a fixed version number. Each release changes the version, and without
 # this stage every release would install and publish all Python packages again.
 FROM python:3.14-slim AS dependencies
@@ -62,7 +74,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl && \
 
 # Delta / Unity Catalog jars resolved in the sparkjars stage above. Copied into the volume
 # shared with job containers on first use (see docker_executor._seed_ivy_cache).
-COPY --from=sparkjars /opt/ivy /opt/ivy-cache
+COPY --from=jars /opt/ivy /opt/ivy-cache
 ENV MINILAKE_IVY_SEED=/opt/ivy-cache
 
 # Install minilake with the MCP and notebook extras. Both are baked into the image so
@@ -76,12 +88,13 @@ ENV MINILAKE_IVY_SEED=/opt/ivy-cache
 # The install is editable and needs only a package folder, so the source code can come
 # later, in its own small layer.
 COPY --from=dependencies /pyproject.toml ./
+ARG EXTRAS
 #
 # uv does the work of pip in about a third of the time. It is mounted for this step only,
 # so it is not in the image.
 RUN --mount=from=ghcr.io/astral-sh/uv:0.13.10,source=/uv,target=/usr/local/bin/uv \
     mkdir -p src/minilake && touch src/minilake/__init__.py README.md && \
-    uv pip install --system --no-cache --compile-bytecode --only-binary :all: -e ".[mcp,notebook]"
+    uv pip install --system --no-cache --compile-bytecode --only-binary :all: -e ".[${EXTRAS}]"
 
 # Pre-install DuckDB's `delta` extension. Without this the server downloads it from
 # extensions.duckdb.org on every first boot, into a $HOME path that is not a volume, so it

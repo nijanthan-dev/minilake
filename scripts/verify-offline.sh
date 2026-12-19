@@ -7,15 +7,23 @@
 # would have been downloaded on first boot shows up here as a hard failure instead of a
 # slow, silent degradation.
 #
-# Usage: ./scripts/verify-offline.sh [image-tag]
+# Usage: ./scripts/verify-offline.sh [image-tag] [full|core]
+#
+# `core` is the image without MCP, JupyterLab and the Spark jars, see the top of the Dockerfile.
 
 set -euo pipefail
 
 IMAGE="${1:-minilake:offline-check}"
+PROFILE="${2:-full}"
+case "${PROFILE}" in
+    full) BUILD_ARGS=() ;;
+    core) BUILD_ARGS=(--build-arg EXTRAS= --build-arg SPARK_JARS=no-jars) ;;
+    *) echo "The profile is full or core, not '${PROFILE}'" >&2; exit 2 ;;
+esac
 
 if [ -z "${1:-}" ]; then
     echo "==> Building ${IMAGE}"
-    docker build -t "${IMAGE}" .
+    docker build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} -t "${IMAGE}" .
 fi
 
 echo "==> Checking the DuckDB delta extension loads with no network"
@@ -39,6 +47,7 @@ if not (loaded and installed and path.startswith(extension_dir)):
 print(f"    delta {duckdb.__version__} loaded from {path}")
 PY
 
+if [ "${PROFILE}" = full ]; then
 echo "==> Checking the Spark Delta / Unity Catalog jars are in the image"
 docker run --rm --network none "${IMAGE}" sh -c '
     set -e
@@ -48,6 +57,14 @@ docker run --rm --network none "${IMAGE}" sh -c '
     ls "$MINILAKE_IVY_SEED"/jars/ | grep -q "^io.delta_delta-spark" || { echo "delta-spark jar missing"; exit 1; }
     ls "$MINILAKE_IVY_SEED"/jars/ | grep -q "^io.unitycatalog_unitycatalog-spark" || { echo "unitycatalog-spark jar missing"; exit 1; }
 '
+else
+echo "==> Checking the optional parts are not in the image"
+docker run --rm --network none "${IMAGE}" sh -c '
+    [ -z "$(ls -A "$MINILAKE_IVY_SEED")" ] || { echo "Spark jars found"; exit 1; }
+    ! python -c "import mcp" 2> /dev/null || { echo "the MCP SDK found"; exit 1; }
+    ! python -c "import jupyterlab" 2> /dev/null || { echo "JupyterLab found"; exit 1; }
+'
+fi
 
 echo "==> Booting the server with no network and checking it reports no extension failure"
 container=$(docker run -d --rm --network none "${IMAGE}")
@@ -66,6 +83,24 @@ if echo "${logs}" | grep -iE "failed to (load|install).*delta extension"; then
     echo "The server could not load the delta extension offline." >&2
     exit 1
 fi
+
+echo "==> Running a SQL statement with no network"
+docker exec -i "${container}" python - <<'PY'
+import json
+import urllib.request
+
+
+def post(path, **body):
+    request = urllib.request.Request(
+        "http://localhost:8000" + path, json.dumps(body).encode(), {"Content-Type": "application/json"}
+    )
+    return json.load(urllib.request.urlopen(request, timeout=30))
+
+
+warehouse = post("/api/2.0/sql/warehouses", name="offline", cluster_size="Small")["id"]
+done = post("/api/2.0/sql/statements", warehouse_id=warehouse, statement="SELECT 40 + 2")
+assert done["result"]["data_array"] == [[42]], done
+PY
 
 echo
 echo "OK: ${IMAGE} boots and serves Delta reads with no network access."

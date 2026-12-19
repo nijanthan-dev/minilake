@@ -1,8 +1,10 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 
 import { getTable, listCatalogs, listSchemas, listTables, listVolumes } from "@/lib/api/catalog";
+import type { Catalog } from "@/lib/api/types";
+import { createTreeFilter } from "@/lib/catalog-filter";
 
 /**
  * Shared query keys for Unity Catalog reads.
@@ -54,4 +56,51 @@ export function useTableDetails(fullName: string | null) {
     queryFn: () => getTable(fullName as string),
     enabled: Boolean(fullName),
   });
+}
+
+/**
+ * Search the whole tree, also the parts the user never opened.
+ *
+ * Loads every schema, table and volume list, but only while there is a search text. The
+ * nodes read the same cache keys, so they need no second request.
+ */
+export function useTreeFilter(needle: string, catalogs: Catalog[]) {
+  const schemaLists = useQueries({
+    queries: (needle ? catalogs : []).map((catalog) => ({
+      queryKey: catalogKeys.schemas(catalog.name),
+      queryFn: () => listSchemas(catalog.name),
+    })),
+  });
+  const schemas = schemaLists.flatMap((list) => list.data ?? []);
+  const tableLists = useQueries({
+    queries: schemas.map((schema) => ({
+      queryKey: catalogKeys.tables(schema.catalog_name, schema.name),
+      queryFn: () => listTables(schema.catalog_name, schema.name),
+    })),
+  });
+  const volumeLists = useQueries({
+    queries: schemas.map((schema) => ({
+      queryKey: catalogKeys.volumes(schema.catalog_name, schema.name),
+      queryFn: () => listVolumes(schema.catalog_name, schema.name),
+    })),
+  });
+  if (!needle) return { filter: null, isSearching: false };
+
+  const paths = [
+    ...catalogs.map((catalog) => [catalog.name]),
+    ...schemas.map((schema) => [schema.catalog_name, schema.name]),
+    ...tableLists.flatMap((list) =>
+      (list.data ?? []).flatMap((table) => {
+        const path = [table.catalog_name, table.schema_name, table.name];
+        return [path, ...(table.columns ?? []).map((column) => [...path, column.name])];
+      }),
+    ),
+    ...volumeLists.flatMap((list) =>
+      (list.data ?? []).map((volume) => [volume.catalog_name, volume.schema_name, volume.name]),
+    ),
+  ];
+  return {
+    filter: createTreeFilter(needle, paths),
+    isSearching: [...schemaLists, ...tableLists, ...volumeLists].some((list) => list.isLoading),
+  };
 }

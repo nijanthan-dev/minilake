@@ -49,7 +49,16 @@ async def test_run_sql_caps_rows_and_says_so(mcp):
     )
     assert result["row_count"] == 5
     assert result["truncated"] is True
-    assert "50" in result["note"]
+    assert "first 5 rows" in result["note"]
+    # The server itself stops at the cap, so a later read of the statement has no more rows.
+    statement = await mcp.call("get_statement", {"statement_id": result["statement_id"]})
+    assert statement["manifest"]["total_row_count"] == 5
+
+
+async def test_run_sql_that_fits_the_cap_is_not_truncated(mcp):
+    result = await mcp.call("run_sql", {"statement": "SELECT * FROM range(5)", "max_rows": 5})
+    assert result["row_count"] == 5
+    assert "truncated" not in result
 
 
 async def test_dialect_error_carries_a_hint(mcp):

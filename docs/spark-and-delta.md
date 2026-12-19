@@ -131,6 +131,29 @@ data in and out, by path is fewer moving parts.
   what the reference Unity Catalog server does for a filesystem location. Nothing about
   grants or scoped access is exercised here.
 
+## Writing with SQL
+
+`INSERT`, `UPDATE` and `DELETE` on an EXTERNAL Delta table run as a generated Spark job, so each
+statement takes seconds.
+
+The optional extra `delta-writer` adds [delta-rs](https://github.com/delta-io/delta-rs), about 150 MB
+on disk. An `INSERT` then needs no container and takes milliseconds. Build an image with it:
+
+```bash
+docker build --build-arg EXTRAS=mcp,notebook,delta-writer -t minilake:delta-writer .
+```
+
+In a source checkout, use `pip install -e ".[delta-writer]"`. The server looks at the table before it
+writes, and still uses Spark for:
+
+- a table outside the data folder, or without a first version;
+- a Delta protocol above reader 1 and writer 2, such as deletion vectors, column mapping, change data
+  feed and `CHECK` constraints;
+- `NOT NULL`, generated, identity and `VARCHAR(n)` columns, and table settings other than
+  `delta.appendOnly`.
+
+Each `INSERT` is one commit, and the server never repeats a write by itself.
+
 ## JupyterLab
 
 minilake runs a JupyterLab of its own, as a child process, reverse-proxied at `/jupyter` and

@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter
 from fastapi import Query as QueryParam
+from pydantic import ValidationError
 
 from minilake.errors import DatabricksError
 from minilake.services import alerts as alerts_service
@@ -43,8 +44,21 @@ router = APIRouter(prefix="/api/2.0/preview/sql", tags=["preview_sql"])
 _state: Dict[str, Any] = {"dashboards": {}, "widgets": {}, "visualizations": {}}
 
 
+# An update cannot change these, because other objects refer to them.
+_READ_ONLY = {"id", "created_at", "user_id", "widgets"}
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _validated(model: Any, fields: Dict[str, Any]) -> Any:
+    """Build a modern request from a legacy body, which FastAPI did not check."""
+    try:
+        return model(**fields)
+    except ValidationError as error:
+        reasons = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in error.errors())
+        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=reasons, status_code=400) from None
 
 
 # ------------------------------------------------------------------- translation
@@ -63,7 +77,7 @@ def _query_to_legacy(stored: Dict[str, Any]) -> Dict[str, Any]:
         "user_id": 1,
         "created_at": stored.get("create_time"),
         "updated_at": stored.get("update_time"),
-        "is_archived": False,
+        "is_archived": stored.get("lifecycle_state") == "TRASHED",
         "is_draft": False,
     }
 
@@ -214,7 +228,7 @@ async def create_query_legacy(body: Dict[str, Any]) -> Dict[str, Any]:
 
     mapped = _legacy_to_query(body)
     created = await queries_service.create_query(
-        CreateQueryRequest(query=CreateQueryRequestQuery(**mapped), auto_resolve_display_name=True)
+        CreateQueryRequest(query=_validated(CreateQueryRequestQuery, mapped), auto_resolve_display_name=True)
     )
     return _query_to_legacy(queries_service._state["queries"][created.id])
 
@@ -277,7 +291,7 @@ async def create_alert_legacy(body: Dict[str, Any]) -> Dict[str, Any]:
 
     mapped = _legacy_to_alert(body)
     created = await alerts_service.create_alert(
-        CreateAlertRequest(alert=AlertBase(**mapped), auto_resolve_display_name=True)
+        CreateAlertRequest(alert=_validated(AlertBase, mapped), auto_resolve_display_name=True)
     )
     return _alert_to_legacy(alerts_service._state["alerts"][created.id])
 
@@ -333,7 +347,7 @@ async def create_dashboard(body: Dict[str, Any]) -> Dict[str, Any]:
     stored = {
         **body,
         "id": dashboard_id,
-        "slug": (body.get("name") or "dashboard").lower().replace(" ", "-"),
+        "slug": str(body.get("name") or "dashboard").lower().replace(" ", "-"),
         "widgets": [],
         "created_at": now,
         "updated_at": now,
@@ -369,7 +383,7 @@ async def get_dashboard(dashboard_id: str) -> Dict[str, Any]:
 async def update_dashboard(dashboard_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
     """Update a dashboard."""
     stored = _dashboard_or_404(dashboard_id)
-    stored.update(body)
+    stored.update({key: value for key, value in body.items() if key not in _READ_ONLY})
     stored["updated_at"] = _now_iso()
     return stored
 
@@ -415,7 +429,7 @@ async def update_widget(widget_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
             message=f"Widget '{widget_id}' not found",
             status_code=404,
         )
-    stored.update(body)
+    stored.update({key: value for key, value in body.items() if key not in _READ_ONLY})
     return stored
 
 
@@ -454,7 +468,7 @@ async def update_visualization(visualization_id: str, body: Dict[str, Any]) -> D
             message=f"Visualization '{visualization_id}' not found",
             status_code=404,
         )
-    stored.update(body)
+    stored.update({key: value for key, value in body.items() if key not in _READ_ONLY})
     return stored
 
 

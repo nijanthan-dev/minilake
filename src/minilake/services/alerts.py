@@ -18,8 +18,9 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter
 from fastapi import Query as QueryParam
+from pydantic import ValidationError
 
-from minilake.errors import DatabricksError
+from minilake.errors import DatabricksError, invalid_fields_error
 from minilake.models.alerts import (
     Alert,
     AlertEvaluation,
@@ -357,7 +358,7 @@ async def update_alert(
             status_code=400,
         )
 
-    updates = payload if "*" in fields else {f: payload.get(f) for f in fields if f in payload}
+    updates = {f: payload[f] for f in (_UPDATABLE_FIELDS if "*" in fields else fields) if f in payload}
 
     display_name = updates.get("display_name")
     if display_name is not None:
@@ -370,6 +371,10 @@ async def update_alert(
                 status_code=400,
             )
 
+    try:
+        _to_alert({**stored, **updates})
+    except ValidationError as e:
+        raise invalid_fields_error(e) from e
     stored.update(updates)
     stored["update_time"] = _now_iso()
 

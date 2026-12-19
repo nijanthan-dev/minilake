@@ -34,8 +34,8 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         """Create a job definition.
 
         Supported task types execute for real: `notebook_task`, `spark_python_task` (both
-        via spark-submit in a sibling Spark container) and `sql_task.file`. Other types
-        (`dbt_task`, `pipeline_task`, `sql_task.query`) are reported SKIPPED, not faked.
+        via spark-submit in a sibling Spark container) and `sql_task` (`file`, `query` or
+        `alert`). Other types (`dbt_task`, `pipeline_task`) are reported SKIPPED, not faked.
         `depends_on` and `run_if` are honoured: independent branches run in parallel.
 
         For the common "just run this PySpark code" case, use run_python_script instead.
@@ -98,10 +98,9 @@ def register(mcp: Any, client: MinilakeClient) -> None:
 
     @mcp.tool()
     async def cancel_run(run_id: int) -> dict[str, Any]:
-        """Request cancellation of a run.
+        """Cancel a run: stop its processes and containers, and start no more tasks.
 
-        Cooperative: the flag is checked between DAG tasks, so a task already running in a
-        container finishes first.
+        A SQL task that already runs finishes first.
         """
         return await client.post(f"{_PREFIX}/runs/cancel", json={"run_id": run_id})
 
@@ -205,15 +204,35 @@ def register(mcp: Any, client: MinilakeClient) -> None:
 # Lines `spark-submit` emits that are never what the caller asked for. Filtering by line
 # shape rather than truncating by position is deliberate: the script's own stdout is
 # usually in the middle of the stream, so a tail cut drops exactly the part that matters.
+# The shapes are strict, because a Spark line too many is better than a lost line of output.
 _NOISE_PATTERNS = (
     re.compile(r"^\d{2}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} (?:INFO|WARN|DEBUG)\b"),  # log4j
-    re.compile(r"^\+{1,3} "),  # the image entrypoint's `set -x` trace
-    re.compile(r"^\s*(?:::|found |downloading |\[SUCCESSFUL \]|:: loading settings)"),  # Ivy
+    # Ivy
+    re.compile(r"^:: (?:loading settings|resolving dependencies|resolution report|retrieving) :: "),
+    re.compile(r"^\s*:: (?:modules in use|evicted modules):$"),
+    re.compile(r"^\s*found \S+#\S+;\S+ in \S+$"),
+    re.compile(r"^\s*downloading \S+\.(?:jar|pom) \.\.\.$"),
+    re.compile(r"^\s*\[SUCCESSFUL \] \S+#\S+"),
 )
+_TRACE_LINE = re.compile(r"^\+{1,3} ")
 
 
 def _is_noise(line: str) -> bool:
     return any(pattern.match(line) for pattern in _NOISE_PATTERNS)
+
+
+def _drop_entrypoint_trace(lines: list[str]) -> list[str]:
+    """Drop the `set -x` trace of the image entrypoint.
+
+    The trace is always at the start and ends with the `+ exec` line that starts spark-submit.
+    A later line with a plus sign is output of the script, for example a printed diff.
+    """
+    if not lines or not _TRACE_LINE.match(lines[0]):
+        return lines
+    end = next((i for i, line in enumerate(lines) if line.startswith("+ exec ")), None)
+    if end is None:
+        return lines
+    return [line for line in lines[:end] if not _TRACE_LINE.match(line)] + lines[end + 1 :]
 
 
 def _shape_logs(logs: Optional[str]) -> dict[str, Any]:
@@ -238,7 +257,7 @@ def _shape_logs(logs: Optional[str]) -> dict[str, Any]:
     if limit <= 0:
         return {"logs": logs, "logs_truncated": False}
 
-    kept = "\n".join(line for line in logs.splitlines() if not _is_noise(line)).strip()
+    kept = "\n".join(line for line in _drop_entrypoint_trace(logs.splitlines()) if not _is_noise(line)).strip()
     if len(kept) <= limit:
         if len(kept) == len(logs):
             return {"logs": logs, "logs_truncated": False}

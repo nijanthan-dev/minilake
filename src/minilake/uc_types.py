@@ -62,6 +62,9 @@ _SCALARS: Dict[str, Tuple[str, str, str, str]] = {
 
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
+# DuckDB quotes a STRUCT field name that is a keyword or has special characters.
+_QUOTED_FIELD_RE = re.compile(r'"((?:[^"]|"")+)"\s*:?\s*(.+)', re.DOTALL)
+
 
 @dataclass(frozen=True)
 class ColumnTypeSpec:
@@ -213,15 +216,19 @@ def _struct_of(args: List[str], text: str, column: str) -> _Parsed:
 
     fields, ddl_parts, canon_parts = [], [], []
     for arg in args:
-        name, _, field_text = arg.partition(":")
-        # DuckDB's own spelling is `STRUCT(a INTEGER)`: space-separated, no colon.
-        if not field_text:
-            name, _, field_text = arg.strip().partition(" ")
+        if quoted := _QUOTED_FIELD_RE.fullmatch(arg.strip()):
+            name, field_text = quoted[1].replace('""', '"'), quoted[2]
+        else:
+            name, _, field_text = arg.partition(":")
+            # DuckDB's own spelling is `STRUCT(a INTEGER)`: space-separated, no colon.
+            if not field_text:
+                name, _, field_text = arg.strip().partition(" ")
         name, field_text = name.strip(), field_text.strip()
         if not name or not field_text:
             raise _bad_type(text, column, f"malformed STRUCT field '{arg.strip()}'")
         field = _parse(field_text, column=column)
-        ddl_parts.append(f'"{name}" {field.duckdb}')
+        quoted_name = name.replace('"', '""')
+        ddl_parts.append(f'"{quoted_name}" {field.duckdb}')
         canon_parts.append(f"{name}:{field.canonical}")
         fields.append({"name": name, "type": field.spark_json, "nullable": True, "metadata": {}})
 

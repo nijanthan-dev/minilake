@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
+import type { ExecuteOptions } from "@/lib/api/sql";
 import type { StatementResponse } from "@/lib/api/types";
 
 export interface QueryTab {
@@ -23,8 +24,10 @@ export interface TabResult {
   error?: string;
   /** Wall-clock duration measured client-side, in ms. */
   elapsedMs?: number;
-  /** Statement text as actually sent, after auto-limit wrapping. */
+  /** Statement text as actually sent. */
   executedSql?: string;
+  /** What was sent, to fetch the rows after the auto limit later. */
+  request?: ExecuteOptions;
 }
 
 interface EditorTabsState {

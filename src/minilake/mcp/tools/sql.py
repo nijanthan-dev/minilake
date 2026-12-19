@@ -49,8 +49,8 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         DDL tail, and EXTERNAL Delta table references. A server can also be set to Databricks SQL.
 
         Fully-qualified `catalog.schema.table` names work natively for MANAGED tables.
-        Rows are capped (default 200) to protect your context; add an explicit LIMIT for
-        predictable results. EXTERNAL Delta tables read through `delta_scan()`;
+        Rows are capped (default 200) to protect your context, and `truncated` tells you when
+        there are more; add an explicit LIMIT for predictable results. EXTERNAL Delta tables read through `delta_scan()`;
         INSERT/UPDATE/DELETE on them also work, but each runs as a real Spark job: use
         run_python_script for anything bulk.
 
@@ -75,12 +75,13 @@ def register(mcp: Any, client: MinilakeClient) -> None:
                     "warehouse_id": resolved_warehouse,
                     "catalog": catalog,
                     "schema": schema,
+                    "row_limit": limit,
                 },
             )
         except ToolError as e:
             raise ToolError(_annotate_sql_error(str(e))) from e
 
-        return _shape_result(body, limit)
+        return _shape_result(body)
 
     @mcp.tool()
     async def get_statement(statement_id: str) -> dict[str, Any]:
@@ -124,7 +125,7 @@ def _annotate_sql_error(message: str) -> str:
     return message
 
 
-def _shape_result(body: dict[str, Any], limit: int) -> dict[str, Any]:
+def _shape_result(body: dict[str, Any]) -> dict[str, Any]:
     """Flatten a statement response into something compact for a model.
 
     minilake nests columns and rows under `result` (columns / data_array); traversing that
@@ -134,18 +135,17 @@ def _shape_result(body: dict[str, Any], limit: int) -> dict[str, Any]:
     columns = [col.get("name") for col in (result.get("columns") or [])]
     rows = result.get("data_array") or []
 
-    truncated = len(rows) > limit
     shaped: dict[str, Any] = {
         "statement_id": body.get("statement_id"),
         "state": (body.get("status") or {}).get("state"),
         "columns": columns,
-        "rows": rows[:limit],
-        "row_count": len(rows[:limit]),
+        "rows": rows,
+        "row_count": len(rows),
     }
-    if truncated:
+    if (body.get("manifest") or {}).get("truncated"):
         shaped["truncated"] = True
         shaped["note"] = (
-            f"Showing the first {limit} of {len(rows)} rows. "
+            f"Showing the first {len(rows)} rows. The result has more. "
             "Re-run with an explicit LIMIT/WHERE, or raise max_rows, to see more."
         )
     return shaped

@@ -112,6 +112,18 @@ def _still_valid(cert_path: Path, min_days_left: int = 2) -> bool:
     return cert.not_valid_after_utc > now + datetime.timedelta(days=min_days_left)
 
 
+def _has_names(cert_path: Path, sans: List[str]) -> bool:
+    """True if the certificate was made for exactly these names."""
+    from cryptography import x509
+
+    cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+    try:
+        names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except x509.ExtensionNotFound:
+        return False
+    return set(names) == set(_san_entries(sans))
+
+
 def resolve_cert(
     provided_cert: Path | None,
     provided_key: Path | None,
@@ -120,6 +132,8 @@ def resolve_cert(
 ) -> Tuple[Path, Path]:
     """Return (cert_path, key_path) to serve, generating a self-signed pair if
     none was provided. An explicit cert/key always wins (bring-your-own-CA)."""
+    if bool(provided_cert) != bool(provided_key):
+        raise ValueError("TLS needs both the certificate and its private key, but only one of them is set")
     if provided_cert and provided_key:
         if not provided_cert.exists() or not provided_key.exists():
             raise FileNotFoundError(f"SSL cert/key not found: {provided_cert}, {provided_key}")
@@ -128,7 +142,7 @@ def resolve_cert(
 
     cert_path = cert_dir / "minilake.crt"
     key_path = cert_dir / "minilake.key"
-    if cert_path.exists() and key_path.exists() and _still_valid(cert_path):
+    if cert_path.exists() and key_path.exists() and _still_valid(cert_path) and _has_names(cert_path, sans):
         logger.info(f"TLS: reusing self-signed certificate {cert_path}")
         return cert_path, key_path
 

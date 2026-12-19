@@ -33,7 +33,7 @@ from minilake.models.dbfs import (
     PutDbfsRequest,
     ReadFileResponse,
 )
-from minilake.services.volume_paths import resolve_volume_path
+from minilake.services.volume_paths import path_errors, reject_volume_root, resolve_volume_path
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +59,7 @@ def _normalize(path: str) -> str:
     return path
 
 
+@path_errors()
 def _resolve(path: str) -> Path:
     normalized = _normalize(path)
     volume_path = resolve_volume_path(normalized)
@@ -167,7 +168,7 @@ async def create_handle(req: CreateHandleRequest) -> CreateHandleResponse:
     """Open a write handle for chunked upload."""
     normalized = _normalize(req.path)
     file_path = _resolve(normalized)
-    if file_path.exists() and not req.overwrite:
+    if file_path.is_dir() or (file_path.exists() and not req.overwrite):
         raise DatabricksError(
             error_code="RESOURCE_ALREADY_EXISTS",
             message=f"Path '{normalized}' already exists",
@@ -195,11 +196,13 @@ async def close_handle(req: CloseHandleRequest) -> dict:
         raise DatabricksError(error_code="NOT_FOUND", message=f"Handle {req.handle} not found", status_code=404)
     entry = _state["handles"][req.handle]
     file_path = _resolve(entry["path"])
-    file_path.parent.mkdir(parents=True, exist_ok=True)
     content = bytes(entry["buffer"])
+    with path_errors():
+        file_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         if entry["overwrite"]:
-            file_path.write_bytes(content)
+            with path_errors():
+                file_path.write_bytes(content)
         else:
             _write_file_without_overwrite(file_path, content)
     except FileExistsError:
@@ -218,23 +221,24 @@ async def put_file(req: PutDbfsRequest) -> dict:
     """Single-shot file upload (small files)."""
     normalized = _normalize(req.path)
     file_path = _resolve(normalized)
-    if file_path.exists() and not req.overwrite:
+    if file_path.is_dir() or (file_path.exists() and not req.overwrite):
         raise DatabricksError(
             error_code="RESOURCE_ALREADY_EXISTS",
             message=f"Path '{normalized}' already exists",
             status_code=400,
         )
-    file_path.parent.mkdir(parents=True, exist_ok=True)
     content = _b64_decode(req.contents) if req.contents else b""
-    file_path.write_bytes(content)
+    with path_errors():
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_bytes(content)
     return {}
 
 
 @router.get("/read", response_model=ReadFileResponse)
 async def read_file(
     path: str = Query(...),
-    offset: int = Query(0),
-    length: int = Query(1024 * 1024),
+    offset: int = Query(0, ge=0),
+    length: int = Query(1024 * 1024, ge=0),
 ) -> ReadFileResponse:
     """Read a real byte range from a file."""
     file_path = _resolve(path)
@@ -267,14 +271,19 @@ async def list_files(path: str = Query(...)) -> ListDbfsResponse:
         )
     if not dir_path.is_dir():
         return ListDbfsResponse(files=[_file_info(normalized, dir_path)])
-    files = [_file_info(f"{normalized.rstrip('/')}/{child.name}", child) for child in sorted(dir_path.iterdir())]
+    files = [
+        _file_info(f"{normalized.rstrip('/')}/{child.name}", child)
+        for child in sorted(dir_path.iterdir())
+        if child.exists()
+    ]
     return ListDbfsResponse(files=files)
 
 
 @router.post("/mkdirs")
 async def mkdirs(req: MkdirsDbfsRequest) -> dict:
     """Create a real directory (and parents)."""
-    _resolve(req.path).mkdir(parents=True, exist_ok=True)
+    with path_errors():
+        _resolve(req.path).mkdir(parents=True, exist_ok=True)
     return {}
 
 
@@ -287,6 +296,7 @@ async def delete_path(req: DeleteDbfsRequest) -> dict:
         raise DatabricksError(
             error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{normalized}' not found", status_code=404
         )
+    reject_volume_root(target)
     if target.is_dir():
         if not req.recursive and any(target.iterdir()):
             raise DatabricksError(
@@ -309,7 +319,9 @@ async def move_path(req: MoveDbfsRequest) -> dict:
         raise DatabricksError(
             error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{req.source_path}' not found", status_code=404
         )
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    reject_volume_root(source)
+    with path_errors():
+        destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         _rename_without_replace(source, destination)
     except FileExistsError:

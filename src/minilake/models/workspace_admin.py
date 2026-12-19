@@ -7,7 +7,7 @@ a realistic `terraform apply` touches before it gets to anything interesting.
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # ------------------------------------------------------------------ git credentials
 
@@ -56,13 +56,17 @@ class ListCredentialsResponse(BaseModel):
 
 
 class CreateIpAccessListRequest(BaseModel):
-    label: str
+    label: str = Field(min_length=1)
     list_type: str
     ip_addresses: Optional[List[str]] = None
 
 
+class ReplaceIpAccessListRequest(CreateIpAccessListRequest):
+    enabled: bool
+
+
 class UpdateIpAccessListRequest(BaseModel):
-    label: Optional[str] = None
+    label: Optional[str] = Field(default=None, min_length=1)
     list_type: Optional[str] = None
     ip_addresses: Optional[List[str]] = None
     enabled: Optional[bool] = None

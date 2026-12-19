@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { applyAutoLimit, previewStatement, qualifiedName, quoteIdentifier, tableRef } from "../sql-identifier";
+import {
+  dottedPrefix,
+  hasOwnLimit,
+  isRepeatableQuery,
+  previewStatement,
+  qualifiedName,
+  quoteIdentifier,
+  tableRef,
+} from "../sql-identifier";
 
 describe("quoteIdentifier", () => {
   it("leaves plain identifiers bare", () => {
@@ -35,45 +43,70 @@ describe("qualifiedName", () => {
   });
 });
 
+describe("dottedPrefix", () => {
+  it("reads the names before the dot", () => {
+    expect(dottedPrefix("SELECT * FROM main.sales.")).toEqual(["main", "sales"]);
+    expect(dottedPrefix('FROM "my-cat"."a ""b""".')).toEqual(["my-cat", 'a "b"']);
+  });
+
+  it("is null when no dot ends the text", () => {
+    expect(dottedPrefix("SELECT main")).toBeNull();
+    expect(dottedPrefix("")).toBeNull();
+  });
+});
+
 describe("previewStatement", () => {
   it("builds a bounded SELECT", () => {
     expect(previewStatement("main", "sales", "orders", 10)).toBe("SELECT * FROM main.sales.orders LIMIT 10;");
   });
 });
 
-describe("applyAutoLimit", () => {
-  it("wraps a bare SELECT", () => {
-    expect(applyAutoLimit("SELECT * FROM orders", 100)).toContain("LIMIT 100");
-    expect(applyAutoLimit("SELECT * FROM orders", 100)).toContain("_minilake_auto_limit");
+describe("hasOwnLimit", () => {
+  it("finds a LIMIT at the end", () => {
+    expect(hasOwnLimit("SELECT * FROM orders LIMIT 5")).toBe(true);
+    expect(hasOwnLimit("select * from orders limit 5 ;\n")).toBe(true);
   });
 
-  it("wraps a CTE", () => {
-    expect(applyAutoLimit("WITH x AS (SELECT 1) SELECT * FROM x", 50)).toContain("LIMIT 50");
+  it("finds a LIMIT before an OFFSET or a comment", () => {
+    expect(hasOwnLimit("SELECT * FROM orders LIMIT 3000 OFFSET 10")).toBe(true);
+    expect(hasOwnLimit("SELECT * FROM orders LIMIT 3000 -- note")).toBe(true);
+    expect(hasOwnLimit("SELECT * FROM orders LIMIT 3000; /* it's\nall */")).toBe(true);
   });
 
-  it("leaves an explicit LIMIT alone", () => {
-    const sql = "SELECT * FROM orders LIMIT 5";
-    expect(applyAutoLimit(sql, 100)).toBe(sql);
+  it("ignores a LIMIT inside a comment or a string", () => {
+    expect(hasOwnLimit("SELECT 1 -- limit 5")).toBe(false);
+    expect(hasOwnLimit("SELECT '--', 1 /* limit 5 */")).toBe(false);
+    expect(hasOwnLimit("SELECT 'limit 5'")).toBe(false);
   });
 
-  it("never touches DDL or DML: wrapping would change what they do", () => {
+  it("ignores a LIMIT that does not cap the whole result", () => {
+    expect(hasOwnLimit("SELECT * FROM orders")).toBe(false);
+    expect(hasOwnLimit("SELECT * FROM (SELECT * FROM orders LIMIT 5) JOIN items USING (id)")).toBe(false);
+  });
+});
+
+describe("isRepeatableQuery", () => {
+  it("accepts a single query", () => {
     for (const sql of [
-      "INSERT INTO orders VALUES (1)",
-      "CREATE TABLE t AS SELECT 1",
-      "DELETE FROM orders",
-      "UPDATE orders SET id = 1",
-      "EXPLAIN SELECT 1",
+      "SELECT * FROM orders;",
+      "WITH x AS (SELECT 1) SELECT * FROM x",
+      "-- all orders\n/* main */ select 1",
+      "SHOW TABLES",
     ]) {
-      expect(applyAutoLimit(sql, 100)).toBe(sql);
+      expect(isRepeatableQuery(sql)).toBe(true);
     }
   });
 
-  it("leaves multi-statement input alone", () => {
-    const sql = "SELECT 1; SELECT 2";
-    expect(applyAutoLimit(sql, 100)).toBe(sql);
-  });
-
-  it("strips a single trailing semicolon before wrapping", () => {
-    expect(applyAutoLimit("SELECT 1;", 10)).not.toContain(";\n)");
+  it("refuses everything that can change data", () => {
+    for (const sql of [
+      "INSERT INTO orders VALUES (1) RETURNING id",
+      "WITH x AS (SELECT 1) INSERT INTO orders SELECT * FROM x RETURNING id",
+      "-- select\nDELETE FROM orders RETURNING *",
+      "SELECT 1; DROP TABLE orders",
+      "SELECT nextval('order_ids')",
+      "CREATE TABLE t AS SELECT 1",
+    ]) {
+      expect(isRepeatableQuery(sql)).toBe(false);
+    }
   });
 });

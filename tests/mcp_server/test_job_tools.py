@@ -6,6 +6,8 @@ alongside other tests would contend on the Docker socket and the shared data vol
 
 import pytest
 
+from minilake.mcp.tools.jobs import _shape_logs
+
 pytestmark = [pytest.mark.anyio, pytest.mark.serial]
 
 
@@ -32,6 +34,36 @@ async def test_job_crud_and_run_via_tools(mcp):
     assert triggered["run_id"]
 
     await mcp.call("delete_job", {"job_id": job_id})
+
+
+SPARK_NOISE = """\
+++ id -u
++ myuid=185
++ exec /usr/bin/tini -s -- /opt/spark/bin/spark-submit /data/job.py
+:: loading settings :: url = jar:file:/opt/spark/jars/ivy-2.5.1.jar!/org/apache/ivy/core/settings/ivysettings.xml
+:: resolving dependencies :: org.apache.spark#spark-submit-parent-1;1.0
+\tfound io.delta#delta-spark_2.12;3.2.0 in central
+downloading https://repo1.maven.org/maven2/io/delta/delta-spark_2.12/3.2.0/delta-spark_2.12-3.2.0.jar ...
+\t[SUCCESSFUL ] io.delta#delta-spark_2.12;3.2.0!delta-spark_2.12.jar (812ms)
+:: retrieving :: org.apache.spark#spark-submit-parent-1
+26/01/02 03:04:05 INFO SparkContext: Running Spark version 3.5.0
+"""
+
+SCRIPT_OUTPUT = """\
+found 3 bad rows
+downloading the orders file
+:: step 2 ::
++ added row
+++ added column
+total 45"""
+
+
+def test_log_filter_keeps_the_output_of_the_script():
+    """Only lines with the exact shape of Spark or Ivy go away."""
+    assert _shape_logs(SPARK_NOISE + SCRIPT_OUTPUT)["logs"] == SCRIPT_OUTPUT
+    assert _shape_logs(SCRIPT_OUTPUT) == {"logs": SCRIPT_OUTPUT, "logs_truncated": False}
+    diff = "+ added row\ntotal 45"
+    assert _shape_logs(diff)["logs"] == diff
 
 
 async def test_run_python_script_executes_real_spark(mcp):

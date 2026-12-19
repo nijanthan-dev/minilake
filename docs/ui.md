@@ -30,18 +30,19 @@ left, results below, saved queries and recent queries as their own views.
 - Format (via `sql-formatter`, PostgreSQL dialect: closest to DuckDB), Explain,
   Save / Save as, Clear, and catalog/schema selectors that set the statement's
   default namespace.
-- **Auto limit**, on by default: a bare `SELECT` is wrapped in a row cap. A
-  statement that already has its own `LIMIT`, and anything that is not a
-  `SELECT`/`WITH`, is left untouched.
+- **Auto limit**, on by default: the editor sends your statement unchanged, with a
+  `row_limit` beside it. A statement that ends with its own `LIMIT` gets none. If
+  the result has more rows, a notice above the grid says so.
 
 **Results**
 - Virtualized grid: sortable, filterable, with the column's SQL type in the
   header. Double-click a cell to copy it.
-- Download CSV or JSON, built in the browser from the rows already fetched.
+- Download the shown rows as CSV or JSON. For a query with more rows, *All rows*
+  runs it again without the limit.
 - **Chart** tab: bar / line / area over the result set, one category axis and one
   value axis. Deliberately no second y-axis.
 - **Query stats**: elapsed time, rows, columns, statement id, and the statement
-  exactly as it was sent (after auto-limit wrapping).
+  exactly as it was sent.
 
 **Data catalog** (`/ui/catalog`): searchable tree down to columns, listing each
 schema's volumes alongside its tables, with a table detail view (MANAGED vs
@@ -69,8 +70,8 @@ runs in the same sibling Spark containers a job uses, which is also how Databric
 works, where the notebook runs on a cluster rather than in the control plane. It
 keeps a second Spark out of the image. The quickstart shows the helper that does it.
 
-**Workspace** (`/ui/workspace`): the notebook and file tree under `/Workspace`,
-which is where `databricks bundle deploy` and the Jobs API write. Browse it, read a
+**Workspace** (`/ui/workspace`): the notebook and file tree, from the root `/`.
+`databricks bundle deploy` writes under `/Workspace`. Browse it, read a
 file's contents, create directories and delete objects. Uploads are deliberately
 absent: `workspace/import` only accepts Python source, and the Files page already
 covers arbitrary bytes.

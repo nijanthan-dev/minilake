@@ -200,6 +200,6 @@ portability is the goal.
 setup_fixture({ "catalog": "vendas", "reset": true })
 ```
 
-`reset` drops all metadata and deletes each catalog's DuckDB file. Files written outside a
-catalog (workspace files, DBFS, EXTERNAL Delta data) survive, because minilake never
-owned them. If you need those gone too, remove the volume.
+`reset` deletes all metadata, the MANAGED tables, and the Workspace, DBFS and Files API files.
+The files of volumes and the Delta files of EXTERNAL tables stay. To delete those too, remove
+the data directory.

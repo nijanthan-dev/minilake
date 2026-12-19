@@ -36,8 +36,8 @@ Before writing code, read the minilake://pyspark-guide resource. The two rules t
 whether this works:
 
 - Read and write Delta **by path** (`/data/delta/<catalog>/<schema>/<table>`).
-  `spark.table("catalog.schema.table")` does not work here: Spark cannot resolve
-  three-part names against minilake.
+  `spark.table("catalog.schema.table")` works only for EXTERNAL Delta tables, and only with
+  the Unity Catalog connector from the guide. By path needs no connector.
 - Touching Delta? Pass `delta=True` **and** set the two Delta session configs from the
   guide's template. Missing either one fails, with different errors.
 - Build your own session with `SparkSession.builder.getOrCreate()`; there is no `spark`
@@ -68,8 +68,9 @@ Classify it first, because the three cases need opposite responses:
   goal, or report that it is out of scope.
 - **DuckDB parser/binder error**: a Spark SQL construct that minilake does not translate.
   Check minilake://sql-dialect and rewrite it in the dialect of this server.
-- **Spark cannot resolve a table name**: the script used a three-part name. Rewrite it to
-  read/write by path; see minilake://pyspark-guide.
+- **Spark cannot resolve a table name**: the script used a three-part name without the Unity
+  Catalog connector, or the table is MANAGED. Read/write by path, or configure the connector;
+  see minilake://pyspark-guide. Query a MANAGED table with run_sql.
 
 Anything else may be a genuine bug: say so plainly rather than working around it."""
 

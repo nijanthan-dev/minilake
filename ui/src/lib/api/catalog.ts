@@ -3,6 +3,14 @@ import type { Catalog, NewColumn, Schema, Table, Volume } from "./types";
 
 const UC = "/api/2.1/unity-catalog";
 
+/**
+ * The URL of one object. SQL can create names with `#` or `?`, which would cut the path, so
+ * a delete of `orders#old` would reach `orders`.
+ */
+function objectUrl(kind: "catalogs" | "schemas" | "tables" | "volumes", fullName: string): string {
+  return `${UC}/${kind}/${encodeURIComponent(fullName)}`;
+}
+
 export async function listCatalogs(): Promise<Catalog[]> {
   const data = await apiFetch<{ catalogs?: Catalog[] }>(`${UC}/catalogs`);
   return data.catalogs ?? [];
@@ -30,7 +38,7 @@ export async function listTables(catalogName: string, schemaName: string): Promi
  * types read back from DuckDB or the Delta log.
  */
 export function getTable(fullName: string): Promise<Table> {
-  return apiFetch<Table>(`${UC}/tables/${fullName}`);
+  return apiFetch<Table>(objectUrl("tables", fullName));
 }
 
 export async function listVolumes(catalogName: string, schemaName: string): Promise<Volume[]> {
@@ -52,11 +60,11 @@ export function createSchema(catalogName: string, name: string, comment?: string
 }
 
 export function deleteCatalog(name: string): Promise<void> {
-  return apiFetch<void>(`${UC}/catalogs/${name}`, { method: "DELETE" });
+  return apiFetch<void>(objectUrl("catalogs", name), { method: "DELETE" });
 }
 
 export function deleteSchema(catalogName: string, name: string): Promise<void> {
-  return apiFetch<void>(`${UC}/schemas/${catalogName}.${name}`, { method: "DELETE" });
+  return apiFetch<void>(objectUrl("schemas", `${catalogName}.${name}`), { method: "DELETE" });
 }
 
 /**
@@ -92,7 +100,7 @@ export function createTable(
 }
 
 export function deleteTable(fullName: string): Promise<void> {
-  return apiFetch<void>(`${UC}/tables/${fullName}`, { method: "DELETE" });
+  return apiFetch<void>(objectUrl("tables", fullName), { method: "DELETE" });
 }
 
 export function createVolume(
@@ -108,5 +116,5 @@ export function createVolume(
 }
 
 export function deleteVolume(fullName: string): Promise<void> {
-  return apiFetch<void>(`${UC}/volumes/${fullName}`, { method: "DELETE" });
+  return apiFetch<void>(objectUrl("volumes", fullName), { method: "DELETE" });
 }

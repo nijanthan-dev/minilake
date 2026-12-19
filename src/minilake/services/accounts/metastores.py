@@ -82,6 +82,7 @@ async def create_metastore(account_id: str, req: CreateMetastoreRequest) -> Dict
     acct = account(account_id)
     metastore_id = new_id()
     info = clean(req.metastore_info)
+    _require_root_credential(acct, metastore_id, info)
     region = info.setdefault("region", "us-east-1")
     record = {
         "owner": identity.USER_NAME,

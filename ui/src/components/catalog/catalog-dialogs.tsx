@@ -186,35 +186,44 @@ function CreateDialog({
 
   const namedColumns = columns.filter((column) => column.name.trim());
   const valid = name.trim() && (target.kind !== "table" || namedColumns.length > 0);
+  const pending =
+    mutations.createCatalog.isPending ||
+    mutations.createSchema.isPending ||
+    mutations.createTable.isPending ||
+    mutations.createVolume.isPending;
   const parent = createParent(target);
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!valid) return;
+    if (!valid || pending) return;
     const trimmed = name.trim();
     const note = comment.trim() || undefined;
+    // Close only after a success: an error must not throw away what the user typed.
+    const onCreated = { onSuccess: () => onDone() };
 
     switch (target.kind) {
       case "catalog":
-        mutations.createCatalog.mutate([trimmed, note]);
+        mutations.createCatalog.mutate([trimmed, note], onCreated);
         break;
       case "schema":
-        mutations.createSchema.mutate([target.catalog, trimmed, note]);
+        mutations.createSchema.mutate([target.catalog, trimmed, note], onCreated);
         break;
       case "table":
-        mutations.createTable.mutate([
-          target.catalog,
-          target.schema,
-          trimmed,
-          namedColumns.map((column) => ({ ...column, name: column.name.trim() })),
-          note,
-        ]);
+        mutations.createTable.mutate(
+          [
+            target.catalog,
+            target.schema,
+            trimmed,
+            namedColumns.map((column) => ({ ...column, name: column.name.trim() })),
+            note,
+          ],
+          onCreated,
+        );
         break;
       case "volume":
-        mutations.createVolume.mutate([target.catalog, target.schema, trimmed, note]);
+        mutations.createVolume.mutate([target.catalog, target.schema, trimmed, note], onCreated);
         break;
     }
-    onDone();
   }
 
   function updateColumn(index: number, patch: Partial<NewColumn>) {
@@ -307,7 +316,7 @@ function CreateDialog({
             <Button type="button" variant="outline" onClick={onDone}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!valid}>
+            <Button type="submit" disabled={!valid || pending}>
               Create
             </Button>
           </DialogFooter>

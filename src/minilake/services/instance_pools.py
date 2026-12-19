@@ -14,7 +14,7 @@ A pool in use by a cluster cannot be deleted, matching the real API.
 
 import logging
 import uuid
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter
 from fastapi import Query as QueryParam
@@ -48,6 +48,15 @@ def _get_or_404(instance_pool_id: str) -> Dict[str, Any]:
     return stored
 
 
+def _reject_taken_name(name: Optional[str], exclude_id: Optional[str] = None) -> None:
+    if any(p.get("instance_pool_name") == name and key != exclude_id for key, p in _state["pools"].items()):
+        raise DatabricksError(
+            error_code="RESOURCE_ALREADY_EXISTS",
+            message=f"An instance pool named '{name}' already exists",
+            status_code=400,
+        )
+
+
 def _to_pool(stored: Dict[str, Any]) -> InstancePoolAndStats:
     return InstancePoolAndStats(**{**stored, "stats": InstancePoolStats()})
 
@@ -61,12 +70,7 @@ async def create_instance_pool(req: CreateInstancePoolRequest) -> CreateInstance
             message="instance_pool_name is required",
             status_code=400,
         )
-    if any(p.get("instance_pool_name") == req.instance_pool_name for p in _state["pools"].values()):
-        raise DatabricksError(
-            error_code="RESOURCE_ALREADY_EXISTS",
-            message=f"An instance pool named '{req.instance_pool_name}' already exists",
-            status_code=400,
-        )
+    _reject_taken_name(req.instance_pool_name)
 
     pool_id = uuid.uuid4().hex[:16]
     _state["pools"][pool_id] = {
@@ -89,6 +93,8 @@ async def edit_instance_pool(req: EditInstancePoolRequest) -> dict:
     """Edit an instance pool in place."""
     stored = _get_or_404(req.instance_pool_id)
     updates = req.model_dump(exclude_none=True)
+    if req.instance_pool_name:
+        _reject_taken_name(req.instance_pool_name, exclude_id=req.instance_pool_id)
 
     # The real API rejects a node_type_id change on an existing pool: the instances
     # it would have to replace are already allocated.

@@ -73,6 +73,9 @@ async def test_reads_capabilities_resource(mcp_session):
     text = result.contents[0].text
     assert "NOT_IMPLEMENTED" in text
     assert "DuckDB" in text
+    not_emulated = text.split("## Not emulated")[1].split("## Known limits")[0]
+    for emulated in ("queries", "alerts", "query_history"):
+        assert emulated not in not_emulated
 
 
 async def test_reads_pyspark_guide_resource(mcp_session):

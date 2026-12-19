@@ -428,14 +428,14 @@ def test_subprocess_job_imports_an_installed_pypi_library_and_reuses_the_install
     script.write_text("import minilake_testlib\nprint('LIB=' + minilake_testlib.VALUE)\n")
 
     installs = []
-    real_run = subprocess.run
+    real_run = docker_executor._run_process
 
     def counting_run(cmd, *a, **kw):
         if "pip" in cmd:
             installs.append(cmd)
         return real_run(cmd, *a, **kw)
 
-    monkeypatch.setattr(docker_executor.subprocess, "run", counting_run)
+    monkeypatch.setattr(docker_executor, "_run_process", counting_run)
 
     first = asyncio.run(docker_executor.run_python_task(str(script), pypi_packages=[str(wheel)]))
     second = asyncio.run(docker_executor.run_python_task(str(script), pypi_packages=[str(wheel)]))
@@ -535,7 +535,7 @@ def test_pip_timeout_does_not_show_index_credentials(monkeypatch, tmp_path: Path
     def timeout(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, 1)
 
-    monkeypatch.setattr(docker_executor.subprocess, "run", timeout)
+    monkeypatch.setattr(docker_executor, "_run_process", timeout)
     target, output = docker_executor._install_pypi_libs_local(["some-lib"], [_SECRET_INDEX])
 
     assert target is None

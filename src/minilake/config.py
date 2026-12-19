@@ -2,15 +2,25 @@ import os
 from pathlib import Path
 from typing import Literal, Optional
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 
-class Settings(BaseSettings):
-    """Runtime configuration for minilake, loaded from environment variables."""
+def _bind_host_alias() -> str:
+    """MINILAKE_HOST as a bind address. The embedded notebooks get a URL in it, which is not one."""
+    value = os.getenv("MINILAKE_HOST", "")
+    return "" if "://" in value else value
 
-    data_dir: Path = Path(os.getenv("MINILAKE_DATA_DIR", "./data"))
-    port: int = int(os.getenv("MINILAKE_PORT", "8000"))
-    bind_host: str = os.getenv("MINILAKE_BIND_HOST", "127.0.0.1")
+
+class Settings(BaseSettings):
+    """Runtime configuration for minilake, loaded from environment variables.
+
+    An empty variable means the default, because Compose files often pass `NAME=${NAME:-}`.
+    """
+
+    data_dir: Path = Path(os.getenv("MINILAKE_DATA_DIR") or "./data")
+    port: int = int(os.getenv("MINILAKE_PORT") or "8000")
+    bind_host: str = os.getenv("MINILAKE_BIND_HOST") or _bind_host_alias() or "127.0.0.1"
 
     # Optional state persistence (JSON snapshot on shutdown / restored on startup)
     persist_state: bool = os.getenv("MINILAKE_PERSIST", "").lower() in ("1", "true", "yes")
@@ -32,13 +42,13 @@ class Settings(BaseSettings):
     verbose: bool = os.getenv("MINILAKE_VERBOSE", "").lower() in ("1", "true", "yes")
 
     # Tunable delays (configurable via /_minilake/config at runtime)
-    cluster_start_delay_seconds: float = float(os.getenv("MINILAKE_CLUSTER_START_DELAY", "1"))
-    cluster_terminate_delay_seconds: float = float(os.getenv("MINILAKE_CLUSTER_TERMINATE_DELAY", "0.5"))
+    cluster_start_delay_seconds: float = float(os.getenv("MINILAKE_CLUSTER_START_DELAY") or "1")
+    cluster_terminate_delay_seconds: float = float(os.getenv("MINILAKE_CLUSTER_TERMINATE_DELAY") or "0.5")
 
     # How many executed statements to keep. The cache backs both `GET /statements/{id}`
     # and the query history API, so it is now user-visible and needs a ceiling: without
     # one, every result set a long-lived server ever produced stays resident.
-    statement_cache_size: int = int(os.getenv("MINILAKE_STATEMENT_CACHE_SIZE", "500"))
+    statement_cache_size: int = int(os.getenv("MINILAKE_STATEMENT_CACHE_SIZE") or "500")
 
     # Relax same-origin for the embedded UI's dev server (`pnpm dev` on :3000). Off by
     # default: the packaged UI is served from this same origin at /ui and needs no CORS,
@@ -63,7 +73,7 @@ class Settings(BaseSettings):
     sql_dialect: Literal["duckdb", "databricks"] = "duckdb"
 
     # DuckDB settings
-    duckdb_memory_limit: str = os.getenv("MINILAKE_DUCKDB_MEMORY_LIMIT", "4GB")
+    duckdb_memory_limit: str = os.getenv("MINILAKE_DUCKDB_MEMORY_LIMIT") or "4GB"
     # Directory holding pre-installed DuckDB extensions. The Docker image sets this and
     # populates it at build time, which is what makes the container work with no network:
     # when it is set, startup only LOADs the `delta` extension and never INSTALLs it. Unset
@@ -76,7 +86,7 @@ class Settings(BaseSettings):
     # talk to minilake without a separate TLS proxy. When enabled, minilake serves
     # HTTPS on `https_port` *in addition to* plain HTTP on `port`.
     tls_enabled: bool = os.getenv("MINILAKE_TLS", "").lower() in ("1", "true", "yes")
-    https_port: int = int(os.getenv("MINILAKE_HTTPS_PORT", "8443"))
+    https_port: int = int(os.getenv("MINILAKE_HTTPS_PORT") or "8443")
     # Bring-your-own cert (e.g. issued by an internal CA your machine already
     # trusts). If unset and TLS is enabled, a self-signed cert is auto-generated.
     ssl_certfile: Optional[Path] = (
@@ -86,7 +96,7 @@ class Settings(BaseSettings):
         Path(os.environ["MINILAKE_SSL_KEYFILE"]) if os.getenv("MINILAKE_SSL_KEYFILE") else None
     )
     # Comma-separated Subject Alternative Names baked into the auto-generated cert.
-    tls_san: str = os.getenv("MINILAKE_TLS_SAN", "localhost,127.0.0.1,0.0.0.0")
+    tls_san: str = os.getenv("MINILAKE_TLS_SAN") or "localhost,127.0.0.1,0.0.0.0"
 
     # Host header values (`host` or `host:port`, comma separated) that minilake answers as an
     # account console, in addition to any name that starts with `accounts.`. The Terraform
@@ -101,7 +111,7 @@ class Settings(BaseSettings):
     # `mcp_path`. Off by default: the tools execute SQL and spawn Docker containers, and
     # minilake has no auth, so enabling it on a published port hands out near-shell access.
     mcp_enabled: bool = os.getenv("MINILAKE_MCP", "").lower() in ("1", "true", "yes")
-    mcp_path: str = os.getenv("MINILAKE_MCP_PATH", "/mcp")
+    mcp_path: str = os.getenv("MINILAKE_MCP_PATH") or "/mcp"
     # Host header allowlist for the MCP endpoint's DNS-rebinding protection. Empty (the
     # default) disables the check outright: appropriate for a local emulator, and required
     # for any non-localhost hostname (e.g. the Docker test stack's `minilake-test-server`),
@@ -109,22 +119,22 @@ class Settings(BaseSettings):
     mcp_allowed_hosts: str = os.getenv("MINILAKE_MCP_ALLOWED_HOSTS", "")
     # Default row cap for the run_sql tool: keeps a SELECT * on a big table from
     # flooding the agent's context.
-    mcp_max_rows: int = int(os.getenv("MINILAKE_MCP_MAX_ROWS", "200"))
+    mcp_max_rows: int = int(os.getenv("MINILAKE_MCP_MAX_ROWS") or "200")
     # Character cap for job logs returned by the run_python_script tool. spark-submit
     # emits Ivy resolution plus every INFO line from every Spark subsystem: a 15-line
     # PySpark script routinely produces >150k characters, which alone can blow an agent's
     # context. The full logs stay available through get_run_output.
-    mcp_max_log_chars: int = int(os.getenv("MINILAKE_MCP_MAX_LOG_CHARS", "8000"))
+    mcp_max_log_chars: int = int(os.getenv("MINILAKE_MCP_MAX_LOG_CHARS") or "8000")
 
     # Embedded JupyterLab, served through minilake's own origin at `notebook_path`.
     # On by default, but only reachable through this proxy: the Jupyter process itself
     # binds 127.0.0.1, so it is exposed exactly as far as minilake is and no further.
     # Set MINILAKE_NOTEBOOK=0 to leave it off.
-    notebook_enabled: bool = os.getenv("MINILAKE_NOTEBOOK", "1").lower() in ("1", "true", "yes")
-    notebook_path: str = os.getenv("MINILAKE_NOTEBOOK_PATH", "/jupyter")
+    notebook_enabled: bool = (os.getenv("MINILAKE_NOTEBOOK") or "1").lower() in ("1", "true", "yes")
+    notebook_path: str = os.getenv("MINILAKE_NOTEBOOK_PATH") or "/jupyter"
     # Port for the loopback Jupyter process. 0 asks the OS for a free one, which is
     # what keeps two minilake instances on one machine from colliding.
-    notebook_port: int = int(os.getenv("MINILAKE_NOTEBOOK_PORT", "0"))
+    notebook_port: int = int(os.getenv("MINILAKE_NOTEBOOK_PORT") or "0")
     # Where notebooks live. Under data_dir so they survive a container restart on the
     # same volume, next to everything else that persists.
     notebook_dir: Optional[Path] = (
@@ -133,7 +143,14 @@ class Settings(BaseSettings):
 
     class Config:
         env_prefix = "MINILAKE_"
+        env_ignore_empty = True
         extra = "allow"
+
+    @field_validator("data_dir")
+    @classmethod
+    def _absolute_data_dir(cls, value: Path) -> Path:
+        """Job containers get paths under data_dir, and Docker mounts absolute paths only."""
+        return value.absolute()
 
     @property
     def host(self) -> str:

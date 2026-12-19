@@ -65,6 +65,11 @@ async def create_warehouse(req: CreateWarehouseRequest) -> CreateWarehouseRespon
         },
     }
 
+    if req.tags is not None:
+        warehouse["tags"] = req.tags
+    if req.channel is not None:
+        warehouse["channel"] = req.channel
+
     _state["warehouses"][warehouse_id] = warehouse
 
     # Pre-create a DuckDB connection for this warehouse

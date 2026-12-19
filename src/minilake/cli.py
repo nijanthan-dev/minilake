@@ -178,6 +178,10 @@ def run_server(
         ssl_certfile: Path to SSL certificate
         log_level: Logging level
     """
+    # Jobs and notebooks read the address of this server from the settings.
+    settings.port = port
+    settings.bind_host = host
+
     if app is None:
         app = create_app()
 

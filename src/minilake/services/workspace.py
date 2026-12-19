@@ -29,6 +29,7 @@ from minilake.models.workspace import (
     ObjectType,
 )
 from minilake.services.identity import USER_NAME
+from minilake.services.volume_paths import path_errors
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ def _normalize(path: str) -> str:
     return path
 
 
+@path_errors()
 def _resolve(path: str) -> Path:
     """Resolve a workspace path to a real filesystem path, guarding traversal."""
     normalized = _normalize(path)
@@ -174,7 +176,6 @@ async def import_object(req: ImportWorkspaceRequest) -> dict:
             status_code=400,
         )
 
-    file_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         content_bytes = base64.b64decode(req.content, validate=True) if req.content else b""
     except Exception as e:
@@ -182,7 +183,9 @@ async def import_object(req: ImportWorkspaceRequest) -> dict:
 
     metadata = _file_metadata(normalized, ObjectType.NOTEBOOK)
     metadata["language"] = Language.PYTHON.value
-    file_path.write_bytes(content_bytes)
+    with path_errors():
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_bytes(content_bytes)
     _state["objects"][normalized] = metadata
 
     logger.info(f"Imported workspace object: {normalized}")
@@ -203,6 +206,8 @@ async def import_file(
     bundle's files into the workspace. The captured path keeps its `/Workspace/...`
     prefix literal so `export-file`/`get-status` address the same bytes.
     """
+    # Read the body first: no other request can run between the check and the write.
+    body = await request.body()
     normalized = _normalize("/" + path)
     file_path = _resolve(normalized)
 
@@ -220,10 +225,10 @@ async def import_file(
             status_code=400,
         )
 
-    file_path.parent.mkdir(parents=True, exist_ok=True)
-    body = await request.body()
     metadata = _file_metadata(normalized, ObjectType.FILE)
-    file_path.write_bytes(body)
+    with path_errors():
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_bytes(body)
     _state["objects"][normalized] = metadata
 
     logger.info(f"Imported workspace file: {normalized}")
@@ -343,6 +348,8 @@ async def list_objects(path: str = Query(...)) -> ListWorkspaceResponse:
 
     objects = []
     for child in sorted(dir_path.iterdir()):
+        if not child.exists():  # a link without a target
+            continue
         child_path = f"{normalized.rstrip('/')}/{child.name}"
         if child.is_dir():
             objects.append(
@@ -373,7 +380,8 @@ async def list_objects(path: str = Query(...)) -> ListWorkspaceResponse:
 async def mkdirs(req: MkdirsRequest) -> dict:
     """Create a workspace directory (and parents)."""
     dir_path = _resolve(req.path)
-    dir_path.mkdir(parents=True, exist_ok=True)
+    with path_errors():
+        dir_path.mkdir(parents=True, exist_ok=True)
     return {}
 
 

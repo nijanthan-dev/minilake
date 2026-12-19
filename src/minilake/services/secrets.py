@@ -10,6 +10,7 @@ injected as a real environment variable into the job's execution container
 (see services/jobs.py's `_resolve_secret_env_vars`).
 """
 
+import base64
 import time
 from typing import Any, Dict
 
@@ -75,7 +76,15 @@ async def list_scopes() -> ListScopesResponse:
 async def put_secret(req: PutSecretRequest) -> dict:
     if req.scope not in _state["scopes"]:
         raise DatabricksError(error_code="NOT_FOUND", message=f"Scope '{req.scope}' not found", status_code=404)
-    value = req.string_value if req.string_value is not None else req.bytes_value
+    value = req.string_value
+    if value is None and req.bytes_value is not None:
+        try:
+            # surrogateescape keeps bytes that are not UTF-8 intact in an environment variable.
+            value = base64.b64decode(req.bytes_value, validate=True).decode(errors="surrogateescape")
+        except ValueError as e:
+            raise DatabricksError(
+                error_code="INVALID_PARAMETER_VALUE", message="bytes_value is not valid base64", status_code=400
+            ) from e
     if value is None:
         raise DatabricksError(
             error_code="INVALID_REQUEST", message="Either string_value or bytes_value is required", status_code=400

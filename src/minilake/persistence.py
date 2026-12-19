@@ -9,14 +9,25 @@ import json
 import logging
 import os
 import tempfile
+import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 logger = logging.getLogger(__name__)
 
 FORMAT_VERSION = 1
 SUPPORTED_MIN_FORMAT_VERSION = 1
 SUPPORTED_MAX_FORMAT_VERSION = 1
+
+# Entries of the loaded snapshot that this process does not hold: their service is off, or it
+# could not restore them. They go into the next snapshot unchanged, so that they are not lost.
+_kept_modules: dict[str, Any] = {}
+
+
+def drop_kept_modules(names: Iterable[str] | None = None) -> None:
+    """Forget the kept snapshot entries of these modules, or of all modules."""
+    for name in list(_kept_modules if names is None else names):
+        _kept_modules.pop(name, None)
 
 
 class StateEnvelope:
@@ -41,7 +52,20 @@ class StateEnvelope:
                 f"Snapshot format version {version} not supported "
                 f"(this binary supports {SUPPORTED_MIN_FORMAT_VERSION}-{SUPPORTED_MAX_FORMAT_VERSION})"
             )
-        return StateEnvelope(data.get("modules", {}))
+        modules = data.get("modules") or {}
+        if not isinstance(modules, dict):
+            raise ValueError("Snapshot modules must be an object")
+        return StateEnvelope(modules)
+
+
+def _set_aside(snapshot_path: Path) -> None:
+    """Rename a snapshot that cannot be read. The next save would overwrite it."""
+    target = snapshot_path.with_name(f"{snapshot_path.name}.bad-{time.time_ns()}")
+    try:
+        snapshot_path.rename(target)
+        logger.error(f"The unreadable state snapshot is now {target}. MiniLake starts with no saved state.")
+    except OSError as e:
+        logger.error(f"Failed to rename the unreadable state snapshot {snapshot_path}: {e}")
 
 
 async def save_state(
@@ -56,7 +80,7 @@ async def save_state(
         except Exception as e:
             logger.warning(f"Failed to get state from {name}: {e}")
 
-    envelope = StateEnvelope(modules_state)
+    envelope = StateEnvelope({**modules_state, **_kept_modules})
     temporary_path = None
     try:
         # Serialize before touching the current snapshot. A non-serializable
@@ -93,6 +117,7 @@ async def load_state(
     restore_state_funcs: dict[str, Callable[[dict[str, Any]], None]],
 ) -> None:
     """Load state from snapshot and restore to all modules."""
+    drop_kept_modules()
     if not snapshot_path.exists():
         logger.debug(f"No snapshot file at {snapshot_path}")
         return
@@ -103,8 +128,10 @@ async def load_state(
         envelope = StateEnvelope.from_dict(data)
     except Exception as e:
         logger.error(f"Failed to load state snapshot: {e}")
+        _set_aside(snapshot_path)
         return
 
+    _kept_modules.update({name: state for name, state in envelope.modules.items() if name not in restore_state_funcs})
     for name, restore_state_func in restore_state_funcs.items():
         module_state = envelope.modules.get(name)
         if module_state is None:
@@ -113,4 +140,8 @@ async def load_state(
             restore_state_func(module_state)
             logger.info(f"Restored state for {name}")
         except Exception as e:
-            logger.warning(f"Failed to restore state for {name}: {e}")
+            _kept_modules[name] = module_state
+            logger.warning(
+                f"Failed to restore state for {name}: {e}. The snapshot keeps its old entry for {name}, "
+                f"so changes to {name} are not saved until a reset."
+            )

@@ -2,6 +2,7 @@
 
 import { AlertCircle, Download, Loader2, Search } from "lucide-react";
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 
 import { QueryStats } from "@/components/results/query-stats";
 import { ResultsChart } from "@/components/results/results-chart";
@@ -15,13 +16,17 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { errorMessage } from "@/lib/api/client";
+import { executeStatement } from "@/lib/api/sql";
 import type { CellValue, ColumnInfo } from "@/lib/api/types";
 import { downloadBlob, toCsv, toJson } from "@/lib/csv";
+import { isRepeatableQuery } from "@/lib/sql-identifier";
 import type { TabResult } from "@/stores/editor-tabs";
 
 export function ResultsPanel({ result }: { result: TabResult | undefined }) {
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState("results");
+  const [downloading, setDownloading] = useState(false);
 
   // The schema lives in the manifest: the real API's home for it. `result.columns`
   // is minilake's own addition and only a fallback for older responses.
@@ -70,12 +75,29 @@ export function ResultsPanel({ result }: { result: TabResult | undefined }) {
 
   const columnNames = columns.map((c) => c.name);
 
-  function download(format: "csv" | "json") {
+  const truncated = result.response?.manifest?.truncated === true;
+  const request = result.request;
+  const canDownloadAll = truncated && request !== undefined && isRepeatableQuery(request.statement);
+
+  function download(format: "csv" | "json", allRows = rows) {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     if (format === "csv") {
-      downloadBlob(`minilake-results-${stamp}.csv`, toCsv(columnNames, rows), "text/csv;charset=utf-8");
+      downloadBlob(`minilake-results-${stamp}.csv`, toCsv(columnNames, allRows), "text/csv;charset=utf-8");
     } else {
-      downloadBlob(`minilake-results-${stamp}.json`, toJson(columnNames, rows), "application/json");
+      downloadBlob(`minilake-results-${stamp}.json`, toJson(columnNames, allRows), "application/json");
+    }
+  }
+
+  async function downloadAll(format: "csv" | "json") {
+    if (!request) return;
+    setDownloading(true);
+    try {
+      const response = await executeStatement(request);
+      download(format, response.result?.data_array ?? []);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setDownloading(false);
     }
   }
 
@@ -90,6 +112,7 @@ export function ResultsPanel({ result }: { result: TabResult | undefined }) {
 
         <div className="ml-auto flex items-center gap-2 py-1.5">
           <span className="text-xs text-muted-foreground tabular-nums">
+            {truncated ? "First " : ""}
             {rows.length.toLocaleString()} {rows.length === 1 ? "row" : "rows"}
             {result.elapsedMs !== undefined ? ` · ${(result.elapsedMs / 1000).toFixed(2)}s` : ""}
           </span>
@@ -105,19 +128,36 @@ export function ResultsPanel({ result }: { result: TabResult | undefined }) {
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
-                <Button variant="ghost" size="sm" disabled={rows.length === 0}>
-                  <Download className="size-3.5" />
+                <Button variant="ghost" size="sm" disabled={rows.length === 0 || downloading}>
+                  {downloading ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
                   Download
                 </Button>
               }
             />
             <DropdownMenuContent align="end" className="w-auto min-w-36">
-              <DropdownMenuItem onClick={() => download("csv")}>Download CSV</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => download("json")}>Download JSON</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => download("csv")}>
+                {truncated ? "Shown rows as CSV" : "Download CSV"}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => download("json")}>
+                {truncated ? "Shown rows as JSON" : "Download JSON"}
+              </DropdownMenuItem>
+              {canDownloadAll ? (
+                <>
+                  <DropdownMenuItem onClick={() => downloadAll("csv")}>All rows as CSV (runs again)</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => downloadAll("json")}>All rows as JSON (runs again)</DropdownMenuItem>
+                </>
+              ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       </div>
+
+      {truncated ? (
+        <p role="status" className="shrink-0 border-b bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+          Auto limit: these are the first {rows.length.toLocaleString()} rows, and the result has more.{" "}
+          {canDownloadAll ? "Use Download to save all rows, or turn" : "Turn"} off Auto limit to show them.
+        </p>
+      ) : null}
 
       <TabsContent value="results" className="m-0 min-h-0 flex-1 overflow-hidden">
         <ResultsGrid columns={columns} rows={rows} search={search} />

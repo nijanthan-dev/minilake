@@ -1,9 +1,18 @@
 import type { CellValue } from "./api/types";
 
-/** Quote a CSV field per RFC 4180, doubling embedded quotes. */
+const FORMULA_START = /^[=+\-@\t\r]/;
+const PLAIN_NUMBER = /^[+-]?(?:(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|inf(?:inity)?)$/i;
+
+/**
+ * Quote a CSV field per RFC 4180, doubling embedded quotes.
+ *
+ * A spreadsheet runs a text such as `=HYPERLINK(...)` as a formula. The apostrophe in front
+ * makes it plain text. Numbers stay as they are, also a DECIMAL, which arrives as a string.
+ */
 export function csvField(value: CellValue): string {
   if (value === null || value === undefined) return "";
-  const text = String(value);
+  let text = String(value);
+  if (FORMULA_START.test(text) && !PLAIN_NUMBER.test(text)) text = `'${text}`;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -14,9 +23,22 @@ export function toCsv(columns: string[], rows: CellValue[][]): string {
   return lines.join("\n");
 }
 
+/** Give repeated column names a number (`id`, `id_1`), because an object holds each key once. */
+function uniqueKeys(columns: string[]): string[] {
+  const taken = new Set(columns);
+  const used = new Set<string>();
+  return columns.map((name) => {
+    let key = name;
+    for (let i = 1; used.has(key) || (key !== name && taken.has(key)); i += 1) key = `${name}_${i}`;
+    used.add(key);
+    return key;
+  });
+}
+
 /** Render a result set as an array of JSON objects, keyed by column name. */
 export function toJson(columns: string[], rows: CellValue[][]): string {
-  const objects = rows.map((row) => Object.fromEntries(columns.map((name, i) => [name, row[i] ?? null])));
+  const keys = uniqueKeys(columns);
+  const objects = rows.map((row) => Object.fromEntries(keys.map((key, i) => [key, row[i] ?? null])));
   return JSON.stringify(objects, null, 2);
 }
 

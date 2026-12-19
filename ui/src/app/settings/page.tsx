@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { useTheme } from "next-themes";
+import { useState } from "react";
 import { toast } from "sonner";
 
 import { WorkspaceShell } from "@/components/layout/workspace-shell";
@@ -27,6 +28,7 @@ import { Switch } from "@/components/ui/switch";
 import { useIsMounted } from "@/hooks/use-is-mounted";
 import { getCurrentUser, getHealth, getServices, resetState } from "@/lib/api/admin";
 import { errorMessage } from "@/lib/api/client";
+import { parseWholeNumber } from "@/lib/numbers";
 import { useWorkspaceStore } from "@/stores/workspace";
 
 export default function SettingsPage() {
@@ -109,7 +111,7 @@ export default function SettingsPage() {
                 <div>
                   <Label htmlFor="auto-limit-setting">Auto limit</Label>
                   <p className="text-xs text-muted-foreground">
-                    Wrap bare SELECTs in a row cap. Statements with their own LIMIT are left alone.
+                    Show only the first rows of a result. Statements with their own LIMIT are left alone.
                   </p>
                 </div>
                 <Switch id="auto-limit-setting" checked={autoLimit} onCheckedChange={setAutoLimit} />
@@ -117,27 +119,18 @@ export default function SettingsPage() {
 
               <div className="flex items-center justify-between gap-4">
                 <Label htmlFor="auto-limit-rows">Auto limit rows</Label>
-                <Input
+                <WholeNumberInput
                   id="auto-limit-rows"
-                  type="number"
                   min={1}
-                  className="w-[180px]"
+                  max={Number.MAX_SAFE_INTEGER}
                   value={autoLimitRows}
-                  onChange={(event) => setAutoLimitRows(Math.max(1, Number(event.target.value) || 1))}
+                  onCommit={setAutoLimitRows}
                 />
               </div>
 
               <div className="flex items-center justify-between gap-4">
                 <Label htmlFor="font-size">Font size</Label>
-                <Input
-                  id="font-size"
-                  type="number"
-                  min={10}
-                  max={24}
-                  className="w-[180px]"
-                  value={fontSize}
-                  onChange={(event) => setFontSize(Math.min(24, Math.max(10, Number(event.target.value) || 13)))}
-                />
+                <WholeNumberInput id="font-size" min={10} max={24} value={fontSize} onCommit={setFontSize} />
               </div>
             </CardContent>
           </Card>
@@ -263,5 +256,39 @@ export default function SettingsPage() {
         </div>
       </div>
     </WorkspaceShell>
+  );
+}
+
+/** Saves each valid value while the user types. Other text stays until the field loses focus. */
+function WholeNumberInput({
+  id,
+  min,
+  max,
+  value,
+  onCommit,
+}: {
+  id: string;
+  min: number;
+  max: number;
+  value: number;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+
+  return (
+    <Input
+      id={id}
+      type="number"
+      min={min}
+      max={max}
+      className="w-[180px]"
+      value={draft ?? value}
+      onChange={(event) => {
+        setDraft(event.target.value);
+        const next = parseWholeNumber(event.target.value, min, max);
+        if (next !== null) onCommit(next);
+      }}
+      onBlur={() => setDraft(null)}
+    />
   );
 }

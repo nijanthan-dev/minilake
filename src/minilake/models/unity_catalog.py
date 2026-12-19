@@ -156,6 +156,8 @@ class UpdateSchemaRequest(BaseModel):
 
     comment: Optional[str] = None
     properties: Optional[Dict[str, str]] = None
+    owner: Optional[str] = None
+    new_name: Optional[str] = None
 
 
 class UpdateCatalogRequest(BaseModel):
@@ -163,6 +165,8 @@ class UpdateCatalogRequest(BaseModel):
 
     comment: Optional[str] = None
     properties: Optional[Dict[str, str]] = None
+    owner: Optional[str] = None
+    new_name: Optional[str] = None
 
 
 class UpdateTableRequest(BaseModel):
@@ -179,6 +183,7 @@ class UpdateVolumeRequest(BaseModel):
     comment: Optional[str] = None
     properties: Optional[Dict[str, str]] = None
     owner: Optional[str] = None
+    new_name: Optional[str] = None
 
 
 class CreateTableRequest(BaseModel):

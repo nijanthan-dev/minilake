@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import logging
+import math
 import re
 import time
 import uuid
@@ -14,6 +15,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 
 from fastapi import APIRouter, Query, Request, Response
 
+from minilake import delta_writer
 from minilake.app import get_duckdb_pool
 from minilake.config import is_in_data_dir, settings
 from minilake.errors import DatabricksError
@@ -45,22 +47,31 @@ _INLINE_ONLY_FORMATS = ("JSON_ARRAY",)
 # test-sized result sets here will fit in a single chunk.
 _CHUNK_SIZE = 100_000
 
+_MAX_EXACT_INTEGER = 2**53 - 1
+
+# DuckDB fills Arrow batches of a few rows very slowly.
+_MIN_ARROW_BATCH_ROWS = 2048
+
 logger = logging.getLogger(__name__)
 
 # INSERT/UPDATE/DELETE against an EXTERNAL Delta table: DuckDB's delta
 # extension is read-only, so these are detected here and executed for real
 # via a generated Spark job instead (see _execute_delta_write).
+# Atomic, or else many comments before another statement take exponential time.
+_LEADING_COMMENTS = r"\A(?>(?:\s|--[^\n]*(?:\n|\Z)|/\*.*?\*/)*)"
+_NAME_PART = r'(?:"(?:[^"]|"")+"|`(?:[^`]|``)+`|\w+)'
+_TABLE_NAME = rf"(?P<table>{_NAME_PART}(?:\s*\.\s*{_NAME_PART}){{0,2}})"
 _INSERT_RE = re.compile(
-    r'^\s*INSERT\s+INTO\s+"?(\w+)"?\."?(\w+)"?\."?(\w+)"?\s*(?:\(([^)]*)\))?\s*(VALUES\s*.*|SELECT\s+.*)$',
+    rf"{_LEADING_COMMENTS}INSERT\s+INTO\s+(?:TABLE\s+)?{_TABLE_NAME}\s*(?:\((?P<columns>[^)]*)\))?\s*"
+    r"(?P<payload>(?:VALUES|SELECT|WITH|FROM|TABLE)\b.*)\Z",
     re.IGNORECASE | re.DOTALL,
 )
-_DELETE_RE = re.compile(
-    r'^\s*DELETE\s+FROM\s+"?(\w+)"?\."?(\w+)"?\."?(\w+)"?\s*(?:WHERE\s+(.*))?$',
+_UPDATE_DELETE_RE = re.compile(
+    rf"{_LEADING_COMMENTS}(?P<verb>UPDATE|DELETE\s+FROM)\s+{_TABLE_NAME}(?P<rest>[\s;].*)?\Z",
     re.IGNORECASE | re.DOTALL,
 )
-_UPDATE_RE = re.compile(
-    r'^\s*UPDATE\s+"?(\w+)"?\."?(\w+)"?\."?(\w+)"?\s+SET\s+(.*?)(?:\s+WHERE\s+(.*))?$',
-    re.IGNORECASE | re.DOTALL,
+_DROP_TABLE_RE = re.compile(
+    rf"{_LEADING_COMMENTS}DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?{_TABLE_NAME}\s*;?\s*\Z", re.IGNORECASE | re.DOTALL
 )
 
 router = APIRouter(prefix="/api/2.0/sql", tags=["sql_statements"])
@@ -131,6 +142,12 @@ def _format_value(val: Any) -> Any:
     """Format a DuckDB value for JSON serialization."""
     if val is None:
         return None
+    if isinstance(val, float) and not math.isfinite(val):
+        # JSON has no such numbers. Databricks sends the same words.
+        return "NaN" if math.isnan(val) else "Infinity" if val > 0 else "-Infinity"
+    if isinstance(val, int) and abs(val) > _MAX_EXACT_INTEGER:
+        # JavaScript, and so the web UI, rounds a larger JSON number.
+        return str(val)
     if isinstance(val, (str, int, float, bool)):
         return val
     if isinstance(val, bytes):
@@ -517,7 +534,32 @@ def _parse_ddl_columns(columns_sql: str) -> List[dict]:
     return columns
 
 
-def _rewrite_sql_for_duckdb(sql: str) -> str:
+def _sql_string(value: Any) -> str:
+    """Quote a value, such as a file path, as a SQL string."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _current_namespace(conn) -> tuple[str, str]:
+    """The catalog and the schema that a short table name belongs to."""
+    return conn.execute("SELECT current_catalog(), current_schema()").fetchone()
+
+
+def _find_external_table(parts: List[str], namespace: Optional[tuple[str, str]]) -> Optional[tuple[str, str]]:
+    """The full name and the location of an EXTERNAL table. Names ignore case, as in Unity Catalog."""
+    from minilake.services import unity_catalog
+
+    if len(parts) < 3:
+        if namespace is None:
+            return None
+        parts = [*namespace[: 3 - len(parts)], *parts]
+    external_tables = unity_catalog._state.get("external_tables", {})
+    wanted = ".".join(parts)
+    if wanted not in external_tables:
+        wanted = next((name for name in external_tables if name.lower() == wanted.lower()), None)
+    return (wanted, external_tables[wanted]["storage_location"]) if wanted else None
+
+
+def _rewrite_sql_for_duckdb(sql: str, conn=None) -> str:
     """Rewrite EXTERNAL Delta table references to `delta_scan('storage_location')`.
 
     Native MANAGED tables use real, native `catalog.schema.table` addressing
@@ -526,12 +568,14 @@ def _rewrite_sql_for_duckdb(sql: str) -> str:
     Delta tables (real Delta files written by e.g. a Spark/notebook session
     sharing the data volume, see unity_catalog.py's `external_tables`) are
     not real DuckDB tables and must be swapped for a `delta_scan()` call.
+
+    `conn` gives the default catalog and schema, for a name with one or two parts.
     """
     from minilake.services import unity_catalog
 
-    external_tables = unity_catalog._state.get("external_tables", {})
-    if not external_tables:
+    if not unity_catalog._state.get("external_tables"):
         return sql
+    namespace = _current_namespace(conn) if conn is not None else None
 
     # Tokenize executable SQL while skipping literals and comments. Quoted
     # identifiers stay as tokens so fully quoted table names still work, but
@@ -590,34 +634,69 @@ def _rewrite_sql_for_duckdb(sql: str) -> str:
             tokens.append((i, i + 1, "symbol", sql[i]))
             i += 1
 
-    def external_name_at(token_index):
-        """Return (name, end-token-index) for a contiguous three-part identifier."""
+    def is_symbol(token_index, symbol):
+        return token_index < len(tokens) and tokens[token_index][2:] == ("symbol", symbol)
+
+    def is_word(token_index, *words):
+        return (
+            token_index < len(tokens) and tokens[token_index][2] == "word" and tokens[token_index][3].upper() in words
+        )
+
+    def name_at(token_index):
+        """Return (parts, end-token-index) for a contiguous identifier with one to three parts."""
         parts = []
         cursor = token_index
-        for part_index in range(3):
-            if cursor >= len(tokens) or tokens[cursor][2] not in ("word", "quoted_identifier"):
-                return None
+        while cursor < len(tokens) and tokens[cursor][2] in ("word", "quoted_identifier"):
             parts.append(tokens[cursor][3])
-            if part_index < 2:
-                dot_index = cursor + 1
-                next_part_index = cursor + 2
-                if (
-                    next_part_index >= len(tokens)
-                    or tokens[dot_index][2:] != ("symbol", ".")
-                    or tokens[cursor][1] != tokens[dot_index][0]
-                    or tokens[dot_index][1] != tokens[next_part_index][0]
-                ):
-                    return None
-                cursor = next_part_index
+            if not (is_symbol(cursor + 1, ".") and tokens[cursor][1] == tokens[cursor + 1][0]):
+                return (parts, cursor) if len(parts) <= 3 else None
+            if cursor + 2 >= len(tokens) or tokens[cursor + 1][1] != tokens[cursor + 2][0]:
+                return None
+            cursor += 2
+        return None
 
-        next_index = cursor + 1
-        if (
-            next_index < len(tokens)
-            and tokens[next_index][2:] == ("symbol", ".")
-            and tokens[cursor][1] == tokens[next_index][0]
-        ):
+    def is_cte(name):
+        """True if `name AS (` or `name (columns) AS (` is somewhere in the statement."""
+        for index, (_start, _end, kind, value) in enumerate(tokens):
+            if kind not in ("word", "quoted_identifier") or value.lower() != name.lower():
+                continue
+            cursor = index + 1
+            if is_symbol(cursor, "("):
+                while cursor < len(tokens) and not is_symbol(cursor, ")"):
+                    cursor += 1
+                cursor += 1
+            if is_word(cursor, "AS"):
+                cursor += 1
+                while is_word(cursor, "NOT", "MATERIALIZED"):
+                    cursor += 1
+                if is_symbol(cursor, "("):
+                    return True
+        return False
+
+    def external_at(token_index):
+        """Return (location, end-token-index) if the name here is an EXTERNAL table."""
+        name = name_at(token_index)
+        if name is None or is_symbol(name[1] + 1, "("):
             return None
-        return ".".join(parts), cursor
+        external = _find_external_table(name[0], namespace)
+        if external is None or (len(name[0]) == 1 and is_cte(name[0][0])):
+            return None
+        return external[1], name[1]
+
+    def scan(location, last_token_index):
+        """The `delta_scan()` call. It gets the table name as alias if a column uses that name."""
+        call = f"delta_scan({_sql_string(location)})"
+        table = tokens[last_token_index][3]
+        after = last_token_index + 1
+        no_alias = after >= len(tokens) or tokens[after][2] == "symbol" or is_word(after, *after_relation)
+        used = any(
+            kind in ("word", "quoted_identifier")
+            and value.lower() == table.lower()
+            and is_symbol(index + 1, ".")
+            and not is_symbol(index - 1, ".")
+            for index, (_start, _end, kind, value) in enumerate(tokens)
+        )
+        return f'{call} AS "{table.replace(chr(34), chr(34) * 2)}"' if no_alias and used else call
 
     replacements = []
     scopes = [
@@ -647,6 +726,30 @@ def _rewrite_sql_for_duckdb(sql: str) -> str:
         "WHERE",
         "WINDOW",
     }
+    # A word after a table name that is not its alias.
+    after_relation = clause_ends | {
+        "ANTI",
+        "ASOF",
+        "CROSS",
+        "FULL",
+        "INNER",
+        "JOIN",
+        "LEFT",
+        "NATURAL",
+        "ON",
+        "POSITIONAL",
+        "RIGHT",
+        "SELECT",
+        "SEMI",
+        "USING",
+        "WHEN",
+    }
+
+    if is_word(0, "DESCRIBE", "DESC"):
+        first = 2 if is_word(1, "TABLE") and not is_symbol(2, ".") else 1
+        external = external_at(first)
+        if external and all(is_symbol(index, ";") for index in range(external[1] + 1, len(tokens))):
+            return f"DESCRIBE SELECT * FROM delta_scan({_sql_string(external[0])})"
 
     token_index = 0
     while token_index < len(tokens):
@@ -699,13 +802,14 @@ def _rewrite_sql_for_duckdb(sql: str) -> str:
         # A qualified relation can start with a word that is also a clause
         # keyword, such as the catalog name `values`.
         if scope["expect_relation"] and kind in ("word", "quoted_identifier"):
-            external_name = external_name_at(token_index)
-            if external_name is not None:
-                full_name, last_token_index = external_name
-                external = external_tables.get(full_name)
-                if external:
-                    storage_location = external["storage_location"].replace("'", "''")
-                    replacements.append((start, tokens[last_token_index][1], f"delta_scan('{storage_location}')"))
+            external = external_at(token_index)
+            if external is not None:
+                location, last_token_index = external
+                replacements.append((start, tokens[last_token_index][1], scan(location, last_token_index)))
+            else:
+                name = name_at(token_index)
+                last_token_index = name[1] if name and len(name[0]) == 3 else None
+            if last_token_index is not None:
                 token_index = last_token_index + 1
                 scope["expect_relation"] = False
                 continue
@@ -812,22 +916,21 @@ def _rewrite_sql_for_duckdb(sql: str) -> str:
     return sql
 
 
-def _classify_delta_write(sql: str):
+def _name_parts(table: str) -> List[str]:
+    """Split `catalog."my schema".table` into names without quotes."""
+    parts = re.findall(_NAME_PART, table)
+    return [p[1:-1].replace(p[0] * 2, p[0]) if p[0] in '"`' else p for p in parts]
+
+
+def _classify_delta_write(sql: str, namespace: Optional[tuple[str, str]] = None):
     """If `sql` is an INSERT/UPDATE/DELETE against a registered EXTERNAL Delta
     table, return (kind, storage_location, match): else None."""
-    from minilake.services import unity_catalog
-
-    for kind, pattern in (("insert", _INSERT_RE), ("delete", _DELETE_RE), ("update", _UPDATE_RE)):
-        m = pattern.match(sql.strip())
-        if not m:
-            continue
-        catalog, schema, table = m.group(1), m.group(2), m.group(3)
-        full_name = f"{catalog}.{schema}.{table}"
-        external = unity_catalog._state.get("external_tables", {}).get(full_name)
-        if not external:
-            continue
-        return kind, external["storage_location"], m
-    return None
+    match = _INSERT_RE.match(sql) or _UPDATE_DELETE_RE.match(sql)
+    external = _find_external_table(_name_parts(match["table"]), namespace) if match else None
+    if not external:
+        return None
+    kind = match["verb"].split()[0].lower() if match.re is _UPDATE_DELETE_RE else "insert"
+    return kind, external[1], match
 
 
 def _extract_error_summary(logs: str, limit: int = 3000) -> str:
@@ -839,21 +942,6 @@ def _extract_error_summary(logs: str, limit: int = 3000) -> str:
     if idx != -1:
         return logs[idx : idx + limit]
     return logs[-limit:]
-
-
-def _parse_set_clause(set_clause: str) -> Dict[str, str]:
-    """Parse 'col1 = val1, col2 = val2' into {col1: val1, col2: val2}.
-
-    Simple comma-split: doesn't handle values containing literal commas
-    (e.g. a string literal like 'a,b'). Documented limitation.
-    """
-    result = {}
-    for part in set_clause.split(","):
-        if "=" not in part:
-            continue
-        col, _, val = part.partition("=")
-        result[col.strip()] = val.strip()
-    return result
 
 
 def _ensure_delta_tree_writable(storage_location: str) -> None:
@@ -903,6 +991,7 @@ async def _execute_delta_write(
     """Execute a real INSERT/UPDATE/DELETE against an EXTERNAL Delta table via
     a generated Spark job: DuckDB's delta extension can't write, so this is
     the honest way to support DML on real Delta tables rather than faking it.
+    A plain append can skip Spark, see `delta_writer.py`.
     """
     from minilake import docker_executor
 
@@ -913,8 +1002,9 @@ async def _execute_delta_write(
     run_id = uuid.uuid4().hex[:8]
 
     if kind == "insert":
-        explicit_columns = match.group(4)
-        payload = match.group(5)
+        explicit_columns = match["columns"]
+        payload = _sql_without_comments(match["payload"]).rstrip().rstrip(";")
+        payload = re.sub(r"\ATABLE\b", "FROM", payload, flags=re.IGNORECASE)
         pool = get_duckdb_pool()
         if not pool:
             raise DatabricksError(error_code="INVALID_STATE", message="DuckDB pool not initialized", status_code=500)
@@ -925,6 +1015,10 @@ async def _execute_delta_write(
         # surfaces as a confusing "UNABLE_TO_INFER_SCHEMA" error, not a clear
         # "file not found".
         tmp_table = f"delta_write_{run_id}"
+        native = delta_writer.is_available()
+        if native and (reason := delta_writer.unsupported_reason(storage_location)):
+            logger.info(f"Delta INSERT runs as a Spark job: {reason}")
+            native = False
         parquet_path = scratch_dir / f"{tmp_table}.parquet"
         conn = await pool.get_uc_connection()
         async with await pool.get_uc_lock():
@@ -941,62 +1035,82 @@ async def _execute_delta_write(
                     # no schema to conform to, so falls back to no casting.
                     try:
                         schema_rows = conn.execute(
-                            f"DESCRIBE SELECT * FROM delta_scan('{storage_location}')"
+                            f"DESCRIBE SELECT * FROM delta_scan({_sql_string(storage_location)})"
                         ).fetchall()
                         target_schema = [(row[0], row[1]) for row in schema_rows]
                     except Exception:
                         target_schema = None
 
-                    if payload.strip().upper().startswith("VALUES"):
-                        # Delta's append mode checks column *names*, not just position,
-                        # so a plain `VALUES (...)` insert (no explicit column list)
-                        # needs real column names too.
-                        if explicit_columns:
-                            col_names = [c.strip() for c in explicit_columns.split(",")]
-                        elif target_schema:
-                            col_names = [name for name, _ in target_schema]
-                        else:
-                            raise DatabricksError(
-                                error_code="INVALID_REQUEST",
-                                message=(
-                                    "Cannot infer column names for INSERT INTO ... VALUES without an "
-                                    "explicit column list: the Delta table has no existing data/schema "
-                                    "to read yet. Either write the table's first version with Spark "
-                                    "directly, or use INSERT INTO table (col1, col2) VALUES (...)."
-                                ),
-                                status_code=400,
-                            )
-                        col_list = ", ".join(col_names)
-                        if target_schema:
-                            type_by_name = dict(target_schema)
-                            select_exprs = ", ".join(
-                                f"CAST({name} AS {type_by_name[name]}) AS {name}" if name in type_by_name else name
-                                for name in col_names
-                            )
-                        else:
-                            select_exprs = "*"
-                        conn.execute(
-                            f"CREATE TEMP TABLE {tmp_table} AS SELECT {select_exprs} FROM ({payload}) AS t({col_list})"
+                    # Spark matches an INSERT by position: the columns of the list, or else of the table.
+                    source = _rewrite_sql_for_duckdb(payload, conn)
+                    if explicit_columns:
+                        col_names = [c.strip() for c in explicit_columns.split(",")]
+                    elif target_schema:
+                        col_names = [f'"{name}"' for name, _ in target_schema]
+                    elif payload.strip().upper().startswith("VALUES"):
+                        raise DatabricksError(
+                            error_code="INVALID_REQUEST",
+                            message=(
+                                "Cannot infer column names for INSERT INTO ... VALUES without an "
+                                "explicit column list: the Delta table has no existing data/schema "
+                                "to read yet. Either write the table's first version with Spark "
+                                "directly, or use INSERT INTO table (col1, col2) VALUES (...)."
+                            ),
+                            status_code=400,
                         )
                     else:
-                        if target_schema:
-                            cast_exprs = ", ".join(
-                                f"CAST({name} AS {sql_type}) AS {name}" for name, sql_type in target_schema
+                        col_names = None
+
+                    if col_names is None:
+                        select = f"SELECT * FROM ({source})"
+                    else:
+                        given = len(conn.execute(f"DESCRIBE SELECT * FROM ({source})").fetchall())
+                        if given != len(col_names):
+                            raise DatabricksError(
+                                error_code="INVALID_REQUEST",
+                                message=f"INSERT has {given} values for {len(col_names)} columns",
+                                status_code=400,
                             )
-                            conn.execute(f"CREATE TEMP TABLE {tmp_table} AS SELECT {cast_exprs} FROM ({payload})")
-                        else:
-                            conn.execute(f"CREATE TEMP TABLE {tmp_table} AS {payload}")
+                        select_exprs = "*"
+                        if target_schema:
+                            # The name and the type of the table win: Delta compares both.
+                            by_name = {name.lower(): (name, sql_type) for name, sql_type in target_schema}
+                            targets = [by_name.get(c.strip('"').lower()) for c in col_names]
+                            select_exprs = ", ".join(
+                                f'CAST({c} AS {target[1]}) AS "{target[0]}"' if target else c
+                                for c, target in zip(col_names, targets)
+                            )
+                            if native and None not in targets:
+                                # Spark writes NULL into a column that the INSERT does not name.
+                                select_exprs += "".join(
+                                    f', CAST(NULL AS {sql_type}) AS "{name}"'
+                                    for name, sql_type in target_schema
+                                    if (name, sql_type) not in targets
+                                )
+                        select = f"SELECT {select_exprs} FROM ({source}) AS t({', '.join(col_names)})"
+                    conn.execute(f"CREATE TEMP TABLE {tmp_table} AS {select}")
                     row_count = conn.execute(f"SELECT COUNT(*) FROM {tmp_table}").fetchone()[0]
-                    conn.execute(f"COPY {tmp_table} TO '{parquet_path}' (FORMAT PARQUET)")
-                    conn.execute(f"DROP TABLE {tmp_table}")
+                    if native:
+                        rows = conn.execute(f"FROM {tmp_table}").fetch_record_batch(_CHUNK_SIZE)
+                        # Not in a thread: a cancelled request would release the connection too early.
+                        delta_writer.append(storage_location, rows, run_id)
+                    else:
+                        conn.execute(f"COPY {tmp_table} TO {_sql_string(parquet_path)} (FORMAT PARQUET)")
                 except DatabricksError:
                     raise
                 except Exception as e:
                     raise DatabricksError(
                         error_code="INVALID_REQUEST", message=f"Failed to prepare INSERT data: {e}", status_code=400
                     )
+                finally:
+                    conn.execute(f"DROP TABLE IF EXISTS {tmp_table}")
             finally:
                 _restore_default_namespace(conn, previous)
+
+        if native:
+            # The new files belong to this process, and a Spark job has to write next to them.
+            _ensure_delta_tree_writable(storage_location)
+            return ["num_affected_rows"], [[row_count]]
 
         script = (
             "from pyspark.sql import SparkSession\n"
@@ -1029,29 +1143,21 @@ async def _execute_delta_write(
             )
         return ["num_affected_rows"], [[row_count]]
 
-    # DELETE / UPDATE: real writes via Spark's DeltaTable API.
-    if kind == "delete":
-        condition = (match.group(4) or "").strip()
-        body = f"dt.delete({condition!r})" if condition else "dt.delete()"
-    else:  # update
-        set_clause = match.group(4).strip()
-        condition = (match.group(5) or "").strip()
-        set_dict = _parse_set_clause(set_clause)
-        set_repr = ", ".join(f"{k!r}: {v!r}" for k, v in set_dict.items())
-        body = (
-            f"dt.update(condition={condition!r}, set={{{set_repr}}})" if condition else f"dt.update(set={{{set_repr}}})"
-        )
-
+    # DELETE / UPDATE: Spark runs the statement of the user on the path of the table.
+    rest = match["rest"] or ""
+    path = storage_location.replace("`", "``")
+    target = f"delta.`{path}`"
+    if re.match(r"\s*(?:(?:SET|WHERE)\b|;|\Z)", rest, re.IGNORECASE):
+        target += " AS `" + _name_parts(match["table"])[-1].replace("`", "``") + "`"
+    statement = f"{match['verb']} {target}{rest}"
     script = (
-        "from delta.tables import DeltaTable\n"
         "from pyspark.sql import SparkSession\n"
         "spark = (\n"
         f'    SparkSession.builder.appName("minilake-delta-{kind}")\n'
         f"{_delta_config_lines()}"
         "    .getOrCreate()\n"
         ")\n"
-        f"dt = DeltaTable.forPath(spark, {storage_location!r})\n"
-        f"{body}\n"
+        f"spark.sql({statement!r})\n"
         "spark.stop()\n"
     )
     script_path = scratch_dir / f"delta_write_{run_id}.py"
@@ -1123,7 +1229,8 @@ async def _apply_default_namespace(conn, catalog: Optional[str], schema_name: Op
         # DuckDB accepts `USE <name>` when the name is a schema in the current
         # catalog, even if it is not a catalog. Check the UC registry first so a
         # catalog-only request cannot silently select a same-named schema.
-        if catalog != "unity_catalog" and catalog not in unity_catalog._state["catalogs"]:
+        known = {"unity_catalog", *(name.lower() for name in unity_catalog._state["catalogs"])}
+        if catalog.lower() not in known:
             raise DatabricksError(
                 error_code="INVALID_PARAMETER_VALUE",
                 message=f"Catalog '{catalog}' does not exist",
@@ -1201,8 +1308,38 @@ async def _execute_sql_real(
     Kept as a two-tuple wrapper around `_execute_sql_real_typed` because
     `services/jobs.py` calls it and has no use for the types.
     """
-    columns, _types, rows, _arrow_table = await _execute_sql_real_typed(warehouse_id, sql, catalog, schema_name)
+    columns, _types, rows, _arrow_table, _truncated = await _execute_sql_real_typed(
+        warehouse_id, sql, catalog, schema_name
+    )
     return columns, rows
+
+
+def _fetch_rows(result, row_limit: Optional[int]) -> tuple[List[tuple], bool]:
+    """Read at most `row_limit` rows. The second value tells if DuckDB has more rows."""
+    if row_limit is None:
+        return result.fetchall(), False
+    # DuckDB streams a result, so the rows after the limit are never computed or converted.
+    rows = result.fetchmany(row_limit + 1)
+    return rows[:row_limit], len(rows) > row_limit
+
+
+def _fetch_arrow(result, row_limit: Optional[int]) -> tuple[Any, bool]:
+    """Same as `_fetch_rows`, as an Arrow table."""
+    if row_limit is None:
+        return result.fetch_arrow_table(), False
+
+    import pyarrow as pa
+
+    wanted = row_limit + 1
+    reader = result.fetch_record_batch(min(max(wanted, _MIN_ARROW_BATCH_ROWS), _CHUNK_SIZE))
+    batches, count = [], 0
+    for batch in reader:
+        batches.append(batch)
+        count += batch.num_rows
+        if count >= wanted:
+            break
+    table = pa.Table.from_batches(batches, reader.schema)
+    return table.slice(0, row_limit), count > row_limit
 
 
 def _translate_databricks_sql(conn, sql: str) -> Optional[List[str]]:
@@ -1210,7 +1347,7 @@ def _translate_databricks_sql(conn, sql: str) -> Optional[List[str]]:
 
     def column_types(table: str) -> Dict[str, str]:
         try:
-            rows = conn.execute(_rewrite_sql_for_duckdb(f"DESCRIBE SELECT * FROM {table}")).fetchall()
+            rows = conn.execute(_rewrite_sql_for_duckdb(f"DESCRIBE SELECT * FROM {table}", conn)).fetchall()
         except Exception:
             # The table does not exist. The statement itself gives the error message.
             return {}
@@ -1236,41 +1373,61 @@ async def _execute_sql_real_typed(
     catalog: Optional[str] = None,
     schema_name: Optional[str] = None,
     include_arrow: bool = False,
-) -> tuple[List[str], List[Optional[str]], List[List[Any]], Optional[Any]]:
-    """Execute SQL against DuckDB and return columns, types, rows, and optional Arrow data.
+    row_limit: Optional[int] = None,
+) -> tuple[List[str], List[Optional[str]], List[List[Any]], Optional[Any], bool]:
+    """Execute SQL against DuckDB and return columns, types, rows, optional Arrow data, and
+    whether `row_limit` cut the result.
 
     Uses UC connection (shared) instead of warehouse-specific connection,
     so that Unity Catalog tables are accessible to all warehouses.
     """
+    from minilake.services import unity_catalog
+
+    original_sql = sql
     databricks_sql = sql if settings.sql_dialect == "databricks" else None
     sql = _debacktick_identifiers(sql)
+    if not _sql_token_spans(sql):
+        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message="The statement is empty", status_code=400)
 
     create_external = _classify_create_external(sql)
     if create_external is not None:
         await _validate_special_statement_namespace(catalog, schema_name)
         columns, rows = await _register_external_delta(*create_external)
-        return columns, [None] * len(columns), rows, None
+        return columns, [None] * len(columns), rows, None, False
 
     if databricks_sql is None:
         sql = _strip_databricks_ddl_clauses(sql)
 
-    delta_write = _classify_delta_write(sql)
+    namespace = None
+    dropped = _DROP_TABLE_RE.match(sql)
+    if unity_catalog._state["external_tables"] and (dropped or _INSERT_RE.match(sql) or _UPDATE_DELETE_RE.match(sql)):
+        async with _uc_session(catalog, schema_name) as conn:
+            namespace = _current_namespace(conn)
+
+    if dropped and (external := _find_external_table(_name_parts(dropped["table"]), namespace)):
+        await unity_catalog.delete_table(external[0])
+        return [], [], [], None, False
+
+    delta_write = _classify_delta_write(sql, namespace)
     if delta_write is not None:
-        await _validate_special_statement_namespace(catalog, schema_name)
         kind, storage_location, match = delta_write
+        if kind != "insert":
+            # Spark runs the text of the user, with its backticks.
+            match = _UPDATE_DELETE_RE.match(original_sql) or match
         if databricks_sql is not None and kind == "insert":
             # DuckDB runs the query of an INSERT. Spark runs UPDATE and DELETE, so those stay as they are.
             translated = await _translate_insert(databricks_sql, catalog, schema_name)
-            kind, storage_location, match = _classify_delta_write(translated) or delta_write
+            kind, storage_location, match = _classify_delta_write(translated, namespace) or delta_write
         columns, rows = await _execute_delta_write(kind, storage_location, match, catalog, schema_name)
-        return columns, [None] * len(columns), rows, None
+        truncated = row_limit is not None and len(rows) > row_limit
+        return columns, [None] * len(columns), rows[:row_limit], None, truncated
 
     async with _uc_session(catalog, schema_name) as conn:
         try:
             statements = _translate_databricks_sql(conn, databricks_sql) if databricks_sql is not None else None
             # Execute the SQL. Only the last statement has the result.
             for statement in statements or [sql]:
-                statement = _rewrite_sql_for_duckdb(statement)
+                statement = _rewrite_sql_for_duckdb(statement, conn)
                 logger.debug(f"Executing SQL on warehouse {warehouse_id}: {statement}")
                 result = conn.execute(statement)
 
@@ -1280,20 +1437,24 @@ async def _execute_sql_real_typed(
             description = result.description or []
             columns = [desc[0] for desc in description]
             column_types = [str(desc[1]) if desc[1] is not None else None for desc in description]
-            arrow_table = result.fetch_arrow_table() if include_arrow else None
-            if arrow_table is None:
-                rows = result.fetchall()
-            else:
+            if include_arrow:
+                arrow_table, truncated = _fetch_arrow(result, row_limit)
                 # Arrow data is serialized from the table below. Keep empty row
                 # placeholders for chunk counts instead of converting Arrow scalars
                 # to Python values, which can fail for dates outside Python's range.
                 rows = [[] for _ in range(arrow_table.num_rows)]
+            else:
+                arrow_table = None
+                rows, truncated = _fetch_rows(result, row_limit)
+            if truncated:
+                # The next statement ends the open stream, and with it the transaction that reads.
+                conn.execute("SELECT 1")
 
             # Format rows for JSON
             formatted_rows = [[_format_value(cell) for cell in row] for row in rows]
 
             logger.debug(f"SQL execution returned {len(rows)} rows")
-            return columns, column_types, formatted_rows, arrow_table
+            return columns, column_types, formatted_rows, arrow_table, truncated
 
         except Exception as e:
             # A failed statement inside an explicit transaction leaves DuckDB's shared
@@ -1396,6 +1557,7 @@ def _build_manifest(
     rows: List[List[Any]],
     fmt: str,
     column_types: Optional[List[Optional[str]]] = None,
+    truncated: bool = False,
 ) -> ResultManifest:
     """Describe a result set's schema and chunking, the way the real API does."""
     chunks = [rows[i : i + _CHUNK_SIZE] for i in range(0, len(rows), _CHUNK_SIZE)] or [[]]
@@ -1405,7 +1567,7 @@ def _build_manifest(
         schema=ResultSchema(column_count=len(infos), columns=infos),
         total_chunk_count=len(chunks),
         total_row_count=len(rows),
-        truncated=False,
+        truncated=truncated,
         chunks=[
             ChunkInfo(chunk_index=i, row_offset=i * _CHUNK_SIZE, row_count=len(chunk)) for i, chunk in enumerate(chunks)
         ],
@@ -1421,6 +1583,7 @@ def _build_result_data(
     fmt: str,
     column_types: Optional[List[Optional[str]]] = None,
     arrow_chunks: Optional[List[str]] = None,
+    truncated: bool = False,
 ) -> ResultData:
     """Build the ResultData for a statement's first chunk, real INLINE data or
     real self-hosted EXTERNAL_LINKS depending on `disposition`."""
@@ -1448,14 +1611,14 @@ def _build_result_data(
             columns=_column_infos(columns, column_types),
             external_links=[link],
             row_count=len(rows),
-            truncated=False,
+            truncated=truncated,
         )
 
     return ResultData(
         columns=_column_infos(columns, column_types),
         data_array=rows,
         row_count=len(rows),
-        truncated=False,
+        truncated=truncated,
     )
 
 
@@ -1503,19 +1666,20 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> E
 
     # Execute SQL synchronously (MVP approach: no background jobs)
     try:
-        columns, column_types, rows, arrow_table = await _execute_sql_real_typed(
+        columns, column_types, rows, arrow_table, truncated = await _execute_sql_real_typed(
             req.warehouse_id,
             req.statement,
             req.catalog,
             req.schema_name,
             include_arrow=fmt == "ARROW_STREAM",
+            row_limit=req.row_limit,
         )
 
         arrow_chunks = _serialize_arrow_chunks(arrow_table) if arrow_table is not None else []
         result_data = _build_result_data(
-            request, statement_id, columns, rows, disposition, fmt, column_types, arrow_chunks
+            request, statement_id, columns, rows, disposition, fmt, column_types, arrow_chunks, truncated
         )
-        manifest = _build_manifest(columns, rows, fmt, column_types)
+        manifest = _build_manifest(columns, rows, fmt, column_types, truncated)
 
         # Store the raw rows/columns too (not just the first chunk's rendering)
         # so later /result/chunks/{n} and /result/chunks/{n}/data requests can
@@ -1533,6 +1697,7 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> E
                 "raw_rows": rows,
                 "raw_arrow_chunks": arrow_chunks,
                 "row_count": len(rows),
+                "truncated": truncated,
                 "disposition": disposition,
                 "format": fmt,
                 "created_at": now_ms,
@@ -1605,6 +1770,7 @@ async def get_statement(statement_id: str) -> GetStatementResponse:
         stmt.get("raw_rows", []),
         stmt.get("format", "JSON_ARRAY"),
         stmt.get("raw_column_types"),
+        stmt.get("truncated", False),
     )
 
     error = stmt.get("error_message")
@@ -1660,12 +1826,13 @@ async def get_result_chunk(statement_id: str, chunk_index: int, request: Request
                 else None
             ),
         )
-        return ResultData(external_links=[link], row_count=len(chunk_rows))
+        return ResultData(external_links=[link], row_count=len(chunk_rows), truncated=stmt.get("truncated", False))
 
     return ResultData(
         columns=_column_infos(columns, stmt.get("raw_column_types")),
         data_array=chunk_rows,
         row_count=len(chunk_rows),
+        truncated=stmt.get("truncated", False),
     )
 
 
@@ -1719,13 +1886,21 @@ async def cancel_statement(statement_id: str) -> dict[str, str]:
 # only be a way for the two to disagree.
 # ============================================================================
 
-_STATEMENT_TYPE_RE = re.compile(r"^\s*(?:WITH\b.*?\)\s*)?(\w+)", re.IGNORECASE | re.DOTALL)
-
 
 def _statement_type(sql: str) -> Optional[str]:
     """Classify a statement by its leading keyword, the way query history reports it."""
-    match = _STATEMENT_TYPE_RE.match(sql or "")
-    return match.group(1).upper() if match else None
+    depth = 0
+    after_with = False
+    for token, _start, _end, _kind in _sql_token_spans(sql or ""):
+        if token in ("(", ")"):
+            depth += 1 if token == "(" else -1
+        elif token == "WITH" and not after_with:
+            after_with = True
+        elif after_with and (depth or token not in ("SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "FROM", "VALUES")):
+            continue
+        elif token and token[0].isalpha():
+            return token
+    return None
 
 
 def _query_info(stmt: Dict[str, Any], include_metrics: bool) -> QueryInfo:
@@ -1788,6 +1963,20 @@ def _parse_filter_by(params) -> Dict[str, Any]:
             raise DatabricksError(
                 error_code="INVALID_PARAMETER_VALUE",
                 message="filter_by must be a JSON object, or use the filter_by.<field> form",
+                status_code=400,
+            )
+        for field in ("statuses", "warehouse_ids", "statement_ids", "user_ids"):
+            if not isinstance(parsed.get(field) or [], list):
+                raise DatabricksError(
+                    error_code="INVALID_PARAMETER_VALUE", message=f"filter_by.{field} must be a list", status_code=400
+                )
+        bounds = parsed.get("query_start_time_range") or {}
+        try:
+            parsed["query_start_time_range"] = {key: int(value) for key, value in bounds.items() if value is not None}
+        except (AttributeError, TypeError, ValueError):
+            raise DatabricksError(
+                error_code="INVALID_PARAMETER_VALUE",
+                message="filter_by.query_start_time_range must have integer bounds",
                 status_code=400,
             )
         return parsed
@@ -1873,6 +2062,8 @@ async def list_query_history(
     # list is regenerated per request from an append-only cache.
     try:
         offset = int(page_token) if page_token else 0
+        if offset < 0:
+            raise ValueError
     except ValueError:
         raise DatabricksError(
             error_code="INVALID_PARAMETER_VALUE",

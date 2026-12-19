@@ -4,6 +4,7 @@ import type { editor, IRange, Position } from "monaco-editor";
 
 import { listCatalogs, listSchemas, listTables, getTable } from "@/lib/api/catalog";
 import { catalogKeys } from "@/hooks/use-catalog-tree";
+import { dottedPrefix, quoteIdentifier } from "@/lib/sql-identifier";
 
 /**
  * DuckDB keyword list for completion.
@@ -74,19 +75,21 @@ export function registerSqlCompletion(monaco: Monaco, context: CompletionContext
         endColumn: word.startColumn,
       });
 
-      const dotted = /([\w".]+)\.$/.exec(linePrefix);
+      const parts = dottedPrefix(linePrefix);
+      // After an opening quote the user already quotes the name.
+      const insideQuotes = linePrefix.endsWith('"');
+      const nameItem = (name: string, detail: string, kind: number) =>
+        item(monaco, name, detail, kind, range, insideQuotes ? name : quoteIdentifier(name));
       const { queryClient } = context;
 
       try {
-        if (dotted) {
-          const parts = dotted[1].split(".").map((p) => p.replace(/"/g, "")).filter(Boolean);
-
+        if (parts) {
           if (parts.length === 1) {
             // Ambiguous: a catalog, or a schema in the default catalog. Offer both.
             const suggestions = [];
             const schemas = await cached(queryClient, catalogKeys.schemas(parts[0]), () => listSchemas(parts[0]));
             suggestions.push(
-              ...schemas.map((s) => item(monaco, s.name, "Schema", monaco.languages.CompletionItemKind.Module, range)),
+              ...schemas.map((s) => nameItem(s.name, "Schema", monaco.languages.CompletionItemKind.Module)),
             );
 
             const defaultCatalog = context.catalog();
@@ -96,7 +99,7 @@ export function registerSqlCompletion(monaco: Monaco, context: CompletionContext
               );
               suggestions.push(
                 ...tables.map((t) =>
-                  item(monaco, t.name, t.table_type ?? "Table", monaco.languages.CompletionItemKind.Struct, range),
+                  nameItem(t.name, t.table_type ?? "Table", monaco.languages.CompletionItemKind.Struct),
                 ),
               );
             }
@@ -109,7 +112,7 @@ export function registerSqlCompletion(monaco: Monaco, context: CompletionContext
             );
             return {
               suggestions: tables.map((t) =>
-                item(monaco, t.name, t.table_type ?? "Table", monaco.languages.CompletionItemKind.Struct, range),
+                nameItem(t.name, t.table_type ?? "Table", monaco.languages.CompletionItemKind.Struct),
               ),
             };
           }
@@ -119,12 +122,10 @@ export function registerSqlCompletion(monaco: Monaco, context: CompletionContext
             const table = await cached(queryClient, catalogKeys.table(fullName), () => getTable(fullName));
             return {
               suggestions: (table.columns ?? []).map((c) =>
-                item(
-                  monaco,
+                nameItem(
                   c.name,
                   c.type_text ?? c.type_name ?? "column",
                   monaco.languages.CompletionItemKind.Field,
-                  range,
                 ),
               ),
             };
@@ -140,7 +141,7 @@ export function registerSqlCompletion(monaco: Monaco, context: CompletionContext
             item(monaco, fn, "function", monaco.languages.CompletionItemKind.Function, range),
           ),
           ...catalogs.map((c) =>
-            item(monaco, c.name, "Catalog", monaco.languages.CompletionItemKind.Folder, range),
+            nameItem(c.name, "Catalog", monaco.languages.CompletionItemKind.Folder),
           ),
         ];
 
@@ -153,7 +154,7 @@ export function registerSqlCompletion(monaco: Monaco, context: CompletionContext
           );
           suggestions.push(
             ...tables.map((t) =>
-              item(monaco, t.name, `${schema} table`, monaco.languages.CompletionItemKind.Struct, range),
+              nameItem(t.name, `${schema} table`, monaco.languages.CompletionItemKind.Struct),
             ),
           );
         }
@@ -174,6 +175,6 @@ export function registerSqlCompletion(monaco: Monaco, context: CompletionContext
   return () => provider.dispose();
 }
 
-function item(monaco: Monaco, label: string, detail: string, kind: number, range: IRange) {
-  return { label, kind, detail, insertText: label, range };
+function item(monaco: Monaco, label: string, detail: string, kind: number, range: IRange, insertText = label) {
+  return { label, kind, detail, insertText, range };
 }

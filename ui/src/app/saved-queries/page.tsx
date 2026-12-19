@@ -24,11 +24,14 @@ import { errorMessage } from "@/lib/api/client";
 import { deleteSavedQuery, listSavedQueries, updateSavedQuery } from "@/lib/api/saved-queries";
 import type { SavedQuery } from "@/lib/api/types";
 import { useEditorTabsStore } from "@/stores/editor-tabs";
+import { useWorkspaceStore } from "@/stores/workspace";
 
 export default function SavedQueriesPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const addTab = useEditorTabsStore((s) => s.addTab);
+  const setNamespace = useWorkspaceStore((s) => s.setNamespace);
+  const setWarehouseId = useWorkspaceStore((s) => s.setWarehouseId);
 
   const [search, setSearch] = useState("");
   const [pendingDelete, setPendingDelete] = useState<SavedQuery | null>(null);
@@ -73,6 +76,9 @@ export default function SavedQueriesPage() {
       sql: query.query_text ?? "",
       savedQueryId: query.id,
     });
+    // An unqualified table name means another table in another namespace.
+    if (query.catalog) setNamespace(query.catalog, query.schema ?? null);
+    if (query.warehouse_id) setWarehouseId(query.warehouse_id);
     router.push("/");
   }
 

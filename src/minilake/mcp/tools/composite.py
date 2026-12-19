@@ -9,8 +9,9 @@ from uuid import uuid4
 
 from mcp.server.fastmcp.exceptions import ToolError
 
+from minilake.config import settings
 from minilake.errors import DatabricksError
-from minilake.mcp.client import MinilakeClient
+from minilake.mcp.client import MinilakeClient, url_name
 from minilake.mcp.tools.sql import ensure_warehouse
 from minilake.uc_types import validate_identifier
 
@@ -46,7 +47,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
                 }
                 if table.get("table_type") == "EXTERNAL":
                     # Surfaced deliberately: PySpark needs this path, since it cannot
-                    # resolve the three-part name.
+                    # resolve the three-part name without the Unity Catalog connector.
                     entry["storage_location"] = table.get("storage_location")
                 if include_columns:
                     entry["columns"] = [
@@ -108,7 +109,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
             # DuckDB table (with its old column list) in place.
             await _run_sql(client, warehouse_id, f"DROP TABLE IF EXISTS {quoted}")
             try:
-                await client.delete(f"{_UC}/tables/{full_name}")
+                await client.delete(f"{_UC}/tables/{url_name(full_name)}")
             except ToolError:
                 pass  # Already absent is the expected case, not a failure.
 
@@ -200,19 +201,19 @@ async def _validate_seed_replacement(
         # Preserve the validation error while making a best effort to remove any
         # partially-created staging table. The target has not been touched yet.
         try:
-            await client.delete(f"{_UC}/tables/{stage_full_name}")
+            await client.delete(f"{_UC}/tables/{url_name(stage_full_name)}")
         except Exception:
             pass
         raise
 
     # If cleanup fails, abort before the target table is modified.
-    await client.delete(f"{_UC}/tables/{stage_full_name}")
+    await client.delete(f"{_UC}/tables/{url_name(stage_full_name)}")
 
 
 async def _ensure_catalog(client: MinilakeClient, catalog: str) -> None:
     """Create a catalog unless it already exists."""
     try:
-        await client.get(f"{_UC}/catalogs/{catalog}")
+        await client.get(f"{_UC}/catalogs/{url_name(catalog)}")
     except ToolError:
         await client.post(f"{_UC}/catalogs", json={"name": catalog})
 
@@ -220,7 +221,7 @@ async def _ensure_catalog(client: MinilakeClient, catalog: str) -> None:
 async def _ensure_schema(client: MinilakeClient, catalog: str, schema: str) -> None:
     """Create a schema unless it already exists."""
     try:
-        await client.get(f"{_UC}/schemas/{catalog}.{schema}")
+        await client.get(f"{_UC}/schemas/{url_name(f'{catalog}.{schema}')}")
     except ToolError:
         await client.post(f"{_UC}/schemas", json={"name": schema, "catalog_name": catalog})
 
@@ -241,5 +242,29 @@ def _literal(value: Any) -> str:
         return "TRUE" if value else "FALSE"
     if isinstance(value, (int, float)):
         return str(value)
-    escaped = str(value).replace("'", "''")
+    text = _nested_text(value) if isinstance(value, (list, dict)) else str(value)
+    if settings.sql_dialect == "databricks":
+        # There, a backslash is the escape character, and `''` is not an escaped quote.
+        escaped = text.replace("\\", "\\\\").replace("'", "\\'")
+    else:
+        escaped = text.replace("'", "''")
     return f"'{escaped}'"
+
+
+def _nested_text(value: Any) -> str:
+    """Render a list or dict as the text that DuckDB casts to an ARRAY or STRUCT column.
+
+    Almost JSON, but only backslash and quote are escaped: the cast reads `\\n` as `n`.
+    """
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, list):
+        return f"[{', '.join(_nested_text(item) for item in value)}]"
+    if isinstance(value, dict):
+        return f"{{{', '.join(f'{_nested_text(str(k))}: {_nested_text(v)}' for k, v in value.items())}}}"
+    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'

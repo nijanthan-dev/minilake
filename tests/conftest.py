@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import subprocess
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -79,6 +80,8 @@ def minilake_server() -> Generator[str, None, None]:
     # Docker mode).
     server_env = {**os.environ, "MINILAKE_MCP": "1"}
 
+    # A file, not a pipe: nobody reads the pipe, and the server stops when it is full.
+    log = tempfile.TemporaryFile()
     proc = subprocess.Popen(
         [
             "uv",
@@ -89,8 +92,8 @@ def minilake_server() -> Generator[str, None, None]:
             "--host",
             TEST_SERVER_HOST,
         ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=log,
+        stderr=subprocess.STDOUT,
         cwd=project_root,
         env=server_env,
     )
@@ -112,11 +115,9 @@ def minilake_server() -> Generator[str, None, None]:
 
     if retry_count >= max_retries:
         proc.terminate()
-        stdout, stderr = proc.communicate(timeout=5)
-        raise RuntimeError(
-            f"Server failed to start after {max_retries} attempts.\n"
-            f"stdout: {stdout.decode()}\nstderr: {stderr.decode()}"
-        )
+        proc.wait(timeout=5)
+        log.seek(0)
+        raise RuntimeError(f"Server failed to start after {max_retries} attempts.\n{log.read().decode()}")
 
     yield TEST_SERVER_URL
 

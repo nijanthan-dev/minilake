@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "minilake"
-version = "1.11.1"
+version = "1.12.0"
 description = "A local Databricks API emulator backed by DuckDB."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -78,6 +78,10 @@ mcp = ["mcp>=1.30,<2"]
 # The 4.6.4 floor carries the XSS and argument-injection fixes for the 4.6 line.
 notebook = ["jupyterlab>=4.6.4,<5", "databricks-sdk>=0.40"]
 
+# Appends to EXTERNAL Delta tables without a Spark container, see delta_writer.py.
+# Optional because of its size: about 150 MB on disk in the Linux image.
+delta-writer = ["deltalake>=1.6.2,<2"]
+
 [dependency-groups]
 dev = [
     "pytest>=8.0",
@@ -90,7 +94,7 @@ dev = [
     # Lightweight (no JVM/Spark) real Delta Lake writer, used only to validate
     # minilake's delta_scan()-based EXTERNAL table read path in tests. Actual
     # users write Delta tables with real Spark (jobs or the notebook service).
-    "deltalake>=0.19",
+    "deltalake>=1.6.2,<2",
     "pandas>=2.0",
     "pyarrow>=14.0",
 ]

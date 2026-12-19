@@ -1,8 +1,8 @@
 """Identity / SCIM API endpoints."""
 
-from fastapi import APIRouter, Response
+from typing import Any, Dict
 
-from minilake.models.identity import MeResponse
+from fastapi import APIRouter, Response
 
 router = APIRouter(prefix="/api/2.0", tags=["identity"])
 
@@ -17,21 +17,17 @@ USER_NAME = "minilake-user"
 DISPLAY_NAME = "MiniLake Test User"
 
 
-@router.get("/preview/scim/v2/Me", response_model=MeResponse)
-async def get_current_user(response: Response) -> MeResponse:
-    """Get the current user (fake SCIM endpoint).
+@router.get("/preview/scim/v2/Me", response_model=None)
+async def get_current_user(response: Response) -> Dict[str, Any]:
+    """Get the current user, as the SCIM Users store has it.
 
-    The SDK may call this to fetch workspace/org info. We return a static fake user
-    and set the x-databricks-org-id header which some internal SDK flows use.
+    The SDK may call this to fetch workspace/org info. The x-databricks-org-id header is
+    for some internal SDK flows.
     """
+    from minilake.services import scim  # scim imports this module
+
     response.headers["x-databricks-org-id"] = FAKE_ORG_ID
-    return MeResponse(
-        id=USER_ID,
-        userName=USER_NAME,
-        displayName=DISPLAY_NAME,
-        active=True,
-        emails=[{"value": "test@minilake.local", "type": "work"}],
-    )
+    return scim.get_state()["Users"][USER_ID]
 
 
 # State management (identity has no mutable state)

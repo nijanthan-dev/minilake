@@ -13,6 +13,7 @@ over a socket. Three reasons this beats calling the service functions directly:
 
 import logging
 from typing import Any, Optional
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI
@@ -25,6 +26,19 @@ _BASE_URL = "http://minilake.internal"
 
 # minilake accepts any token; this exists only so requests look well-formed.
 _HEADERS = {"Authorization": "Bearer minilake-mcp"}
+
+
+def url_name(name: str) -> str:
+    """Encode an object name for a URL path.
+
+    Without it, `#` and `?` cut the path, so a request for `orders#old` reaches `orders`.
+    """
+    return quote(name, safe="")
+
+
+def url_path(path: str) -> str:
+    """Encode a file path for a URL path. The slashes stay, a leading slash goes."""
+    return quote(path.lstrip("/"), safe="/")
 
 
 class MinilakeClient:

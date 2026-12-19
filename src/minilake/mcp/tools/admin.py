@@ -24,10 +24,10 @@ def register(mcp: Any, client: MinilakeClient) -> None:
 
     @mcp.tool()
     async def reset_state() -> dict[str, Any]:
-        """Wipe all in-memory state: catalogs, schemas, warehouses, jobs, runs, secrets.
+        """Wipe all state: catalogs, schemas, tables, warehouses, jobs, runs, secrets.
 
-        Destructive. Physical table data and volumes on disk are preserved, so a catalog
-        recreated with the same name may still see its old tables. Intended for getting a
-        clean slate between test scenarios.
+        Destructive. It also deletes the data of every MANAGED table and all Workspace, DBFS
+        and Files API files. Only the files of volumes and of EXTERNAL Delta tables stay on
+        disk. Intended for getting a clean slate between test scenarios.
         """
         return await client.post(f"{_PREFIX}/reset")

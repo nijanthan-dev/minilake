@@ -48,6 +48,11 @@ function runVariant(run: JobRun) {
   return "secondary" as const;
 }
 
+function isActive(run: JobRun | undefined): boolean {
+  const state = run?.state?.life_cycle_state;
+  return state === "RUNNING" || state === "PENDING";
+}
+
 export default function JobsPage() {
   const queryClient = useQueryClient();
   const [outputRunId, setOutputRunId] = useState<number | null>(null);
@@ -63,15 +68,22 @@ export default function JobsPage() {
     // so this is the one view that genuinely needs polling.
     refetchInterval: 5000,
   });
+  // The output itself does not say if the run goes on. The flag is part of the key, so the
+  // end of the run loads the final logs.
+  const outputActive = isActive(runs.data?.find((item) => item.run_id === outputRunId));
   const output = useQuery({
-    queryKey: ["run-output", outputRunId],
+    queryKey: ["run-output", outputRunId, outputActive],
     queryFn: () => getRunOutput(outputRunId as number),
     enabled: outputRunId !== null,
+    staleTime: 0,
+    refetchInterval: outputActive ? 5000 : false,
   });
   const detail = useQuery({
     queryKey: ["run-detail", detailRunId],
     queryFn: () => getRun(detailRunId as number),
     enabled: detailRunId !== null,
+    staleTime: 0,
+    refetchInterval: (query) => (isActive(query.state.data) ? 5000 : false),
   });
 
   const onError = (error: unknown) => toast.error(errorMessage(error));
@@ -266,8 +278,7 @@ export default function JobsPage() {
                           >
                             <ScrollText className="size-3.5" />
                           </Button>
-                          {jobRun.state?.life_cycle_state === "RUNNING" ||
-                          jobRun.state?.life_cycle_state === "PENDING" ? (
+                          {isActive(jobRun) ? (
                             <Button
                               variant="ghost"
                               size="sm"

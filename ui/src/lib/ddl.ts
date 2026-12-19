@@ -34,7 +34,7 @@ export function generateCreateTable(table: Table): string {
   // what makes the generated DDL round-trip through minilake's Delta path.
   if (table.table_type === "EXTERNAL") {
     if (table.data_source_format) lines.push(`USING ${table.data_source_format}`);
-    if (table.storage_location) lines.push(`LOCATION '${table.storage_location}'`);
+    if (table.storage_location) lines.push(`LOCATION '${table.storage_location.replace(/'/g, "''")}'`);
   }
 
   if (table.comment) lines.push(`COMMENT '${table.comment.replace(/'/g, "''")}'`);

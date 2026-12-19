@@ -8,7 +8,127 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
-## [Unreleased]
+## [1.12.0] - 2026-12-19
+
+### Added
+
+- **`row_limit` works in the Statement Execution API.** The server reads only that many rows, plus one
+  to find out if there are more, and reports the cut in `truncated`. Before, it ignored the field and
+  sent everything. The first 200 rows of a 100,000-row result now take about 3 ms, not 280 ms.
+- **Appends to EXTERNAL Delta tables without Spark**, with the optional extra
+  `delta-writer`. An `INSERT` then takes milliseconds, not seconds. A table
+  with constraints, generated columns or a newer Delta protocol still goes to the Spark job, and so do
+  `UPDATE` and `DELETE`. The Docker image does not have this extra: it adds about 57 MB to the download.
+  To get it, build with `--build-arg EXTRAS=mcp,notebook,delta-writer`.
+- **Smaller images, if you build your own.** `docker build --build-arg EXTRAS= --build-arg
+  SPARK_JARS=no-jars .` leaves out MCP, JupyterLab and the Spark jars: a 194 MB download, not 334 MB.
+  The default is still the full image.
+- `scripts/benchmark.py` compares the speed of two source trees on your own machine.
+
+### Changed
+
+- The SQL editor sends your query as you wrote it, with a row limit beside it. Results keep columns
+  that have the same name, and a notice says when there are more rows. The download menu can also run
+  the query again and save all rows.
+- The MCP tool `run_sql` stops reading at its row cap, and says when the result has more rows.
+
+### Fixed
+
+- `INSERT INTO <external Delta table> SELECT ...` without a column list matches columns by position, as
+  Databricks does. Before, it failed if the query did not use the column names of the table. A wrong
+  number of values now gives a clear error.
+
+A review of the whole repository found the bugs below.
+
+**SQL**
+
+- **`UPDATE` and `DELETE` on an EXTERNAL Delta table run the text that you wrote.** Before, a comma
+  inside a value broke the statement, and a column name in backticks became a text value, so the
+  statement changed the wrong rows or none.
+- SQL finds an EXTERNAL Delta table by its short name in the current catalog and schema, and in any
+  letter case. `DESCRIBE` works on it, and `DROP TABLE` removes its registration and keeps the files.
+- `INSERT` into an EXTERNAL Delta table accepts comments, `INSERT INTO TABLE` and a `WITH` query.
+- A data folder with an apostrophe in its path works. Before, no catalog could be created there.
+- `NaN`, infinity and integers above 2^53 arrive as text in JSON results. Before, they became null,
+  invalid JSON or a rounded number in the web UI.
+- An empty statement, a bad filter of the query history and a wrong type in the legacy SQL API give
+  a 400 with a reason, not a 500.
+
+**Accounts, users and groups**
+
+- **Adding a member to a group keeps the other members.** A SCIM `PATCH` with `add` and no path
+  replaced the whole list. A wrong shape of `members` made later deletes of users fail with a 500.
+- **An `id` in a create call cannot replace another user, group or service principal.** The server
+  always chooses the ID, as Databricks does.
+- `userName` and `applicationId` cannot change or disappear in an update, and a create without a name
+  gives a 400. `userName` is compared without case.
+- **Notification destinations do not return their secrets.** The answers say only that a secret is set.
+- `PATCH` supports `name.givenName` and `emails[type eq "work"].value`. An unknown path gives a 400;
+  before, it was stored as a new field. Filters ignore the case of a name, and `sortOrder` works.
+- `Me` returns the stored user, and the current user cannot be deleted.
+- A workspace that a failover group or a stable URL uses cannot be deleted.
+- Global init scripts get the position that you ask for, budget policies can be filtered by name, and
+  IP access lists reject an invalid address.
+
+**Unity Catalog and files**
+
+- **A name with an empty part cannot delete more than one object.** Before, a delete of the volume
+  `catalog.schema.` removed the files of every volume in the schema.
+- **Names ignore case**, as in Databricks. Before, `Sales` and `sales` were two catalogs that used the
+  same database. A second create in another case now gives a 409.
+- **`nullable: false` is enforced.** An `INSERT` of `NULL` into such a column fails.
+- A table that SQL dropped is also gone from the catalog, and a view can be deleted. An object that you
+  create later with the same name does not get the old grants.
+- An update keeps the `owner`. A rename gives a 501; before, it did nothing and reported a success.
+- An invalid function is rejected; before, it was stored and broke the list of functions. The list has
+  pages.
+- A catalog cannot be named `main`, `system`, `temp` or `unity_catalog`, because DuckDB uses these names.
+- DBFS and the Files API cannot delete the root folder of a volume. An upload to the path of a folder, a
+  path that is too long and a negative offset give a 400, not a 500.
+- A job gets the decoded value of a secret that was stored with `bytes_value`.
+
+**Jobs and saved state**
+
+- **A snapshot that MiniLake cannot read is not lost.** It gets the name `snapshot.json.bad-<number>`.
+  Before, the next shutdown replaced it with an empty one. The state is also saved first at a shutdown.
+- **A run or cluster that was active at a restart does not stay active forever.** The run comes back as
+  failed, and the cluster as running or terminated.
+- **Jobs in containers work with the default data directory.** Before, Docker refused the relative path.
+- **A cancel and a timeout stop the process or container.** So does a shutdown. `timeout_seconds` of a job
+  works, and a job without a timeout has no limit; before, the limit was 600 seconds.
+- **`jobs/update` merges `tasks` and `job_clusters` by key.** Before, one changed task removed the others.
+- Parameters of `run-now` replace those of the job, and SQL tasks get them too. A task gets the
+  `spark_env_vars` of its shared job cluster.
+- A run ends as `SUCCESS_WITH_FAILURES` if a task failed but all last tasks succeeded. Each failed task
+  has an output with the reason. The old format with one task at the top level works.
+- Jobs and runs are listed newest first, with a name filter, a time filter and pages.
+- A wrong value in an update of a cluster, alert or saved query gives a 400. Before, it was stored and broke
+  the list.
+- The notebook proxy keeps special characters in file names, repeated query values and all cookies.
+
+**Settings**
+
+- An empty environment variable means the default. Before, some of them stopped the startup.
+- **`MINILAKE_HOST` works as the bind address**, as the documentation said. If you set it to `0.0.0.0`
+  outside Docker, other machines in your network can now reach MiniLake. The default is still `127.0.0.1`.
+- A change of `MINILAKE_TLS_SAN` makes a new certificate, so trust the new one. A certificate without its
+  key is an error.
+
+**Web UI and MCP**
+
+- **A change in the job editor keeps everything that the form does not show:** parameters, clusters, the
+  schedule, the task graph and other task types. Before, a save removed them.
+- **A name with `#` or `?` reaches the correct object.** Before, a delete of `orders#old` deleted
+  `orders`.
+- Each query tab has its own undo history, and *Insert name at cursor* inserts at the cursor. The filter
+  of the catalog tree also finds schemas, tables, columns and volumes that are not open.
+- A query that you cancel or run again cannot overwrite the newer result. A chart shows a gap for `NULL`,
+  not a zero.
+- A CSV download does not let a spreadsheet run a text value as a formula.
+- A dialog keeps your text when the create fails, a saved query opens with its catalog and schema, and the
+  Workspace page starts at the root folder.
+- The MCP tool `seed_table` accepts lists, objects and quotes in both SQL dialects. The output of a script
+  keeps lines that look like Spark logs.
 
 ## [1.11.1] - 2026-12-19
 
@@ -667,6 +787,7 @@ server: all working and tested, with `MINILAKE_PERSIST` wired in.
 
 See [FEATURES.md](FEATURES.md) for the full per-feature status of this release.
 
+[1.12.0]: https://github.com/nijanthan-dev/minilake/compare/v1.11.1...v1.12.0
 [1.11.1]: https://github.com/nijanthan-dev/minilake/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/nijanthan-dev/minilake/compare/v1.10.1...v1.11.0
 [1.10.1]: https://github.com/nijanthan-dev/minilake/compare/v1.10.0...v1.10.1

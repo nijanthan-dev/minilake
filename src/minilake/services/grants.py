@@ -42,6 +42,15 @@ _state: Dict[str, Any] = {"grants": {}}
 # and the securables minilake does not model) simply has no parent.
 _NESTED = {"CATALOG": 1, "SCHEMA": 2, "TABLE": 3, "VOLUME": 3, "FUNCTION": 3}
 
+# Where unity_catalog keeps the objects of each type.
+_REGISTRIES = {
+    "CATALOG": "catalogs",
+    "SCHEMA": "schemas",
+    "TABLE": "tables",
+    "VOLUME": "volumes",
+    "FUNCTION": "functions",
+}
+
 # The root securable: a grant here is inherited by everything.
 _METASTORE = ("METASTORE", None)
 
@@ -60,7 +69,12 @@ def _normalize_securable(securable_type: str) -> str:
 
 
 def _key(securable_type: str, full_name: str) -> Tuple[str, str]:
-    return (_normalize_securable(securable_type), full_name)
+    securable = _normalize_securable(securable_type)
+    if registry := _REGISTRIES.get(securable):
+        from minilake.services import unity_catalog
+
+        full_name = unity_catalog._stored_name(registry, full_name)  # names ignore case
+    return (securable, full_name)
 
 
 def _validate(securable_type: str, full_name: str) -> str:
@@ -102,12 +116,14 @@ def _assignments(key: Tuple[str, Optional[str]]) -> Dict[str, List[str]]:
 
 
 def delete_grants_for_parent(parent_name: str, parent_type: str) -> None:
-    """Remove grants on a UC object and descendants of that securable type."""
+    """Remove grants on a UC object and descendants of that securable type. Names ignore case."""
     parent_type = _normalize_securable(parent_type)
     parent_depth = _NESTED.get(parent_type)
+    parent_name = parent_name.lower()
     prefix = f"{parent_name}."
     for key in list(_state["grants"]):
         securable_type, full_name = key
+        full_name = full_name and full_name.lower()
         securable_depth = _NESTED.get(securable_type)
         is_parent = securable_type == parent_type and full_name == parent_name
         is_descendant = (
@@ -147,17 +163,17 @@ async def update_permissions(
 ) -> GetPermissionsResponse:
     """Apply add/remove deltas for one or more principals."""
     securable = _validate(securable_type, full_name)
+    if not all(change.principal for change in req.changes or []):
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE",
+            message="Each change requires a principal",
+            status_code=400,
+        )
     key = _key(securable, full_name)
     stored = _state["grants"].setdefault(key, {})
 
     for change in req.changes or []:
         who = change.principal
-        if not who:
-            raise DatabricksError(
-                error_code="INVALID_PARAMETER_VALUE",
-                message="Each change requires a principal",
-                status_code=400,
-            )
         privileges = set(stored.get(who, []))
         privileges |= {p.upper() for p in (change.add or [])}
         privileges -= {p.upper() for p in (change.remove or [])}
@@ -202,8 +218,9 @@ async def get_effective_permissions(
                     privilege, (source[0], source[1]) if inherited else (None, None)
                 )
 
-    absorb(_key(securable, full_name), inherited=False)
-    for ancestor in _ancestors(securable, full_name):
+    key = _key(securable, full_name)
+    absorb(key, inherited=False)
+    for ancestor in _ancestors(*key):
         absorb(ancestor, inherited=True)
 
     assignments = []

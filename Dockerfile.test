@@ -76,16 +76,16 @@ COPY README.md README.md
 # Install minilake + all dev dependencies
 RUN uv pip install -e ".[mcp,notebook]" --python /usr/local/bin/python && \
     uv pip install \
-    pytest>=8.0 \
-    pytest-xdist>=3.6 \
-    httpx>=0.27 \
-    databricks-sdk>=0.40 \
+    "pytest>=8.0" \
+    "pytest-xdist>=3.6" \
+    "httpx>=0.27" \
+    "databricks-sdk>=0.40" \
     pytest-cov \
     pytest-json-report \
     pytest-asyncio \
-    deltalake>=0.19 \
-    pandas>=2.0 \
-    pyarrow>=14.0 \
+    "deltalake>=1.6.2" \
+    "pandas>=2.0" \
+    "pyarrow>=14.0" \
     --python /usr/local/bin/python
 
 # Mirror the runtime image's pre-baked DuckDB extension and Ivy cache. The test runner does

@@ -3,7 +3,7 @@
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Flexible(BaseModel):
@@ -264,7 +264,7 @@ class UpdateSettingRequest(BaseModel):
 
 
 class IpAccessListRequest(BaseModel):
-    label: str
+    label: str = Field(min_length=1)
     list_type: Literal["ALLOW", "BLOCK"]
     ip_addresses: Optional[List[str]] = None
 

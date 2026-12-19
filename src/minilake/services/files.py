@@ -14,7 +14,7 @@ from fastapi import APIRouter, Query, Request, Response
 
 from minilake.config import settings
 from minilake.errors import DatabricksError
-from minilake.services.volume_paths import resolve_volume_path
+from minilake.services.volume_paths import path_errors, reject_volume_root, resolve_volume_path
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,7 @@ def _normalize(path: str) -> str:
     return path
 
 
+@path_errors()
 def _resolve(path: str) -> Path:
     normalized = _normalize(path)
     volume_path = resolve_volume_path(normalized)
@@ -56,15 +57,17 @@ def _last_modified_header(real_path: Path) -> str:
 @router.put("/files/{file_path:path}")
 async def upload_file(file_path: str, request: Request, overwrite: Optional[bool] = Query(True)) -> Response:
     """Upload a file. Body is raw bytes (octet-stream), not JSON."""
+    # Read the body first: no other request can run between the check and the write.
+    body = await request.body()
     normalized = _normalize("/" + file_path)
     target = _resolve(normalized)
-    if target.exists() and not overwrite:
+    if target.is_dir() or (target.exists() and not overwrite):
         raise DatabricksError(
             error_code="RESOURCE_ALREADY_EXISTS", message=f"Path '{normalized}' already exists", status_code=400
         )
-    target.parent.mkdir(parents=True, exist_ok=True)
-    body = await request.body()
-    target.write_bytes(body)
+    with path_errors():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)
     return Response(status_code=204)
 
 
@@ -124,7 +127,8 @@ async def delete_file(file_path: str) -> Response:
 async def create_directory(directory_path: str) -> Response:
     """Create a real directory (idempotent, like mkdir -p)."""
     normalized = _normalize("/" + directory_path)
-    _resolve(normalized).mkdir(parents=True, exist_ok=True)
+    with path_errors():
+        _resolve(normalized).mkdir(parents=True, exist_ok=True)
     return Response(status_code=204)
 
 
@@ -149,6 +153,7 @@ async def delete_directory(directory_path: str) -> Response:
         raise DatabricksError(
             error_code="RESOURCE_DOES_NOT_EXIST", message=f"Path '{normalized}' not found", status_code=404
         )
+    reject_volume_root(target)
     if any(target.iterdir()):
         raise DatabricksError(
             error_code="INVALID_REQUEST", message=f"Directory '{normalized}' is not empty", status_code=400
@@ -169,6 +174,8 @@ async def list_directory_contents(directory_path: str) -> dict:
 
     contents = []
     for child in sorted(target.iterdir()):
+        if not child.exists():  # a link without a target
+            continue
         child_path = f"{normalized.rstrip('/')}/{child.name}"
         stat = child.stat()
         contents.append(

@@ -100,6 +100,8 @@ def _change_group(account_id: str, group_id: str, etag: Optional[str], changes: 
     _require_etag(get_record(acct, _GROUPS, group_id), etag)
     group = changes | {"etag": new_id(), "update_time": now_iso()}
     _check_group(acct, account_id, group)
+    if group["effective_primary_region"] not in group["regions"]:
+        raise invalid(f"{group['effective_primary_region']} is the primary region now. It must be one of the regions.")
     return put_record(acct, _GROUPS, group_id, group)
 
 

@@ -159,11 +159,17 @@ export interface DirectoryEntry {
 /** The three task types minilake actually executes. Everything else runs SKIPPED. */
 export type TaskType = "notebook_task" | "spark_python_task" | "sql_task";
 
+/** The API has more fields than these. The job editor keeps the ones it does not know. */
 export interface JobTask {
   task_key: string;
   notebook_task?: { notebook_path: string; base_parameters?: Record<string, string> | null } | null;
   spark_python_task?: { python_file: string; parameters?: string[] | null } | null;
-  sql_task?: { warehouse_id: string; file?: { path: string } | null } | null;
+  sql_task?: {
+    warehouse_id: string;
+    file?: { path: string } | null;
+    query?: { query_id: string } | null;
+    alert?: { alert_id: string } | null;
+  } | null;
   depends_on?: { task_key: string }[] | null;
 }
 

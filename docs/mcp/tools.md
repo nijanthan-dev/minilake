@@ -48,7 +48,7 @@ Start/stop are state flags; statements execute regardless.
 
 | Tool | Purpose |
 |---|---|
-| `create_job(name, tasks)` | Define a job. `notebook_task`, `spark_python_task` and `sql_task.file` execute for real; other task types report SKIPPED rather than being faked |
+| `create_job(name, tasks)` | Define a job. `notebook_task`, `spark_python_task` and `sql_task` (`file`, `query`, `alert`) execute for real; other task types report SKIPPED rather than being faked |
 | `run_job(job_id, python_params, notebook_params)` | Trigger; returns `run_id` immediately |
 | `get_run` `list_runs` `cancel_run` `get_job` `list_jobs` `delete_job` | The rest of the lifecycle |
 | `get_run_output(run_id)` | Real captured stdout/stderr and exit code: **untruncated**, unlike `run_python_script` |

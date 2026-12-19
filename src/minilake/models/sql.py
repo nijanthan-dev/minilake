@@ -105,6 +105,9 @@ class ExecuteStatementRequest(BaseModel):
     schema_name: Optional[str] = Field(None, alias="schema")
     disposition: Optional[str] = "INLINE"  # INLINE or EXTERNAL_LINKS
     format: Optional[str] = "JSON_ARRAY"  # JSON_ARRAY, ARROW, CSV
+    # Caps the result, not the work of the statement. The documentation of the real API does
+    # not say what 0 means: here it returns the schema and no rows.
+    row_limit: Optional[int] = Field(None, ge=0, le=2**63 - 1)
 
 
 class StatementState(str, Enum):

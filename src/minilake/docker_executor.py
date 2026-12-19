@@ -14,17 +14,21 @@ see files written under `settings.data_dir` (e.g. imported workspace notebooks).
 """
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
+import threading
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, Iterator, List, Optional
 from urllib.parse import urlparse
 
 import docker
@@ -47,7 +51,7 @@ DEFAULT_TIMEOUT_SECONDS = 600
 # log lives partly in the catalog: DuckDB's delta_scan cannot read such a table at
 # all ("Catalog-managed table requires max_catalog_version to be set"). That would
 # break the write-with-Spark/read-with-SQL loop this project is built around.
-DEFAULT_DELTA_PACKAGE = os.environ.get("MINILAKE_DELTA_PACKAGE", "io.delta:delta-spark_2.12:3.2.1")
+DEFAULT_DELTA_PACKAGE = os.environ.get("MINILAKE_DELTA_PACKAGE") or "io.delta:delta-spark_2.12:3.2.1"
 
 # Marks an Ivy home as already seeded from MINILAKE_IVY_SEED, so the copy happens once per
 # data volume rather than on every job run.
@@ -150,6 +154,66 @@ class ExecutionResult:
     logs: str
     timed_out: bool = False
     error: Optional[str] = None
+    stopped: bool = False  # ended by StopHandle.stop(), not by itself
+
+
+class StopHandle:
+    """Stops the processes and containers that run with this handle. Any thread can use it."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._stop_functions: List[Callable[[], None]] = []
+        self.stopped = False
+
+    @contextlib.contextmanager
+    def watch(self, stop_function: Callable[[], None]) -> Iterator[None]:
+        """Let `stop` call this function until the block ends."""
+        with self._lock:
+            self._stop_functions.append(stop_function)
+            stopped = self.stopped
+        if stopped:
+            stop_function()
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._stop_functions.remove(stop_function)
+
+    def stop(self) -> None:
+        """Stop the running work, and any work that starts later. Does not wait for the end."""
+        with self._lock:
+            self.stopped = True
+            stop_functions = list(self._stop_functions)
+        for stop_function in stop_functions:
+            # Not asyncio.to_thread: waiting tasks can use all threads of that pool.
+            threading.Thread(target=stop_function, daemon=True).start()
+
+
+# One entry for each task that runs now.
+_running: List[StopHandle] = []
+
+
+async def _run_in_thread(handle: StopHandle, function: Callable[..., ExecutionResult], *args) -> ExecutionResult:
+    """Run a blocking executor function in a thread, where `stop_all` can find it."""
+    _running.append(handle)
+    try:
+        return await asyncio.to_thread(function, *args, handle)
+    finally:
+        _running.remove(handle)
+
+
+async def stop_all(timeout_seconds: float = 8) -> None:
+    """Stop every process and container that this server started, and wait for their removal.
+
+    The limit is below the 10 seconds that Docker gives a container before it kills it.
+    """
+    for handle in list(_running):
+        handle.stop()
+    deadline = time.monotonic() + timeout_seconds
+    while _running and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+    if _running:
+        logger.warning(f"{len(_running)} job task(s) did not stop in time")
 
 
 def _get_client() -> "docker.DockerClient":
@@ -184,8 +248,9 @@ def _resolve_volume_mount() -> dict:
         except DockerException as e:
             logger.warning(f"Could not introspect own container mounts: {e}")
 
-    host_path = str(Path(data_dir).resolve())
-    return {host_path: {"bind": data_dir, "mode": "rw"}}
+    # A job gets paths with and without resolved links, so both must exist in its container.
+    paths = {data_dir, str(Path(data_dir).resolve())}
+    return {path: {"bind": path, "mode": "rw"} for path in paths}
 
 
 def _resolve_network() -> Optional[str]:
@@ -224,15 +289,24 @@ def _run_container_sync(
     image: str,
     command: List[str],
     volumes: dict,
-    timeout_seconds: int,
+    timeout_seconds: Optional[int],
     env: Optional[Dict[str, str]] = None,
+    handle: Optional[StopHandle] = None,
 ) -> ExecutionResult:
     """Blocking: spawn a container, wait for it, collect logs, remove it."""
+    handle = handle or StopHandle()
     client = _get_client()
     container = None
+    name = f"minilake-job-{uuid.uuid4().hex}"
+
+    def stop() -> None:
+        with contextlib.suppress(DockerException):
+            container.stop(timeout=5)
+
     try:
         container = client.containers.run(
             image,
+            name=name,
             command=command,
             volumes=volumes,
             environment=env or None,
@@ -247,25 +321,30 @@ def _run_container_sync(
         )
         timed_out = False
         try:
-            result = container.wait(timeout=timeout_seconds)
+            with handle.watch(stop):
+                result = container.wait(timeout=timeout_seconds)
             exit_code = result.get("StatusCode", -1)
         except Exception:
             # docker-py raises on client-side timeout; the container is still running.
-            try:
-                container.stop(timeout=5)
-            except DockerException:
-                pass
+            stop()
             exit_code = -1
             timed_out = True
 
         logs = container.logs(stdout=True, stderr=True).decode("utf-8", errors="replace")
-        return ExecutionResult(exit_code=exit_code, logs=logs, timed_out=timed_out)
+        return ExecutionResult(
+            exit_code=exit_code, logs=logs, timed_out=timed_out, stopped=handle.stopped and exit_code != 0
+        )
     except DockerException as e:
         # Docker can quote the command, which holds the package index URLs.
         error = redact_url_credentials(str(e))
         logger.error(f"Docker execution failed: {error}")
         return ExecutionResult(exit_code=-1, logs="", error=error)
     finally:
+        if container is None:
+            # `run` creates the container before it starts it. After a failed start, only the
+            # name is left to find it. This cleanup must not hide the first error.
+            with contextlib.suppress(Exception):
+                container = client.containers.get(name)
         if container is not None:
             try:
                 container.remove(force=True)
@@ -311,11 +390,42 @@ def _job_api_env(in_container: bool) -> Dict[str, str]:
         return {}
     return {
         "DATABRICKS_HOST": host,
-        "DATABRICKS_TOKEN": os.environ.get("MINILAKE_JOB_TOKEN", DEFAULT_JOB_TOKEN),
+        "DATABRICKS_TOKEN": os.environ.get("MINILAKE_JOB_TOKEN") or DEFAULT_JOB_TOKEN,
     }
 
 
-def _install_pypi_libs_local(packages: List[str], index_urls: List[str]) -> "tuple[Optional[Path], str]":
+def _run_process(
+    command: List[str],
+    timeout_seconds: Optional[int],
+    env: Optional[Dict[str, str]] = None,
+    handle: Optional[StopHandle] = None,
+) -> "tuple[int, bytes]":
+    """Blocking: run a command and return (exit code, output). Raises TimeoutExpired.
+
+    The command gets its own process group, so that a stop also ends what it started.
+    """
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
+
+    def stop() -> None:
+        with contextlib.suppress(OSError):
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+
+    with (handle or StopHandle()).watch(stop):
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired as e:
+            stop()
+            e.stdout, e.stderr = proc.communicate()
+            raise
+    return proc.returncode, stdout + stderr
+
+
+def _install_pypi_libs_local(
+    packages: List[str], index_urls: List[str], handle: Optional[StopHandle] = None
+) -> "tuple[Optional[Path], str]":
     """Subprocess-mode counterpart of the in-container install: (target, pip output).
 
     `target` is None when the install failed; the output then holds pip's error.
@@ -326,14 +436,14 @@ def _install_pypi_libs_local(packages: List[str], index_urls: List[str]) -> "tup
     ensure_writable_dir(target.parent)
     tmp = Path(f"{target}.tmp-{uuid.uuid4().hex}")
     try:
-        proc = subprocess.run(
+        exit_code, raw_output = _run_process(
             # Same interpreter that will run the script (`python3`), so the libraries match it.
             ["python3", *_pip_install_args(packages, index_urls, tmp)],
-            capture_output=True,
-            timeout=DEFAULT_TIMEOUT_SECONDS,
+            timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+            handle=handle,
         )
-        output = redact_url_credentials((proc.stdout + proc.stderr).decode("utf-8", errors="replace"))
-        if proc.returncode != 0:
+        output = redact_url_credentials(raw_output.decode("utf-8", errors="replace"))
+        if exit_code != 0:
             return None, output
         try:
             tmp.rename(target)
@@ -350,10 +460,11 @@ def _install_pypi_libs_local(packages: List[str], index_urls: List[str]) -> "tup
 def _run_subprocess_sync(
     script_path: str,
     args: List[str],
-    timeout_seconds: int,
+    timeout_seconds: Optional[int],
     env: Optional[Dict[str, str]] = None,
     pypi_packages: Optional[List[str]] = None,
     pypi_index_urls: Optional[List[str]] = None,
+    handle: Optional[StopHandle] = None,
 ) -> ExecutionResult:
     """Blocking: run the script as a plain local subprocess (no Docker, no Spark).
 
@@ -361,22 +472,18 @@ def _run_subprocess_sync(
     Still real process execution (real exit code, real stdout/stderr) just
     without container isolation or a Spark runtime.
     """
+    handle = handle or StopHandle()
     merged_env = {**os.environ, **(env or {})}
     if pypi_packages:
-        target, output = _install_pypi_libs_local(pypi_packages, pypi_index_urls or [])
+        target, output = _install_pypi_libs_local(pypi_packages, pypi_index_urls or [], handle)
         if target is None:
-            return ExecutionResult(exit_code=1, logs=output)
+            return ExecutionResult(exit_code=1, logs=output, stopped=handle.stopped)
         existing = merged_env.get("PYTHONPATH")
         merged_env["PYTHONPATH"] = f"{target}{os.pathsep}{existing}" if existing else str(target)
     try:
-        proc = subprocess.run(
-            ["python3", script_path, *args],
-            capture_output=True,
-            timeout=timeout_seconds,
-            env=merged_env,
-        )
-        logs = (proc.stdout + proc.stderr).decode("utf-8", errors="replace")
-        return ExecutionResult(exit_code=proc.returncode, logs=logs)
+        exit_code, output = _run_process(["python3", script_path, *args], timeout_seconds, merged_env, handle)
+        logs = output.decode("utf-8", errors="replace")
+        return ExecutionResult(exit_code=exit_code, logs=logs, stopped=handle.stopped and exit_code != 0)
     except subprocess.TimeoutExpired as e:
         logs = ((e.stdout or b"") + (e.stderr or b"")).decode("utf-8", errors="replace")
         return ExecutionResult(exit_code=-1, logs=logs, timed_out=True)
@@ -388,11 +495,12 @@ async def run_python_task(
     script_path: str,
     args: Optional[List[str]] = None,
     image: Optional[str] = None,
-    timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+    timeout_seconds: Optional[int] = DEFAULT_TIMEOUT_SECONDS,
     env: Optional[Dict[str, str]] = None,
     packages: Optional[List[str]] = None,
     pypi_packages: Optional[List[str]] = None,
     pypi_index_urls: Optional[List[str]] = None,
+    handle: Optional[StopHandle] = None,
 ) -> ExecutionResult:
     """Run a Python script as a job task: a real Spark container by default,
     or a plain local subprocess if MINILAKE_JOB_EXECUTOR=subprocess.
@@ -410,8 +518,11 @@ async def run_python_task(
     later runs with the same set, and put on `PYTHONPATH`. `pypi_index_urls` are the
     optional `repo` indexes. The job also receives `DATABRICKS_HOST` / `DATABRICKS_TOKEN`
     (unless `env` sets them), so `WorkspaceClient()` reaches this minilake.
+
+    `timeout_seconds=None` means no limit. `handle` lets the caller stop the task.
     """
     mode = _executor_mode()
+    handle = handle or StopHandle()
     pypi_packages = pypi_packages or []
     pypi_index_urls = pypi_index_urls or []
     validate_pypi_requirements(pypi_packages, pypi_index_urls)
@@ -420,11 +531,18 @@ async def run_python_task(
         # Not the arguments: job parameters can hold secrets.
         logger.info(f"Running job task via subprocess (no Spark): {script_path}")
         job_env = {**_job_api_env(in_container=False), **(env or {})}
-        return await asyncio.to_thread(
-            _run_subprocess_sync, script_path, args or [], timeout_seconds, job_env, pypi_packages, pypi_index_urls
+        return await _run_in_thread(
+            handle,
+            _run_subprocess_sync,
+            script_path,
+            args or [],
+            timeout_seconds,
+            job_env,
+            pypi_packages,
+            pypi_index_urls,
         )
 
-    spark_image = image or os.environ.get("MINILAKE_SPARK_IMAGE", DEFAULT_SPARK_IMAGE)
+    spark_image = image or os.environ.get("MINILAKE_SPARK_IMAGE") or DEFAULT_SPARK_IMAGE
     volumes = _resolve_volume_mount()
     # The script may write to a path that does not exist yet (the documented
     # PySpark flow saves a Delta table *before* create_table registers it) and
@@ -447,17 +565,18 @@ async def run_python_task(
     # Not the command: it holds the package index URLs, which can have credentials, and the job
     # parameters. services/jobs.py logs the run and the task.
     logger.info(f"Running job task in container: image={spark_image}")
-    return await asyncio.to_thread(_run_container_sync, spark_image, command, volumes, timeout_seconds, job_env)
+    return await _run_in_thread(handle, _run_container_sync, spark_image, command, volumes, timeout_seconds, job_env)
 
 
 async def run_notebook_task(
     notebook_path: str,
     args: Optional[List[str]] = None,
-    timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+    timeout_seconds: Optional[int] = DEFAULT_TIMEOUT_SECONDS,
     env: Optional[Dict[str, str]] = None,
     packages: Optional[List[str]] = None,
     pypi_packages: Optional[List[str]] = None,
     pypi_index_urls: Optional[List[str]] = None,
+    handle: Optional[StopHandle] = None,
 ) -> ExecutionResult:
     """Run a Databricks Python notebook as a job task, with `spark` ready to use.
 
@@ -484,6 +603,7 @@ async def run_notebook_task(
             packages=packages,
             pypi_packages=pypi_packages,
             pypi_index_urls=pypi_index_urls,
+            handle=handle,
         )
     finally:
         launcher_path.unlink(missing_ok=True)
@@ -562,7 +682,7 @@ def prewarm_spark_image(image: Optional[str] = None) -> None:
     if os.environ.get("MINILAKE_SPARK_PREWARM", "").strip().lower() in ("0", "false", "no"):
         logger.info("Skipping Spark image pre-pull (MINILAKE_SPARK_PREWARM disabled)")
         return
-    spark_image = image or os.environ.get("MINILAKE_SPARK_IMAGE", DEFAULT_SPARK_IMAGE)
+    spark_image = image or os.environ.get("MINILAKE_SPARK_IMAGE") or DEFAULT_SPARK_IMAGE
     try:
         client = _get_client()
         logger.info(f"Pre-pulling job execution image: {spark_image}")

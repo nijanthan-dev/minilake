@@ -79,9 +79,9 @@ resource, neither truncates.
 ## `NOT_IMPLEMENTED` on an API Databricks has
 
 Expected, and retrying will not help. Not emulated: billing, usage, ml, model_registry,
-vectorsearch, feature_store, dataquality, qualitymonitor, dashboards, queries, alerts,
-query_history, marketplace, sharing, provisioning, settings, networking, cleanrooms, apps,
-agentbricks, pipelines (DLT), serving, disasterrecovery, postgres, oauth2. Also Secrets
+vectorsearch, feature_store, dataquality, qualitymonitor, dashboards, marketplace, sharing,
+provisioning, settings, networking, cleanrooms, apps, agentbricks, pipelines (DLT), serving,
+disasterrecovery, postgres, oauth2. Also Secrets
 ACLs, Repos/Git, `.ipynb` and non-Python notebooks, and dbt/pipeline job tasks.
 
 Check `list_services` first: the instance may also be running a subset via
@@ -110,6 +110,8 @@ They work (`INSERT`/`UPDATE`/`DELETE` by three-part name are intercepted and exe
 real Spark job) but each statement costs seconds, not milliseconds, because it starts a
 container. Batch rows into a single statement, and use `run_python_script` for anything
 bulk.
+
+For `INSERT`, the optional extra `delta-writer` needs no container. See [Spark & Delta Lake](../spark-and-delta.md#writing-with-sql).
 
 ## A query returned fewer rows than expected
 

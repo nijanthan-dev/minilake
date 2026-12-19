@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Toggle } from "@/components/ui/toggle";
 import type { CellValue, ColumnInfo } from "@/lib/api/types";
+import { chartNumber } from "@/lib/numbers";
 
 /**
  * Chart the current result set.
@@ -79,8 +80,7 @@ export function ResultsChart({ columns, rows }: { columns: ColumnInfo[]; rows: C
       rows.slice(0, 500).map((row) => {
         const point: Record<string, CellValue> = { __x: row[xIndex] === null ? "null" : String(row[xIndex]) };
         for (const columnIndex of activeSeries) {
-          const value = row[columnIndex];
-          point[columns[columnIndex].name] = typeof value === "number" ? value : Number(value ?? 0);
+          point[columns[columnIndex].name] = chartNumber(row[columnIndex]);
         }
         return point;
       }),

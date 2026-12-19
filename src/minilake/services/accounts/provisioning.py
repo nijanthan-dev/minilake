@@ -41,6 +41,7 @@ from minilake.services.accounts.store import (
     masked,
     now_ms,
     put_record,
+    require_unused,
 )
 from minilake.services.scim import numeric_id
 
@@ -272,12 +273,27 @@ async def update_workspace(
     return _workspace_view(request, put_record(acct, WORKSPACES, workspace_id, _set_status(updated)))
 
 
+def _recovery_records_using(acct: Account, workspace_id: str) -> List[str]:
+    """The failover groups and the stable URLs that name a workspace."""
+    groups = acct["failover_groups"].values()
+    return [
+        g["name"]
+        for g in groups
+        if any(workspace_id in map(str, s.get("workspace_ids") or []) for s in g["workspace_sets"])
+    ] + [u["name"] for u in acct["stable_urls"].values() if u["initial_workspace_id"] == workspace_id]
+
+
 @router.delete(ACCOUNT + "/workspaces/{workspace_id}", response_model=None)
 async def delete_workspace(account_id: str, workspace_id: str, request: Request) -> Record:
     acct = account(account_id)
     if workspace_id == str(WORKSPACE_ID):
         raise invalid("This is the workspace of minilake itself. It cannot be deleted.")
+    get_record(acct, WORKSPACES, workspace_id)
+    require_unused(WORKSPACES, workspace_id, _recovery_records_using(acct, workspace_id))
     workspace = delete_record(acct, WORKSPACES, workspace_id)
+    for config in acct[NETWORK_CONFIGS.store].values():
+        if str(config.get("billing_workspace_id")) == workspace_id:
+            del config["billing_workspace_id"]
     for store in ("metastore_assignments", "workspace_access", "workspace_networks"):
         acct[store].pop(workspace_id, None)
     return _workspace_view(request, workspace)

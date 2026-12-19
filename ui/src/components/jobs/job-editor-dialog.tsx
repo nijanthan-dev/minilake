@@ -17,88 +17,22 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { listWarehouses } from "@/lib/api/warehouses";
-import type { Job, JobSettings, JobTask, TaskType } from "@/lib/api/types";
+import type { Job, JobSettings, TaskType } from "@/lib/api/types";
+import { BLANK_TASK, isComplete, isOtherSource, toDrafts, toSettings, type TaskDraft } from "@/lib/job-draft";
 
 /**
  * Only the three task types minilake executes for real are offered.
  *
  * `dbt_task`, `pipeline_task` and the rest are accepted by the API but marked
  * SKIPPED at run time, so a form that offered them would promise work that never
- * happens. `sql_task` is file-only here for the same reason: `sql_task.query`
- * needs a Queries API minilake does not implement.
+ * happens. `sql_task` is file-only here: the form has no picker for a saved query or an
+ * alert, but it keeps such a task as it is.
  */
 const TASK_TYPES: { value: TaskType; label: string; hint: string }[] = [
   { value: "notebook_task", label: "Notebook", hint: "A Python notebook in the workspace, run with spark-submit" },
   { value: "spark_python_task", label: "Python file", hint: "A .py file in the workspace, run with spark-submit" },
   { value: "sql_task", label: "SQL file", hint: "A .sql file in the workspace, run on minilake's own engine" },
 ];
-
-/** Form state for one task: flat, so the inputs stay controlled and simple. */
-interface TaskDraft {
-  taskKey: string;
-  type: TaskType;
-  path: string;
-  warehouseId: string;
-}
-
-const BLANK_TASK: TaskDraft = { taskKey: "main", type: "notebook_task", path: "", warehouseId: "" };
-
-/** Read an existing job back into draft form, so editing starts from the truth. */
-function toDrafts(job: Job | null): TaskDraft[] {
-  const tasks = job?.settings?.tasks ?? [];
-  if (tasks.length === 0) return [{ ...BLANK_TASK }];
-
-  return tasks.map((task) => {
-    if (task.spark_python_task) {
-      return {
-        taskKey: task.task_key,
-        type: "spark_python_task" as const,
-        path: task.spark_python_task.python_file,
-        warehouseId: "",
-      };
-    }
-    if (task.sql_task) {
-      return {
-        taskKey: task.task_key,
-        type: "sql_task" as const,
-        path: task.sql_task.file?.path ?? "",
-        warehouseId: task.sql_task.warehouse_id,
-      };
-    }
-    return {
-      taskKey: task.task_key,
-      type: "notebook_task" as const,
-      path: task.notebook_task?.notebook_path ?? "",
-      warehouseId: "",
-    };
-  });
-}
-
-function toTask(draft: TaskDraft, index: number, drafts: TaskDraft[]): JobTask {
-  const task: JobTask = { task_key: draft.taskKey.trim() };
-
-  // Tasks run in the order they are listed: each depends on the one before it.
-  // A real DAG needs the SDK: this dialog covers the linear case honestly
-  // rather than pretending to a graph editor.
-  if (index > 0) task.depends_on = [{ task_key: drafts[index - 1].taskKey.trim() }];
-
-  switch (draft.type) {
-    case "spark_python_task":
-      task.spark_python_task = { python_file: draft.path.trim() };
-      break;
-    case "sql_task":
-      task.sql_task = { warehouse_id: draft.warehouseId, file: { path: draft.path.trim() } };
-      break;
-    default:
-      task.notebook_task = { notebook_path: draft.path.trim() };
-  }
-  return task;
-}
-
-function isComplete(draft: TaskDraft): boolean {
-  if (!draft.taskKey.trim() || !draft.path.trim()) return false;
-  return draft.type !== "sql_task" || Boolean(draft.warehouseId);
-}
 
 export function JobEditorDialog({
   open,
@@ -127,7 +61,7 @@ export function JobEditorDialog({
   function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!valid) return;
-    onSubmit({ name: name.trim(), tasks: drafts.map((draft, i) => toTask(draft, i, drafts)) });
+    onSubmit(toSettings(job, name, drafts));
   }
 
   return (
@@ -137,7 +71,9 @@ export function JobEditorDialog({
           <DialogHeader>
             <DialogTitle>{job ? `Edit job ${job.job_id}` : "New job"}</DialogTitle>
             <DialogDescription>
-              Tasks run in order, each depending on the one above it.
+              {job
+                ? "A new task depends on the one above it. Existing tasks keep their dependencies and other settings."
+                : "Tasks run in order, each depending on the one above it."}
             </DialogDescription>
           </DialogHeader>
 
@@ -228,7 +164,9 @@ export function JobEditorDialog({
                   ) : null}
 
                   <p className="text-xs text-muted-foreground">
-                    {TASK_TYPES.find((type) => type.value === draft.type)?.hint}
+                    {isOtherSource(draft)
+                      ? "This form cannot show what this task runs. The task stays as it is while the path is empty."
+                      : TASK_TYPES.find((type) => type.value === draft.type)?.hint}
                   </p>
                 </div>
               ))}

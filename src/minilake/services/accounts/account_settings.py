@@ -4,7 +4,6 @@ Databricks has two settings APIs. The first has one route for each setting, with
 The second takes any setting by name. A setting is stored and changes nothing in minilake.
 """
 
-import ipaddress
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter
@@ -30,6 +29,7 @@ from minilake.services.accounts.store import (
     require_version_etag,
     version_etag,
 )
+from minilake.services.workspace_admin import check_ip_addresses
 
 router = APIRouter()
 
@@ -165,12 +165,7 @@ _IP_PATH = ACCOUNT + "/ip-access-lists"
 
 
 def _store_ip_list(acct: Account, fields: Record) -> Record:
-    addresses = fields.get("ip_addresses") or []
-    for address in addresses:
-        try:
-            ipaddress.ip_network(address, strict=False)
-        except ValueError:
-            raise invalid(f"{address!r} is not an IP address or a CIDR range") from None
+    addresses = check_ip_addresses(fields.get("ip_addresses"))
     fields |= {"ip_addresses": addresses, "address_count": len(addresses), "updated_at": now_ms()}
     return put_record(acct, _IP_LISTS, fields["list_id"], fields)
 
@@ -193,7 +188,9 @@ async def replace_ip_list(account_id: str, record_id: str, req: ReplaceIpAccessL
 async def update_ip_list(account_id: str, record_id: str, body: Dict[str, Any]) -> dict:
     acct = account(account_id)
     fields = ("label", "list_type", "ip_addresses", "enabled")
-    _store_ip_list(acct, masked(get_record(acct, _IP_LISTS, record_id), body, None, fields))
+    changed = masked(get_record(acct, _IP_LISTS, record_id), body, None, fields)
+    scim.validated(ReplaceIpAccessListRequest, changed)
+    _store_ip_list(acct, changed)
     return {}
 
 

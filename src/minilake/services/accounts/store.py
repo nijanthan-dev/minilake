@@ -267,6 +267,7 @@ def add_read_routes(
     list_key: Optional[str] = None,
     item_key: Optional[str] = None,
     users: Callable[[Account, str], Iterable[Any]] = lambda acct, record_id: (),
+    list_all: bool = True,
     delete: bool = True,
 ) -> None:
     """Add list, get and delete for records that live directly under the account.
@@ -292,7 +293,8 @@ def add_read_routes(
         delete_record(acct, kind, record_id)
         return record
 
-    router.add_api_route(path, list_, methods=["GET"], response_model=None)
+    if list_all:
+        router.add_api_route(path, list_, methods=["GET"], response_model=None)
     router.add_api_route(path + "/{record_id}", get, methods=["GET"], response_model=None)
     if delete:
         router.add_api_route(path + "/{record_id}", delete_, methods=["DELETE"], response_model=None)

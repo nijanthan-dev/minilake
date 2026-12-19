@@ -6,6 +6,8 @@ export interface ExecuteOptions {
   statement: string;
   catalog?: string | null;
   schema?: string | null;
+  /** The server stops after this many rows and sets `manifest.truncated`. */
+  rowLimit?: number;
   signal?: AbortSignal;
 }
 
@@ -13,7 +15,7 @@ export interface ExecuteOptions {
  * Execute a statement.
  *
  * INLINE + JSON_ARRAY is the only combination minilake serves inline, and it
- * returns the whole result set in `data_array`: there is no follow-up chunk
+ * returns all rows up to `rowLimit` in `data_array`: there is no follow-up chunk
  * fetch to do for display.
  */
 export function executeStatement({
@@ -21,6 +23,7 @@ export function executeStatement({
   statement,
   catalog,
   schema,
+  rowLimit,
   signal,
 }: ExecuteOptions): Promise<StatementResponse> {
   return apiFetch<StatementResponse>("/api/2.0/sql/statements", {
@@ -31,6 +34,7 @@ export function executeStatement({
       statement,
       catalog: catalog || undefined,
       schema: schema || undefined,
+      row_limit: rowLimit,
       disposition: "INLINE",
       format: "JSON_ARRAY",
     },
@@ -39,8 +43,4 @@ export function executeStatement({
 
 export function getStatement(statementId: string): Promise<StatementResponse> {
   return apiFetch<StatementResponse>(`/api/2.0/sql/statements/${statementId}`);
-}
-
-export function cancelStatement(statementId: string): Promise<{ message: string }> {
-  return apiFetch(`/api/2.0/sql/statements/${statementId}/cancel`, { method: "POST" });
 }

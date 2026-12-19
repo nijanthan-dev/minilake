@@ -29,14 +29,22 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
-import { useCatalogs, useSchemas, useTableDetails, useTables, useVolumes } from "@/hooks/use-catalog-tree";
+import {
+  useCatalogs,
+  useSchemas,
+  useTableDetails,
+  useTables,
+  useTreeFilter,
+  useVolumes,
+} from "@/hooks/use-catalog-tree";
 import type { CreateTarget, DropTarget } from "@/components/catalog/catalog-dialogs";
 import { errorMessage } from "@/lib/api/client";
 import type { Table as TableModel, Volume as VolumeModel } from "@/lib/api/types";
+import type { TreeFilter } from "@/lib/catalog-filter";
 import { cn } from "@/lib/utils";
 
 export interface CatalogTreeActions {
-  /** Insert a table reference at the cursor. */
+  /** Insert a table reference at the cursor. Only for a page with an editor. */
   onInsertTable?: (table: TableModel) => void;
   onPreviewTable?: (table: TableModel) => void;
   onGenerateDdl?: (table: TableModel) => void;
@@ -55,7 +63,8 @@ export function CatalogTree(actions: CatalogTreeActions) {
   const [filter, setFilter] = useState("");
   const { data: catalogs = [], isLoading, isError, error, refetch } = useCatalogs();
 
-  const needle = filter.trim().toLowerCase();
+  const { filter: treeFilter, isSearching } = useTreeFilter(filter.trim().toLowerCase(), catalogs);
+  const shown = catalogs.filter((c) => treeFilter?.isVisible([c.name]) ?? true);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -93,11 +102,16 @@ export function CatalogTree(actions: CatalogTreeActions) {
         ) : catalogs.length === 0 ? (
           <NodeMessage>No catalogs yet.</NodeMessage>
         ) : (
-          catalogs
-            .filter((c) => !needle || c.name.toLowerCase().includes(needle))
-            .map((catalog) => (
-              <CatalogNode key={catalog.name} name={catalog.name} filter={needle} actions={actions} />
-            ))
+          <>
+            {shown.map((catalog) => (
+              <CatalogNode key={catalog.name} name={catalog.name} filter={treeFilter} actions={actions} />
+            ))}
+            {isSearching ? (
+              <NodeMessage icon={<Loader2 className="size-3.5 animate-spin" />}>Searching…</NodeMessage>
+            ) : shown.length === 0 ? (
+              <NodeMessage>No matches.</NodeMessage>
+            ) : null}
+          </>
         )}
       </div>
     </div>
@@ -136,10 +150,11 @@ function CatalogNode({
   actions,
 }: {
   name: string;
-  filter: string;
+  filter: TreeFilter | null;
   actions: CatalogTreeActions;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [toggled, setToggled] = useState(false);
+  const expanded = toggled || Boolean(filter?.isOpen([name]));
   const { data: schemas = [], isFetching, isError, error } = useSchemas(name, expanded);
 
   const hasMenu = Boolean(actions.onCreate || actions.onDrop);
@@ -147,7 +162,7 @@ function CatalogNode({
   const header = (
     <button
       type="button"
-      onClick={() => setExpanded((value) => !value)}
+      onClick={() => setToggled((value) => !value)}
       className="flex w-full items-center gap-1.5 px-2 py-1 hover:bg-accent"
     >
       <Twisty expanded={expanded} loading={expanded && isFetching && schemas.length === 0} />
@@ -192,9 +207,9 @@ function CatalogNode({
             <NodeMessage>No schemas</NodeMessage>
           ) : (
             schemas
-              .filter((s) => !filter || s.name.toLowerCase().includes(filter) || name.toLowerCase().includes(filter))
+              .filter((s) => filter?.isVisible([name, s.name]) ?? true)
               .map((schema) => (
-                <SchemaNode key={schema.name} catalog={name} schema={schema.name} actions={actions} />
+                <SchemaNode key={schema.name} catalog={name} schema={schema.name} filter={filter} actions={actions} />
               ))
           )}
         </div>
@@ -206,13 +221,16 @@ function CatalogNode({
 function SchemaNode({
   catalog,
   schema,
+  filter,
   actions,
 }: {
   catalog: string;
   schema: string;
+  filter: TreeFilter | null;
   actions: CatalogTreeActions;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [toggled, setToggled] = useState(false);
+  const expanded = toggled || Boolean(filter?.isOpen([catalog, schema]));
   const { data: tables = [], isFetching, isError, error } = useTables(catalog, schema, expanded);
   const { data: volumes = [] } = useVolumes(catalog, schema, expanded);
 
@@ -221,7 +239,7 @@ function SchemaNode({
   const header = (
     <button
       type="button"
-      onClick={() => setExpanded((value) => !value)}
+      onClick={() => setToggled((value) => !value)}
       className="flex w-full items-center gap-1.5 px-2 py-1 hover:bg-accent"
     >
       <Twisty expanded={expanded} loading={expanded && isFetching && tables.length === 0} />
@@ -271,14 +289,18 @@ function SchemaNode({
           ) : tables.length === 0 && !isFetching ? (
             <NodeMessage>No tables</NodeMessage>
           ) : (
-            tables.map((table) => <TableNode key={table.name} table={table} actions={actions} />)
+            tables
+              .filter((table) => filter?.isVisible([catalog, schema, table.name]) ?? true)
+              .map((table) => <TableNode key={table.name} table={table} filter={filter} actions={actions} />)
           )}
 
           {/* Volumes are leaves here: their contents are files, which the Files
               page browses: this only says which volumes exist and where. */}
-          {volumes.map((volume) => (
-            <VolumeNode key={volume.name} catalog={catalog} schema={schema} volume={volume} actions={actions} />
-          ))}
+          {volumes
+            .filter((volume) => filter?.isVisible([catalog, schema, volume.name]) ?? true)
+            .map((volume) => (
+              <VolumeNode key={volume.name} catalog={catalog} schema={schema} volume={volume} actions={actions} />
+            ))}
         </div>
       ) : null}
     </div>
@@ -324,12 +346,24 @@ function VolumeNode({
   );
 }
 
-function TableNode({ table, actions }: { table: TableModel; actions: CatalogTreeActions }) {
-  const [expanded, setExpanded] = useState(false);
+function TableNode({
+  table,
+  filter,
+  actions,
+}: {
+  table: TableModel;
+  filter: TreeFilter | null;
+  actions: CatalogTreeActions;
+}) {
+  const path = [table.catalog_name, table.schema_name, table.name];
+  const [toggled, setToggled] = useState(false);
+  const expanded = toggled || Boolean(filter?.isOpen(path));
   const fullName = `${table.catalog_name}.${table.schema_name}.${table.name}`;
   const { data: details, isFetching } = useTableDetails(expanded ? fullName : null);
 
-  const columns = details?.columns ?? table.columns ?? [];
+  const columns = (details?.columns ?? table.columns ?? []).filter(
+    (column) => filter?.isVisible([...path, column.name]) ?? true,
+  );
 
   async function copyFullName() {
     try {
@@ -346,7 +380,7 @@ function TableNode({ table, actions }: { table: TableModel; actions: CatalogTree
         <ContextMenuTrigger
           render={
             <div className="flex w-full items-center gap-1.5 px-2 py-1 hover:bg-accent">
-              <button type="button" onClick={() => setExpanded((value) => !value)} aria-label="Toggle columns">
+              <button type="button" onClick={() => setToggled((value) => !value)} aria-label="Toggle columns">
                 <Twisty expanded={expanded} loading={expanded && isFetching} />
               </button>
               <Table2 className="size-3.5 shrink-0 text-muted-foreground" />
@@ -367,10 +401,12 @@ function TableNode({ table, actions }: { table: TableModel; actions: CatalogTree
             <Eye className="size-3.5" />
             Preview table
           </ContextMenuItem>
-          <ContextMenuItem onClick={() => actions.onInsertTable?.(details ?? table)}>
-            <Columns3 className="size-3.5" />
-            Insert name at cursor
-          </ContextMenuItem>
+          {actions.onInsertTable ? (
+            <ContextMenuItem onClick={() => actions.onInsertTable?.(details ?? table)}>
+              <Columns3 className="size-3.5" />
+              Insert name at cursor
+            </ContextMenuItem>
+          ) : null}
           <ContextMenuItem onClick={() => actions.onGenerateDdl?.(details ?? table)}>
             <FileCode2 className="size-3.5" />
             Generate table DDL

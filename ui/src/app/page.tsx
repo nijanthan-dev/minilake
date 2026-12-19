@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { CatalogTree } from "@/components/catalog/catalog-tree";
 import { DdlDialog } from "@/components/catalog/ddl-dialog";
 import { EditorToolbar } from "@/components/editor/editor-toolbar";
 import { QueryTabs } from "@/components/editor/query-tabs";
-import { SqlEditor } from "@/components/editor/sql-editor";
+import { SqlEditor, type SqlEditorHandle } from "@/components/editor/sql-editor";
 import { WorkspaceShell } from "@/components/layout/workspace-shell";
 import { ResultsPanel } from "@/components/results/results-panel";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
@@ -31,6 +31,7 @@ export default function QueryEditorPage() {
   const mounted = useIsMounted();
   const { run, cancel } = useQueryExecution();
   const [ddlTable, setDdlTable] = useState<TableModel | null>(null);
+  const editorRef = useRef<SqlEditorHandle>(null);
 
   // The editor always needs one tab to write into, but only once we are reading
   // the browser's tab list. `persist` reads localStorage at module load, yet zustand
@@ -79,10 +80,7 @@ export default function QueryEditorPage() {
             }
             onInsertTable={(table) => {
               const reference = tableRef(table.catalog_name, table.schema_name, table.name);
-              updateTab(activeTab.id, {
-                sql: `${activeTab.sql}${activeTab.sql.endsWith(" ") || !activeTab.sql ? "" : " "}${reference}`,
-                dirty: true,
-              });
+              editorRef.current?.insertAtCursor(reference);
               toast.success(`Inserted ${reference}`);
             }}
             onGenerateDdl={(table) => setDdlTable(table)}
@@ -104,6 +102,8 @@ export default function QueryEditorPage() {
               />
               <div className="min-h-0 flex-1">
                 <SqlEditor
+                  ref={editorRef}
+                  tabId={activeTab.id}
                   value={activeTab.sql}
                   onChange={(sql) => updateTab(activeTab.id, { sql, dirty: true })}
                   onRun={runSql}
@@ -114,7 +114,8 @@ export default function QueryEditorPage() {
             <ResizableHandle withHandle />
 
             <ResizablePanel defaultSize="50%" minSize="15%" className="min-h-0">
-              <ResultsPanel result={activeResult} />
+              {/* Keyed, so a search, sort or chart choice does not move to the result of another tab. */}
+              <ResultsPanel key={activeTab.id} result={activeResult} />
             </ResizablePanel>
           </ResizablePanelGroup>
         </ResizablePanel>

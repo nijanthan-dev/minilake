@@ -30,14 +30,17 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Request
 from fastapi import Query as QueryParam
+from pydantic import ValidationError
 
 from minilake.errors import DatabricksError
 from minilake.models.scim import (
     GROUP_SCHEMA,
     SERVICE_PRINCIPAL_SCHEMA,
     USER_SCHEMA,
+    ComplexValue,
     Group,
     ListResponse,
+    Name,
     PatchRequest,
     ServicePrincipal,
     User,
@@ -106,11 +109,12 @@ _ALWAYS_RETURNED = {"id", "schemas", "applicationId"}
 def _project(record: Dict[str, Any], attributes: Optional[str], excluded: Optional[str]) -> Dict[str, Any]:
     """Apply SCIM `attributes` / `excludedAttributes` to one resource."""
     if attributes:
-        wanted = {a.strip() for a in attributes.split(",") if a.strip()} | _ALWAYS_RETURNED
-        return {k: v for k, v in record.items() if k in wanted}
+        # A part such as `name.givenName` gives the whole attribute.
+        wanted = {a.strip().split(".")[0].lower() for a in attributes.split(",")}
+        return {k: v for k, v in record.items() if k.lower() in wanted or k in _ALWAYS_RETURNED}
     if excluded:
-        unwanted = {a.strip() for a in excluded.split(",") if a.strip()} - _ALWAYS_RETURNED
-        return {k: v for k, v in record.items() if k not in unwanted}
+        unwanted = {a.strip().lower() for a in excluded.split(",")}
+        return {k: v for k, v in record.items() if k.lower() not in unwanted or k in _ALWAYS_RETURNED}
     return record
 
 
@@ -141,7 +145,9 @@ def _unique_check(store: Directory, resource: str, value: Optional[str], exclude
     if not value:
         return
     for stored in store[resource].values():
-        if stored.get(unique_attr) == value and stored.get("id") != exclude_id:
+        other = stored.get(unique_attr) or ""
+        same = other.lower() == value.lower() if unique_attr == "userName" else other == value
+        if same and stored.get("id") != exclude_id:
             raise DatabricksError(
                 error_code="RESOURCE_ALREADY_EXISTS",
                 message=f"{label} with {_UNIQUE_LABELS[unique_attr]} {value} already exists.",
@@ -186,7 +192,21 @@ def _dump(model: Any, resource: str) -> Dict[str, Any]:
 
 
 # `userName eq "alice"`: the only SCIM filter shape the CLI and Terraform emit.
-_FILTER_RE = re.compile(r'^\s*(?P<attr>[A-Za-z_.]+)\s+(?P<op>eq|co|sw)\s+"?(?P<value>[^"]*)"?\s*$', re.I)
+# The value can be in double quotes, in single quotes or in none.
+_FILTER_RE = re.compile(
+    r"""^\s*(?P<attr>[A-Za-z_.]+)\s+(?P<op>eq|co|sw)\s+("(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>[^"'][^"]*))\s*$""",
+    re.I,
+)
+
+
+def _values_at(stored: Dict[str, Any], path: str) -> List[Any]:
+    """The values at a path such as `emails.value`, one for each entry of a list."""
+    values: List[Any] = [stored]
+    for part in path.lower().split("."):
+        found = [v for item in values if isinstance(item, dict) for k, v in item.items() if k.lower() == part]
+        values = [e for v in found for e in (v if isinstance(v, list) else [v])]
+    values = [v.get("value") if isinstance(v, dict) else v for v in values]
+    return [v for v in values if v is not None]
 
 
 def matches_filter(stored: Dict[str, Any], scim_filter: Optional[str]) -> bool:
@@ -201,16 +221,12 @@ def matches_filter(stored: Dict[str, Any], scim_filter: Optional[str]) -> bool:
             ),
             status_code=400,
         )
-    attr, op, value = match.group("attr"), match.group("op").lower(), match.group("value")
-    actual = stored.get(attr)
-    if actual is None:
-        return False
-    actual_str = str(actual)
-    if op == "eq":
-        return actual_str.lower() == value.lower()
-    if op == "co":
-        return value.lower() in actual_str.lower()
-    return actual_str.lower().startswith(value.lower())
+    op = match["op"].lower()
+    value = next(v for v in (match["double"], match["single"], match["bare"]) if v is not None).strip().lower()
+    for actual in (str(v).lower() for v in _values_at(stored, match["attr"])):
+        if actual == value or (op == "co" and value in actual) or (op == "sw" and actual.startswith(value)):
+            return True
+    return False
 
 
 def _list(
@@ -222,17 +238,19 @@ def _list(
     sort_by: Optional[str],
     attributes: Optional[str] = None,
     excluded: Optional[str] = None,
+    sort_order: Optional[str] = None,
 ) -> ListResponse:
     entries = [s for s in store[resource].values() if matches_filter(s, scim_filter)]
 
     if sort_by:
-        entries.sort(key=lambda s: str(s.get(sort_by, "")))
+        descending = (sort_order or "").lower() == "descending"
+        entries.sort(key=lambda s: str(s.get(sort_by, "")), reverse=descending)
 
     # SCIM's startIndex is 1-based, unlike every other paging scheme in this codebase.
     start = max(1, start_index or 1)
     page = entries[start - 1 :]
     if count is not None:
-        page = page[:count]
+        page = page[: max(0, count)]
 
     return ListResponse(
         totalResults=len(entries),
@@ -245,17 +263,24 @@ def _list(
 # ------------------------------------------------------------------------- PATCH
 
 
-# `members[value eq "123"]`: the path Terraform sends to drop one group member.
-_PATH_FILTER_RE = re.compile(r'^(?P<attr>\w+)\[\s*(?P<key>\w+)\s+eq\s+"?(?P<value>[^"\]]*)"?\s*\]$', re.I)
+# `displayName`, `name.givenName`, `members[value eq "123"]` (Terraform drops one group member
+# with it) or `emails[type eq "work"].value`.
+_PATH_RE = re.compile(
+    r'^(?P<attr>\w+)(\[\s*(?P<key>\w+)\s+eq\s+"?(?P<wanted>[^"\]]*)"?\s*\])?(\.(?P<part>\w+))?$',
+    re.I,
+)
 
 
-def _apply_patch(stored: Dict[str, Any], req: PatchRequest) -> Dict[str, Any]:
+def _wire_name(model: Any, name: str) -> Optional[str]:
+    """The name of an attribute as it is on the wire. The case of a SCIM name has no meaning."""
+    names = (field.alias or key for key, field in model.model_fields.items())
+    return next((n for n in names if n.lower() == name.lower()), None)
+
+
+def _apply_patch(stored: Dict[str, Any], req: PatchRequest, model: Any) -> Dict[str, Any]:
     """Build a PATCH result without mutating the stored resource.
 
-    Supports the operations clients actually send: `replace` on a named attribute or
-    on a whole object, and `add`/`remove` on a multi-valued attribute (group members,
-    entitlements, roles), including the `members[value eq "id"]` path form used to
-    remove a single member.
+    An operation has a path, or an object with a value for each path.
     """
     candidate = deepcopy(stored)
     operations = req.operations or []
@@ -268,7 +293,6 @@ def _apply_patch(stored: Dict[str, Any], req: PatchRequest) -> Dict[str, Any]:
 
     for operation in operations:
         op = (operation.op or "").lower()
-        path = operation.path
         value = operation.value
 
         if op not in {"add", "remove", "replace"}:
@@ -278,46 +302,106 @@ def _apply_patch(stored: Dict[str, Any], req: PatchRequest) -> Dict[str, Any]:
                 status_code=400,
             )
 
-        path_filter = _PATH_FILTER_RE.match(path) if path else None
-
-        if path_filter:
-            attr = path_filter.group("attr")
-            key, wanted = path_filter.group("key"), path_filter.group("value")
-            current = list(candidate.get(attr) or [])
-            if op == "remove":
-                candidate[attr] = [e for e in current if str(e.get(key)) != wanted]
-            else:
-                candidate[attr] = current + _as_list(value)
+        if operation.path is not None:
+            _patch_path(candidate, model, op, operation.path, value)
             continue
 
-        if path is None:
-            # A pathless replace carries a whole object of attributes to merge.
-            if not isinstance(value, dict):
-                raise DatabricksError(
-                    error_code="INVALID_PARAMETER_VALUE",
-                    message="A PATCH operation without a path must carry an object value",
-                    status_code=400,
-                )
-            if op == "remove":
-                for key in value:
-                    candidate.pop(key, None)
-            else:
-                candidate.update({key: _single_value(key, item) for key, item in value.items()})
-            continue
-
-        if op == "remove":
-            candidate.pop(path, None)
-        elif op == "add" and isinstance(candidate.get(path), list):
-            candidate[path] = list(candidate[path]) + _as_list(value)
-        else:
-            candidate[path] = _single_value(path, value)
+        if not isinstance(value, dict):
+            raise DatabricksError(
+                error_code="INVALID_PARAMETER_VALUE",
+                message="A PATCH operation without a path must carry an object value",
+                status_code=400,
+            )
+        for path, item in value.items():
+            _patch_path(candidate, model, op, path, item)
 
     return candidate
 
 
+def _patch_path(candidate: Dict[str, Any], model: Any, op: str, path: str, value: Any) -> None:
+    """Apply one operation to the attribute, the entries or the part that a path names."""
+    match = _PATH_RE.match(path)
+    attr = _wire_name(model, match["attr"]) if match else None
+    part = match["part"] if match else None
+    if part:
+        part = _wire_name(ComplexValue if match["key"] else Name, part)
+    # Only entries of a list have a filter, and only `name` has parts without one.
+    if (
+        attr is None
+        or (match["part"] and not part)
+        or (match["key"] and attr not in _MULTI_VALUED)
+        or (part and not match["key"] and attr != "name")
+    ):
+        raise _invalid_path(path)
+
+    if match["key"]:
+        key, wanted = match["key"].lower(), match["wanted"].lower()
+        current = _entries(candidate.get(attr))
+        found = [e for e in current if str(e.get(key)).lower() == wanted]
+        if not found and (op == "replace" or (op == "add" and part)):
+            raise _invalid_path(path)
+        if part:
+            for entry in found:
+                _set_or_remove(entry, op, part, value)
+        elif op == "add":
+            candidate[attr] = _with_new(current, value)
+        else:
+            kept = [e for e in current if e not in found]
+            candidate[attr] = kept if op == "remove" else _with_new(kept, value)
+    elif part:
+        whole = candidate.get(attr) if isinstance(candidate.get(attr), dict) else {}
+        _set_or_remove(whole, op, part, value)
+        candidate[attr] = whole or None
+    elif op == "add" and attr in _MULTI_VALUED:
+        candidate[attr] = _with_new(_entries(candidate.get(attr)), value)
+    elif op == "remove":
+        candidate.pop(attr, None)
+    else:
+        candidate[attr] = _entries(value) if attr in _MULTI_VALUED else _single_value(attr, value)
+
+
+def _invalid_path(path: str) -> DatabricksError:
+    return DatabricksError(
+        error_code="INVALID_PARAMETER_VALUE",
+        message=f"The PATCH path {path!r} is not supported, or it names nothing in this resource",
+        status_code=400,
+    )
+
+
+def _set_or_remove(target: Dict[str, Any], op: str, key: str, value: Any) -> None:
+    if op == "remove":
+        target.pop(key, None)
+    else:
+        target[key] = value
+
+
+def _with_new(current: List[Dict[str, Any]], value: Any) -> List[Dict[str, Any]]:
+    """The entries with the new ones at the end. One that is there already is not repeated."""
+    result = list(current)
+    for entry in _entries(value):
+        if entry not in result and entry.get("value") not in [e.get("value") for e in result if e.get("value")]:
+            result.append(entry)
+    return result
+
+
 def _patch_resource(store: Directory, resource: str, resource_id: str, req: PatchRequest) -> Dict[str, Any]:
     """Commit a PATCH result only after all operations and uniqueness checks pass."""
-    return put_principal(store, resource, resource_id, _apply_patch(get_principal(store, resource, resource_id), req))
+    model, _schema, _unique, _label = _config(resource)
+    record = _apply_patch(get_principal(store, resource, resource_id), req, model)
+    return put_principal(store, resource, resource_id, validated(model, record))
+
+
+def validated(model: Any, record: Dict[str, Any]) -> Any:
+    """The record as an instance of its model, or a 400 that names the wrong fields."""
+    try:
+        return model.model_validate(record)
+    except ValidationError as error:
+        wrong = {str(e["loc"][0]) for e in error.errors()}
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE",
+            message=f"These fields are required, or have a wrong value: {', '.join(sorted(wrong))}.",
+            status_code=400,
+        ) from None
 
 
 def _single_value(attr: str, value: Any) -> Any:
@@ -342,10 +426,11 @@ def _single_value(attr: str, value: Any) -> Any:
     return value
 
 
-def _as_list(value: Any) -> List[Any]:
+def _entries(value: Any) -> List[Dict[str, Any]]:
+    """The entries of a multi-valued attribute. Clients also send one entry, or only its value."""
     if value is None:
         return []
-    return value if isinstance(value, list) else [value]
+    return [e if isinstance(e, dict) else {"value": e} for e in (value if isinstance(value, list) else [value])]
 
 
 # ------------------------------------------------------------------------ routes
@@ -375,12 +460,13 @@ def _add_routes(router: APIRouter, resource: str, model: Any, directory: Callabl
         startIndex: Optional[int] = QueryParam(None),
         count: Optional[int] = QueryParam(None),
         sortBy: Optional[str] = QueryParam(None),
+        sortOrder: Optional[str] = QueryParam(None),
         attributes: Optional[str] = QueryParam(None),
         excludedAttributes: Optional[str] = QueryParam(None),
     ) -> Dict[str, Any]:
         """List, honouring SCIM filtering and attribute projection."""
         return _list(
-            directory(request), resource, filter, startIndex, count, sortBy, attributes, excludedAttributes
+            directory(request), resource, filter, startIndex, count, sortBy, attributes, excludedAttributes, sortOrder
         ).model_dump(by_alias=True)
 
     async def get(
@@ -424,6 +510,11 @@ def create_principal(store: Directory, resource: str, model: Any) -> Dict[str, A
         # omitted we mint one, because everything downstream addresses a service
         # principal by it.
         payload.setdefault("applicationId", str(uuid.uuid4()))
+    unique_attr = _config(resource)[2]
+    if not payload.get(unique_attr):
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE", message=f"{unique_attr} is required", status_code=400
+        )
     return _store(store, resource, payload)
 
 
@@ -432,8 +523,9 @@ def _store(store: Directory, resource: str, payload: Dict[str, Any]) -> Dict[str
     _unique_check(store, resource, payload.get(unique_attr))
 
     # A number, as on Databricks. The Terraform provider reads the ID of a principal as an
-    # integer, for example in databricks_mws_permission_assignment.
-    resource_id = payload.get("id") or numeric_id()
+    # integer, for example in databricks_mws_permission_assignment. An ID from the client has no
+    # effect, or it could take the place of another principal.
+    resource_id = numeric_id()
     payload["id"] = resource_id
     store[resource][resource_id] = payload
 
@@ -441,27 +533,36 @@ def _store(store: Directory, resource: str, payload: Dict[str, Any]) -> Dict[str
     return payload
 
 
-def put_principal(store: Directory, resource: str, resource_id: str, record: Dict[str, Any]) -> Dict[str, Any]:
+def put_principal(store: Directory, resource: str, resource_id: str, model: Any) -> Dict[str, Any]:
     """Store the new form of a principal that exists, after the uniqueness check."""
     _model, _schema, unique_attr, _label = _config(resource)
+    stored_name = get_principal(store, resource, resource_id).get(unique_attr)
+    record = _dump(model, resource) | {"id": resource_id}
     _unique_check(store, resource, record.get(unique_attr), exclude_id=resource_id)
-    record = _prune_empty(record) | {"id": resource_id}
+    # Only a group can get another name. The real API ignores a new userName too.
+    if stored_name and (resource != "Groups" or not record.get(unique_attr)):
+        record[unique_attr] = stored_name
     store[resource][resource_id] = record
     logger.info(f"Updated {resource[:-1]}: {resource_id}")
     return record
 
 
 def _replace(store: Directory, resource: str, resource_id: str, model: Any) -> Dict[str, Any]:
-    get_principal(store, resource, resource_id)
-    return put_principal(store, resource, resource_id, _dump(model, resource))
+    return put_principal(store, resource, resource_id, model)
 
 
 def delete_principal(store: Directory, resource: str, resource_id: str) -> dict:
     get_principal(store, resource, resource_id)
+    if resource_id == identity.USER_ID:
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE", message="The current user cannot be deleted", status_code=400
+        )
     del store[resource][resource_id]
     for group in store["Groups"].values():
-        if any(member.get("value") == resource_id for member in group.get("members") or []):
-            group["members"] = [m for m in group["members"] if m.get("value") != resource_id]
+        # A snapshot of an earlier version can have members that are not a list of objects.
+        members = _entries(group.get("members"))
+        if any(member.get("value") == resource_id for member in members):
+            group["members"] = [m for m in members if m.get("value") != resource_id]
     logger.info(f"Deleted {resource[:-1]}: {resource_id}")
     return {}
 
@@ -480,6 +581,9 @@ def restore_state(data: Dict[str, Any]) -> None:
     """Restore state from snapshot."""
     global _state
     _state.update(data)
+    if identity.USER_ID not in _state["Users"]:
+        # An earlier version could delete the current user.
+        _seed_current_user()
 
 
 async def reset() -> None:

@@ -26,6 +26,14 @@ export function quoteIdentifier(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
 
+/** Split `cat."my schema".` before the cursor into its names, or null when no dot ends it. */
+export function dottedPrefix(text: string): string[] | null {
+  const dotted = /((?:\w+|"(?:[^"]|"")+")(?:\.(?:\w+|"(?:[^"]|"")+"))*)\.$/.exec(text);
+  if (!dotted) return null;
+  const parts = dotted[1].match(/\w+|"(?:[^"]|"")+"/g) ?? [];
+  return parts.map((part) => (part.startsWith('"') ? part.slice(1, -1).replace(/""/g, '"') : part));
+}
+
 /** Build a dotted, individually quoted reference: `cat."my schema".tbl`. */
 export function qualifiedName(...parts: (string | null | undefined)[]): string {
   return parts.filter((p): p is string => Boolean(p)).map(quoteIdentifier).join(".");
@@ -41,19 +49,28 @@ export function previewStatement(catalog: string, schema: string, table: string,
   return `SELECT * FROM ${tableRef(catalog, schema, table)} LIMIT ${limit};`;
 }
 
+const STRING_OR_COMMENT = /'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|\/\*[\s\S]*?\*\//g;
+
 /**
- * Wrap a statement in a row cap, the way Athena's and Databricks' "auto limit"
- * toggles do.
- *
- * Only applied to a single SELECT that has no LIMIT of its own: wrapping a DDL
- * or DML statement would change what it does, and overriding an explicit LIMIT
- * would contradict what the user typed.
+ * Whether a statement ends with a LIMIT of its own. The auto limit then stays off,
+ * because it would contradict what the user typed.
  */
-export function applyAutoLimit(statement: string, limit: number): string {
-  const trimmed = statement.trim().replace(/;\s*$/, "");
-  if (!trimmed) return statement;
-  if (trimmed.includes(";")) return statement; // multiple statements: leave alone
-  if (!/^\s*(select|with)\b/i.test(trimmed)) return statement;
-  if (/\blimit\s+\d+\s*$/i.test(trimmed)) return statement;
-  return `SELECT * FROM (\n${trimmed}\n) AS _minilake_auto_limit LIMIT ${limit}`;
+export function hasOwnLimit(statement: string): boolean {
+  const sql = statement.replace(STRING_OR_COMMENT, (token) => (/^['"]/.test(token) ? token : " "));
+  return /\blimit\s+\d+(?:\s+offset\s+\d+)?\s*;?\s*$/i.test(sql);
+}
+
+const LEADING_COMMENTS = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/;
+
+/**
+ * Whether a statement can run a second time without a change to the data.
+ *
+ * "Download all rows" runs the statement again, so the check is strict: a single query
+ * that does not contain the name of a write, also not inside a string. `nextval` counts as
+ * a write, because it moves the sequence.
+ */
+export function isRepeatableQuery(statement: string): boolean {
+  const sql = statement.replace(LEADING_COMMENTS, "").replace(/;\s*$/, "");
+  if (sql.includes(";")) return false;
+  return /^(select|with|from|values|show|describe)\b/i.test(sql) && !/\b(insert|update|delete|merge|nextval)\b/i.test(sql);
 }

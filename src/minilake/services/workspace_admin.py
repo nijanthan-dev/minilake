@@ -18,15 +18,17 @@ Two places where the shape matters more than it looks:
   in writing it somewhere;
 - `list` for global init scripts omits the script body, and for notification
   destinations omits `config`, because both can carry secrets. Returning the full
-  object from `list` would be the easy thing and the wrong one.
+  object from `list` would be the easy thing and the wrong one. The other answers for a
+  notification destination say only that a secret is set, as `url_set` does for `url`.
 """
 
 import base64
 import binascii
+import ipaddress
 import logging
 import time
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter
 from fastapi import Query as QueryParam
@@ -53,6 +55,7 @@ from minilake.models.workspace_admin import (
     NotificationDestination,
     NotificationDestinationRequest,
     RemoveInstanceProfileRequest,
+    ReplaceIpAccessListRequest,
     UpdateCredentialRequest,
     UpdateGlobalInitScriptRequest,
     UpdateIpAccessListRequest,
@@ -142,7 +145,7 @@ async def update_credential(credential_id: int, req: UpdateCredentialRequest) ->
     record = _state["credentials"].get(credential_id)
     if record is None:
         raise _not_found("Git credential", str(credential_id))
-    record.update(req.model_dump(exclude_none=True))
+    record.update({**req.model_dump(exclude_none=True), "credential_id": credential_id})
     return {}
 
 
@@ -173,6 +176,19 @@ def _validate_list_type(list_type: Optional[str]) -> Optional[str]:
     return value
 
 
+def check_ip_addresses(addresses: Optional[List[str]]) -> List[str]:
+    for address in addresses or []:
+        try:
+            ipaddress.ip_network(address, strict=False)
+        except ValueError:
+            raise DatabricksError(
+                error_code="INVALID_PARAMETER_VALUE",
+                message=f"{address!r} is not an IP address or a CIDR range",
+                status_code=400,
+            ) from None
+    return addresses or []
+
+
 def _ip_list_info(record: Dict[str, Any]) -> IpAccessListInfo:
     addresses = record.get("ip_addresses") or []
     return IpAccessListInfo(**{**record, "address_count": len(addresses)})
@@ -187,7 +203,7 @@ async def create_ip_access_list(req: CreateIpAccessListRequest) -> IpAccessListR
         "list_id": list_id,
         "label": req.label,
         "list_type": _validate_list_type(req.list_type),
-        "ip_addresses": req.ip_addresses or [],
+        "ip_addresses": check_ip_addresses(req.ip_addresses),
         "enabled": True,
         "created_at": now,
         "updated_at": now,
@@ -213,7 +229,7 @@ async def get_ip_access_list(list_id: str) -> IpAccessListResponse:
 
 
 @router.put("/ip-access-lists/{list_id}")
-async def replace_ip_access_list(list_id: str, req: UpdateIpAccessListRequest) -> dict:
+async def replace_ip_access_list(list_id: str, req: ReplaceIpAccessListRequest) -> dict:
     """Replace an IP access list."""
     record = _state["ip_access_lists"].get(list_id)
     if record is None:
@@ -222,8 +238,8 @@ async def replace_ip_access_list(list_id: str, req: UpdateIpAccessListRequest) -
         {
             "label": req.label,
             "list_type": _validate_list_type(req.list_type),
-            "ip_addresses": req.ip_addresses or [],
-            "enabled": req.enabled if req.enabled is not None else True,
+            "ip_addresses": check_ip_addresses(req.ip_addresses),
+            "enabled": req.enabled,
             "updated_at": _now_ms(),
         }
     )
@@ -239,6 +255,7 @@ async def update_ip_access_list(list_id: str, req: UpdateIpAccessListRequest) ->
     updates = req.model_dump(exclude_none=True)
     if "list_type" in updates:
         updates["list_type"] = _validate_list_type(updates["list_type"])
+    check_ip_addresses(req.ip_addresses)
     record.update({**updates, "updated_at": _now_ms()})
     return {}
 
@@ -270,6 +287,23 @@ def _validate_script(script: Optional[str]) -> None:
         )
 
 
+def _place_script(record: Dict[str, Any], position: Optional[int]) -> None:
+    """Give a script its position, at most the last one. The scripts from there on move by one."""
+    others = [r for r in _state["init_scripts"].values() if r is not record]
+    current = record.get("position")
+    if current is not None:
+        if position in (None, current):
+            return
+        for other in others:
+            other["position"] -= other["position"] > current
+    last = max((r["position"] for r in others), default=-1) + 1
+    position = last if position is None else min(position, last)
+    if any(r["position"] == position for r in others):
+        for other in others:
+            other["position"] += other["position"] >= position
+    record["position"] = position
+
+
 @router.post("/global-init-scripts", response_model=CreateGlobalInitScriptResponse)
 async def create_init_script(
     req: CreateGlobalInitScriptRequest,
@@ -280,17 +314,18 @@ async def create_init_script(
 
     script_id = uuid.uuid4().hex[:32].upper()
     now = _now_ms()
-    _state["init_scripts"][script_id] = {
+    record = {
         "script_id": script_id,
         "name": req.name,
         "script": req.script,
-        "position": req.position if req.position is not None else len(_state["init_scripts"]),
         "enabled": req.enabled if req.enabled is not None else False,
         "created_at": now,
         "created_by": "minilake-user",
         "updated_at": now,
         "updated_by": "minilake-user",
     }
+    _place_script(record, req.position)
+    _state["init_scripts"][script_id] = record
     logger.info(f"Created global init script {script_id} ({req.name})")
     return CreateGlobalInitScriptResponse(script_id=script_id)
 
@@ -326,7 +361,8 @@ async def update_init_script(script_id: str, req: UpdateGlobalInitScriptRequest)
     if record is None:
         raise _not_found("Global init script", script_id)
     _validate_script(req.script)
-    record.update({**req.model_dump(exclude_none=True), "updated_at": _now_ms()})
+    _place_script(record, req.position)
+    record.update({**req.model_dump(exclude_none=True, exclude={"position"}), "updated_at": _now_ms()})
     return {}
 
 
@@ -350,11 +386,41 @@ def _destination_type(config: Optional[Dict[str, Any]]) -> Optional[str]:
         ("slack", "SLACK"),
         ("pagerduty", "PAGERDUTY"),
         ("microsoft_teams", "MICROSOFT_TEAMS"),
-        ("generic_webhook", "GENERIC_WEBHOOK"),
+        ("generic_webhook", "WEBHOOK"),
     ):
         if (config or {}).get(key) is not None:
             return kind
     return None
+
+
+# The fields that the real API never gives back. It says only whether each one is set.
+_WRITE_ONLY = {
+    "app_id",
+    "auth_secret",
+    "channel_id",
+    "channel_url",
+    "integration_key",
+    "oauth_client_id",
+    "oauth_client_secret",
+    "oauth_token",
+    "oauth_token_url",
+    "password",
+    "personal_access_token",
+    "team_id",
+    "tenant_id",
+    "url",
+    "username",
+}
+
+
+def _destination_view(record: Dict[str, Any]) -> NotificationDestination:
+    config = {
+        kind: {f"{k}_set" if k in _WRITE_ONLY else k: bool(v) if k in _WRITE_ONLY else v for k, v in block.items()}
+        if isinstance(block, dict)
+        else block
+        for kind, block in (record.get("config") or {}).items()
+    }
+    return NotificationDestination(**{**record, "config": config or None})
 
 
 @router.post("/notification-destinations", response_model=NotificationDestination)
@@ -371,7 +437,7 @@ async def create_notification_destination(
     }
     _state["notification_destinations"][destination_id] = record
     logger.info(f"Created notification destination {destination_id} ({req.display_name})")
-    return NotificationDestination(**record)
+    return _destination_view(record)
 
 
 @router.get("/notification-destinations", response_model=ListNotificationDestinationsResponse)
@@ -395,7 +461,7 @@ async def get_notification_destination(destination_id: str) -> NotificationDesti
     record = _state["notification_destinations"].get(destination_id)
     if record is None:
         raise _not_found("Notification destination", destination_id)
-    return NotificationDestination(**record)
+    return _destination_view(record)
 
 
 @router.patch("/notification-destinations/{destination_id}", response_model=NotificationDestination)
@@ -409,7 +475,7 @@ async def update_notification_destination(
     record.update(req.model_dump(exclude_none=True))
     if req.config is not None:
         record["destination_type"] = _destination_type(req.config)
-    return NotificationDestination(**record)
+    return _destination_view(record)
 
 
 @router.delete("/notification-destinations/{destination_id}")

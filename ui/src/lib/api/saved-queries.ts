@@ -1,4 +1,4 @@
-import { apiFetch } from "./client";
+import { apiFetch, MinilakeApiError } from "./client";
 import type { SavedQuery } from "./types";
 
 const SQL = "/api/2.0/sql";
@@ -54,6 +54,18 @@ export function updateSavedQuery(id: string, query: SavedQueryInput): Promise<Sa
     method: "PATCH",
     body: { query, update_mask: updateMask, auto_resolve_display_name: true },
   });
+}
+
+/** Save a query. If somebody deleted the saved one, create it again, so no text is lost. */
+export async function saveQuery(id: string | null | undefined, query: SavedQueryInput): Promise<SavedQuery> {
+  if (id) {
+    try {
+      return await updateSavedQuery(id, query);
+    } catch (error) {
+      if (!(error instanceof MinilakeApiError && error.status === 404)) throw error;
+    }
+  }
+  return createSavedQuery(query);
 }
 
 export function deleteSavedQuery(id: string): Promise<unknown> {

@@ -50,6 +50,11 @@ describe("generateCreateTable", () => {
     expect(ddl).toContain('"select"');
   });
 
+  it("escapes single quotes in the location", () => {
+    const ddl = generateCreateTable({ ...base, table_type: "EXTERNAL", storage_location: "/data/it's" });
+    expect(ddl).toContain("LOCATION '/data/it''s'");
+  });
+
   it("escapes single quotes in comments", () => {
     const ddl = generateCreateTable({ ...base, comment: "it's fine" });
     expect(ddl).toContain("COMMENT 'it''s fine'");

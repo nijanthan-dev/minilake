@@ -65,7 +65,6 @@ export default function CatalogPage() {
               <CatalogTree
                 onSelectTable={setSelected}
                 onPreviewTable={preview}
-                onInsertTable={setSelected}
                 onGenerateDdl={setDdlTable}
                 onCreate={setCreateTarget}
                 onDrop={drop}

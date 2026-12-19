@@ -28,6 +28,7 @@ import httpx
 from fastapi import APIRouter, Request, WebSocket
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
+from starlette.types import Scope
 from starlette.websockets import WebSocketDisconnect
 
 from minilake.config import settings
@@ -231,6 +232,15 @@ async def stop() -> None:
     _base_url = None
 
 
+def _raw_path(scope: Scope, path: str) -> str:
+    """The request path after the proxy prefix, with its percent-encoding unchanged.
+
+    In the decoded `path`, the `?` or `#` of a file name looks like the end of the path.
+    """
+    prefix = scope["path"][: len(scope["path"]) - len(path)]
+    return scope["raw_path"].split(b"/", prefix.count("/"))[-1].decode("latin-1")
+
+
 def _forwarded_headers(request: Request) -> dict[str, str]:
     headers = {k: v for k, v in request.headers.items() if k.lower() not in _HOP_BY_HOP}
     # Jupyter builds absolute redirects from these; without them it sends the browser
@@ -298,7 +308,9 @@ async def proxy_websocket(websocket: WebSocket, path: str) -> None:
     import websockets
 
     query = websocket.url.query
-    target = f"{_base_url.replace('http://', 'ws://', 1)}/{path}" + (f"?{query}" if query else "")
+    target = f"{_base_url.replace('http://', 'ws://', 1)}/{_raw_path(websocket.scope, path)}" + (
+        f"?{query}" if query else ""
+    )
 
     await websocket.accept()
 
@@ -356,11 +368,11 @@ async def proxy_http(request: Request, path: str) -> Response:
     if not is_running() or _client is None or _base_url is None:
         return _unavailable()
 
-    url = f"{_base_url}/{path}"
+    query = request.url.query
+    url = f"{_base_url}/{_raw_path(request.scope, path)}" + (f"?{query}" if query else "")
     upstream = _client.build_request(
         request.method,
         url,
-        params=dict(request.query_params),
         headers=_forwarded_headers(request),
         content=request.stream(),
     )
@@ -371,15 +383,13 @@ async def proxy_http(request: Request, path: str) -> Response:
         logger.warning(f"Notebook proxy error for {path}: {e}")
         return _unavailable()
 
-    headers = {
-        k: v
-        for k, v in response.headers.items()
-        if k.lower() not in _HOP_BY_HOP and k.lower() not in ("content-length", "content-encoding")
-    }
-
-    return StreamingResponse(
+    proxied = StreamingResponse(
         response.aiter_raw(),
         status_code=response.status_code,
-        headers=headers,
         background=BackgroundTask(response.aclose),
     )
+    # One by one: a dict would join several Set-Cookie headers into one broken cookie.
+    for k, v in response.headers.multi_items():
+        if k.lower() not in _HOP_BY_HOP and k.lower() not in ("content-length", "content-encoding"):
+            proxied.headers.append(k, v)
+    return proxied

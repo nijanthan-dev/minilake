@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from minilake import persistence
 from minilake.config import settings
 
 logger = logging.getLogger(__name__)
@@ -64,11 +65,10 @@ async def ready() -> ReadyResponse:
 
 # Data directories under data_dir that `full=True` wipes.
 #
-# `catalogs`, `volumes`, `warehouses` and `scratch` are the ones that make `full`
-# mean anything: no service `reset()` touches them, so a plain reset clears the
-# registries and leaves those bytes behind. `workspace` and `dbfs` are listed too
-# even though workspace.reset()/dbfs.reset() already clear them: those only run for
-# services that are enabled, and MINILAKE_SERVICES can switch them off.
+# `volumes`, `warehouses` and `scratch` are the ones that make `full` mean anything: no
+# service `reset()` touches them, so a plain reset clears the registries and leaves those
+# bytes behind. The service resets already clear `catalogs`, `workspace` and `dbfs`, but
+# they only run for services that are enabled, and MINILAKE_SERVICES can switch them off.
 #
 # Deliberately excluded: `certs` (TLS material, configuration rather than state) and
 # `.ivy2-cache` (a Spark jar cache that costs a network round trip to rebuild and
@@ -103,9 +103,9 @@ async def reset_state(full: bool = False) -> dict[str, str]:
 
     Args:
         full: If True, also delete the data directories on disk. Without it a
-            per-catalog DuckDB database, a volume's directory and a warehouse's
-            database file all survive the reset, because nothing else deletes
-            them, so recreating a volume by the same name still collides. That
+            volume's directory and a warehouse's database file survive the reset,
+            because nothing else deletes them, so recreating a volume by the same
+            name still collides. That
             is what test isolation wants and what a "start over" does not.
     """
     try:
@@ -121,6 +121,7 @@ async def reset_state(full: bool = False) -> dict[str, str]:
                 logger.info(f"Reset service: {service_name}")
             except Exception as e:
                 logger.warning(f"Failed to reset {service_name}: {e}")
+        persistence.drop_kept_modules(None if full else _state_functions)
 
         # Reset warehouse connections and, for a full reset, remove the shared
         # Unity Catalog database after service reset hooks have detached catalogs.

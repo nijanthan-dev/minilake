@@ -29,6 +29,20 @@ async def test_files_api_round_trip(mcp):
     assert message
 
 
+@pytest.mark.parametrize("name", ["report#2.csv", "report?.csv", "report%25.csv", "r\u00e9sum\u00e9 1.csv"])
+async def test_files_api_uses_the_exact_path(mcp, name):
+    """A special character in a path must not cut the URL and reach another file."""
+    await mcp.call("upload_file", {"file_path": "exact/report", "content": "keep"})
+    await mcp.call("upload_file", {"file_path": f"exact/{name}", "content": "new"})
+
+    listing = await mcp.call("list_directory", {"directory_path": "exact"})
+    assert name in [entry["name"] for entry in listing["contents"]]
+    assert (await mcp.call("download_file", {"file_path": f"/exact/{name}"}))["content"] == "new"
+
+    await mcp.call("delete_file", {"file_path": f"exact/{name}"})
+    assert (await mcp.call("download_file", {"file_path": "exact/report"}))["content"] == "keep"
+
+
 async def test_dbfs_round_trip(mcp):
     """DBFS put/read round-trips, with base64 handled by the tool."""
     await mcp.call("dbfs_put", {"path": "/tmp/x.txt", "content": "payload"})
@@ -71,3 +85,20 @@ async def test_admin_tools(mcp):
     await mcp.call("reset_state", {})
     catalogs = await mcp.call("list_catalogs", {})
     assert not any(c["name"] == "wiped" for c in catalogs["catalogs"])
+
+
+async def test_reset_state_deletes_tables_and_files(mcp):
+    """The tool description says what a reset deletes."""
+    await mcp.call(
+        "seed_table",
+        {"full_name": "resetcat.s.t", "columns": [{"name": "a", "type_text": "INT"}], "rows": [[1]]},
+    )
+    await mcp.call("put_workspace_file", {"path": "/Shared/reset.py", "content": "x"})
+    await mcp.call("upload_file", {"file_path": "reset/a.txt", "content": "x"})
+
+    await mcp.call("reset_state", {})
+
+    await mcp.call("setup_fixture", {"catalog": "resetcat", "schema": "s"})
+    await mcp.call_expecting_error("run_sql", {"statement": "SELECT * FROM resetcat.s.t"})
+    await mcp.call_expecting_error("get_workspace_file", {"path": "/Shared/reset.py"})
+    await mcp.call_expecting_error("download_file", {"file_path": "reset/a.txt"})

@@ -1,13 +1,16 @@
 """Unity Catalog API endpoints."""
 
 import logging
+import re
 import shutil
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+from urllib.parse import unquote
 
 from fastapi import APIRouter, Query, Request
+from pydantic import ValidationError
 
 from minilake.app import get_duckdb_pool
 from minilake.config import ensure_writable_dir, settings
@@ -72,6 +75,9 @@ METASTORE_ID = "00000000-0000-0000-0000-0000000000m1"
 METASTORE_NAME = "minilake-metastore"
 WORKSPACE_ID = 1234567890123456
 DEFAULT_CATALOG_NAME = "main"
+
+# DuckDB uses these names for databases and schemas of its own.
+_RESERVED_CATALOG_NAMES = {"main", "system", "temp", "unity_catalog"}
 
 
 def _metastore_info() -> MetastoreInfo:
@@ -147,16 +153,73 @@ def _split_three_part(full_name: str, kind: str) -> tuple[str, str, str]:
     """Split `catalog.schema.name`, rejecting anything that is not exactly three parts.
 
     Note the strict split: `full_name.split(".", 2)` would accept `a.b.c.d` and hand back
-    a name of `c.d`.
+    a name of `c.d`. An empty part would address the parent: `a.b.` is the folder of the
+    whole schema when the name becomes a path.
     """
     parts = full_name.split(".")
-    if len(parts) != 3:
+    if len(parts) != 3 or not all(parts):
         raise DatabricksError(
             error_code="INVALID_REQUEST",
             message=f"{kind.capitalize()} name must be in format: catalog.schema.{kind}",
             status_code=400,
         )
     return parts[0], parts[1], parts[2]
+
+
+def _stored_name(registry: str, full_name: str) -> str:
+    """The spelling of the first create. Names ignore case, as in Unity Catalog and DuckDB.
+
+    An unknown name keeps its last part, below the stored spelling of its parents.
+    """
+    names = _state[registry]
+    if full_name in names:
+        return full_name
+    wanted = full_name.lower()
+    if stored := next((name for name in names if name.lower() == wanted), None):
+        return stored
+    parent, _, name = full_name.rpartition(".")
+    if not parent:
+        return full_name
+    return f"{_stored_name('schemas' if '.' in parent else 'catalogs', parent)}.{name}"
+
+
+def _stored_schema(catalog_name: str, schema_name: str) -> tuple[str, str]:
+    """The stored spelling of a catalog name and a schema name."""
+    catalog, _, schema = _stored_name("schemas", f"{catalog_name}.{schema_name}").partition(".")
+    return catalog, schema
+
+
+def _reject_rename(kind: str, name: str, new_name: Optional[str]) -> None:
+    if new_name is not None and new_name.lower() != name.lower():
+        raise DatabricksError(
+            error_code="NOT_IMPLEMENTED",
+            message=f"Cannot rename {kind} '{name}' to '{new_name}': rename is not implemented in minilake",
+            status_code=501,
+        )
+
+
+def _delete_grants(full_name: str, securable_type: str) -> None:
+    """A later object with the same name must not get the grants of this one."""
+    from minilake.services import grants
+
+    grants.delete_grants_for_parent(full_name, securable_type)
+
+
+def _create_storage_dir(storage_location: str) -> None:
+    """Create the folder of an EXTERNAL table, unless it is in a remote store."""
+    path = storage_location
+    if scheme := re.match(r"([A-Za-z][A-Za-z0-9+.-]+):/", storage_location):
+        if scheme[1].lower() != "file":
+            return
+        path = "/" + unquote(storage_location[len(scheme[0]) :]).lstrip("/")
+    try:
+        ensure_writable_dir(Path(path))
+    except (OSError, ValueError) as e:
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE",
+            message=f"Cannot create storage_location '{storage_location}': {getattr(e, 'strerror', None) or e}",
+            status_code=400,
+        ) from e
 
 
 def _directory_has_children(path: Path) -> bool:
@@ -167,12 +230,16 @@ def _directory_has_children(path: Path) -> bool:
         return False
 
 
+def _has_registered_objects(prefix: str) -> bool:
+    # DuckDB reports the native tables itself, and their records can be stale.
+    if any(name.startswith(prefix) and t["table_type"] == "EXTERNAL" for name, t in _state["tables"].items()):
+        return True
+    return any(name.startswith(prefix) for key in ("external_tables", "volumes", "functions") for name in _state[key])
+
+
 def _schema_has_registered_children(catalog_name: str, schema_name: str) -> bool:
-    full_name = f"{catalog_name}.{schema_name}"
-    prefix = f"{full_name}."
-    for registry in ("tables", "external_tables", "volumes", "functions"):
-        if any(name.startswith(prefix) for name in _state[registry]):
-            return True
+    if _has_registered_objects(f"{catalog_name}.{schema_name}."):
+        return True
 
     # Volumes are directories, so they can outlive the in-memory registry (for example,
     # after restarting without snapshot persistence). An empty volume directory still
@@ -186,9 +253,8 @@ def _catalog_has_registered_children(catalog_name: str) -> bool:
     # must not make an otherwise empty catalog undeletable.
     if any(name.startswith(prefix) and name != f"{catalog_name}.default" for name in _state["schemas"]):
         return True
-    for registry in ("tables", "external_tables", "volumes", "functions"):
-        if any(name.startswith(prefix) for name in _state[registry]):
-            return True
+    if _has_registered_objects(prefix):
+        return True
 
     # Count volume directories, including volumes whose registry entry was lost. Empty
     # schema directories left after volume deletion do not prevent catalog deletion.
@@ -207,16 +273,16 @@ def _duckdb_schema_has_children(conn, catalog_name: str, schema_name: str) -> bo
     row = conn.execute(
         """
         SELECT 1 FROM information_schema.tables
-        WHERE table_catalog = ? AND table_schema = ?
+        WHERE table_catalog = ? AND lower(table_schema) = lower(?)
         UNION ALL
         SELECT 1 FROM duckdb_sequences()
-        WHERE database_name = ? AND schema_name = ?
+        WHERE database_name = ? AND lower(schema_name) = lower(?)
         UNION ALL
         SELECT 1 FROM duckdb_functions()
-        WHERE database_name = ? AND schema_name = ?
+        WHERE database_name = ? AND lower(schema_name) = lower(?)
         UNION ALL
         SELECT 1 FROM duckdb_types()
-        WHERE database_name = ? AND schema_name = ? AND NOT internal
+        WHERE database_name = ? AND lower(schema_name) = lower(?) AND NOT internal
         LIMIT 1
         """,
         [catalog_name, schema_name] * 4,
@@ -259,25 +325,64 @@ def _inspection_error(kind: str, name: str, error: Exception) -> DatabricksError
     )
 
 
-async def _managed_table_exists(catalog_name: str, schema_name: str, table_name: str) -> bool:
-    """Whether a native DuckDB table exists, regardless of what UC knows about it."""
+async def _native_tables(catalog_name: str, schema_name: str) -> Dict[str, tuple[str, str]]:
+    """Name and type of each native DuckDB table and view, by lower-case name.
+
+    Raises when DuckDB cannot answer: no answer does not mean that the tables are gone.
+    """
     pool = get_duckdb_pool()
     if not pool:
-        return False
+        return {}
+    if catalog_name in _state["catalogs"]:
+        # A restored catalog that is not attached must not look empty.
+        await pool.attach_catalog(catalog_name)
+    conn = await pool.get_uc_connection()
+    async with await pool.get_uc_lock():
+        rows = conn.execute(
+            """
+            SELECT table_name, table_type FROM information_schema.tables
+            WHERE table_catalog = ? AND lower(table_schema) = lower(?)
+            """,
+            [catalog_name, schema_name],
+        ).fetchall()
+    return {name.lower(): (name, table_type) for name, table_type in rows}
+
+
+async def _native_table(full_name: str) -> Optional[tuple[str, str]]:
+    """Name and type of a native DuckDB table or view, regardless of what UC knows about it."""
+    catalog_name, schema_name, table_name = _split_three_part(full_name, "table")
     try:
-        conn = await pool.get_uc_connection()
-        async with await pool.get_uc_lock():
-            rows = conn.execute(
-                """
-                SELECT 1 FROM information_schema.tables
-                WHERE table_catalog = ? AND table_schema = ? AND table_name = ?
-                """,
-                [catalog_name, schema_name, table_name],
-            ).fetchall()
-        return bool(rows)
+        return (await _native_tables(catalog_name, schema_name)).get(table_name.lower())
     except Exception as e:
-        logger.warning(f"Failed to check table existence for {catalog_name}.{schema_name}.{table_name}: {e}")
-        return False
+        raise DatabricksError(
+            error_code="INVALID_STATE",
+            message=f"Could not check if table '{full_name}' exists: {e}",
+            status_code=500,
+        ) from e
+
+
+def _forget_table(full_name: str) -> None:
+    _state["tables"].pop(full_name, None)
+    _state["external_tables"].pop(full_name, None)
+    _delete_grants(full_name, "TABLE")
+
+
+async def _table_record(full_name: str) -> Optional[dict]:
+    """The record of a table, or None. `full_name` has the stored spelling.
+
+    DuckDB decides if a native table exists, because raw SQL can create and drop it. A
+    table that UC never saw gets a new record, and the record of a dropped table goes away.
+    """
+    record = _state["tables"].get(full_name)
+    if record is not None and (record["table_type"] == "EXTERNAL" or not get_duckdb_pool()):
+        return record
+    native = await _native_table(full_name)
+    if native is None:
+        if record is not None:
+            _forget_table(full_name)
+        return None
+    catalog_name, schema_name, _ = _split_three_part(full_name, "table")
+    return record or _adopt_unregistered(catalog_name, schema_name, native[0])
 
 
 async def _duckdb_columns(catalog_name: str, schema_name: str, table_name: str) -> list[dict]:
@@ -296,7 +401,7 @@ async def _duckdb_columns(catalog_name: str, schema_name: str, table_name: str) 
                 """
                 SELECT column_name, data_type, is_nullable
                 FROM information_schema.columns
-                WHERE table_catalog = ? AND table_schema = ? AND table_name = ?
+                WHERE table_catalog = ? AND lower(table_schema) = lower(?) AND lower(table_name) = lower(?)
                 ORDER BY ordinal_position
                 """,
                 [catalog_name, schema_name, table_name],
@@ -324,7 +429,8 @@ async def _delta_columns(storage_location: str) -> list[dict]:
     try:
         conn = await pool.get_uc_connection()
         async with await pool.get_uc_lock():
-            rows = conn.execute(f"DESCRIBE SELECT * FROM delta_scan('{storage_location}')").fetchall()
+            path = storage_location.replace("'", "''")
+            rows = conn.execute(f"DESCRIBE SELECT * FROM delta_scan('{path}')").fetchall()
     except Exception as e:
         # An unwritten path is a normal state: the table is registered before Spark
         # writes it. Fall back to the declared columns rather than failing the GET.
@@ -401,7 +507,13 @@ def _describe_columns(declared: list[dict], actual: list[dict]) -> list[dict]:
 async def create_catalog(req: CreateCatalogRequest) -> CatalogInfo:
     """Create a new catalog."""
     validate_identifier(req.name, "catalog")
-    if req.name in _state["catalogs"]:
+    if req.name.lower() in _RESERVED_CATALOG_NAMES:
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE",
+            message=f"Catalog name '{req.name}' is reserved by DuckDB",
+            status_code=400,
+        )
+    if _stored_name("catalogs", req.name) in _state["catalogs"]:
         raise DatabricksError(
             error_code="ALREADY_EXISTS",
             message=f"Catalog '{req.name}' already exists",
@@ -449,6 +561,7 @@ async def list_catalogs() -> ListCatalogsResponse:
 @router.get("/catalogs/{name}", response_model=CatalogInfo)
 async def get_catalog(name: str) -> CatalogInfo:
     """Get a catalog by name."""
+    name = _stored_name("catalogs", name)
     if name not in _state["catalogs"]:
         raise DatabricksError(
             error_code="NOT_FOUND",
@@ -461,6 +574,7 @@ async def get_catalog(name: str) -> CatalogInfo:
 @router.patch("/catalogs/{name}", response_model=CatalogInfo)
 async def update_catalog(name: str, req: UpdateCatalogRequest) -> CatalogInfo:
     """Update a catalog."""
+    name = _stored_name("catalogs", name)
     if name not in _state["catalogs"]:
         raise DatabricksError(
             error_code="NOT_FOUND",
@@ -468,12 +582,15 @@ async def update_catalog(name: str, req: UpdateCatalogRequest) -> CatalogInfo:
             status_code=404,
         )
 
+    _reject_rename("catalog", name, req.new_name)
     now_ms = int(time.time() * 1000)
     catalog = _state["catalogs"][name]
     if req.comment is not None:
         catalog["comment"] = req.comment
     if req.properties is not None:
         catalog["properties"] = req.properties
+    if req.owner is not None:
+        catalog["owner"] = req.owner
     catalog["updated_at"] = now_ms
 
     return CatalogInfo(**catalog)
@@ -482,6 +599,7 @@ async def update_catalog(name: str, req: UpdateCatalogRequest) -> CatalogInfo:
 @router.delete("/catalogs/{name}")
 async def delete_catalog(name: str, force: bool = Query(False)) -> dict[str, str]:
     """Delete a catalog, requiring force when it contains child objects."""
+    name = _stored_name("catalogs", name)
     if name not in _state["catalogs"]:
         raise DatabricksError(
             error_code="NOT_FOUND",
@@ -529,7 +647,8 @@ async def delete_catalog(name: str, force: bool = Query(False)) -> dict[str, str
 @router.post("/schemas", response_model=SchemaInfo)
 async def create_schema(req: CreateSchemaRequest) -> SchemaInfo:
     """Create a new schema."""
-    if req.catalog_name not in _state["catalogs"]:
+    catalog_name = _stored_name("catalogs", req.catalog_name)
+    if catalog_name not in _state["catalogs"]:
         raise DatabricksError(
             error_code="INVALID_REQUEST",
             message=f"Catalog '{req.catalog_name}' does not exist",
@@ -537,8 +656,8 @@ async def create_schema(req: CreateSchemaRequest) -> SchemaInfo:
         )
 
     validate_identifier(req.name, "schema")
-    full_name = f"{req.catalog_name}.{req.name}"
-    if full_name in _state["schemas"]:
+    full_name = f"{catalog_name}.{req.name}"
+    if _stored_name("schemas", full_name) in _state["schemas"]:
         raise DatabricksError(
             error_code="ALREADY_EXISTS",
             message=f"Schema '{full_name}' already exists",
@@ -551,14 +670,14 @@ async def create_schema(req: CreateSchemaRequest) -> SchemaInfo:
         try:
             conn = await pool.get_uc_connection()
             async with await pool.get_uc_lock():
-                conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{req.catalog_name}"."{req.name}"')
+                conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{catalog_name}"."{req.name}"')
         except Exception as e:
             logger.warning(f"Failed to create schema in DuckDB: {e}")
 
     now_ms = int(time.time() * 1000)
     schema = {
         "name": req.name,
-        "catalog_name": req.catalog_name,
+        "catalog_name": catalog_name,
         "full_name": full_name,
         "comment": req.comment,
         "properties": req.properties or {},
@@ -576,6 +695,7 @@ async def list_schemas(
     catalog_name: str = Query(..., alias="catalog_name"),
 ) -> ListSchemasResponse:
     """List schemas in a catalog."""
+    catalog_name = _stored_name("catalogs", catalog_name)
     schemas = [SchemaInfo(**s) for s in _state["schemas"].values() if s["catalog_name"] == catalog_name]
     return ListSchemasResponse(schemas=schemas)
 
@@ -583,6 +703,7 @@ async def list_schemas(
 @router.get("/schemas/{full_name}", response_model=SchemaInfo)
 async def get_schema(full_name: str) -> SchemaInfo:
     """Get a schema by full name (catalog.schema)."""
+    full_name = _stored_name("schemas", full_name)
     if full_name not in _state["schemas"]:
         raise DatabricksError(
             error_code="NOT_FOUND",
@@ -595,6 +716,7 @@ async def get_schema(full_name: str) -> SchemaInfo:
 @router.patch("/schemas/{full_name}", response_model=SchemaInfo)
 async def update_schema(full_name: str, req: UpdateSchemaRequest) -> SchemaInfo:
     """Update a schema."""
+    full_name = _stored_name("schemas", full_name)
     if full_name not in _state["schemas"]:
         raise DatabricksError(
             error_code="NOT_FOUND",
@@ -602,12 +724,15 @@ async def update_schema(full_name: str, req: UpdateSchemaRequest) -> SchemaInfo:
             status_code=404,
         )
 
-    now_ms = int(time.time() * 1000)
     schema = _state["schemas"][full_name]
+    _reject_rename("schema", schema["name"], req.new_name)
+    now_ms = int(time.time() * 1000)
     if req.comment is not None:
         schema["comment"] = req.comment
     if req.properties is not None:
         schema["properties"] = req.properties
+    if req.owner is not None:
+        schema["owner"] = req.owner
     schema["updated_at"] = now_ms
 
     return SchemaInfo(**schema)
@@ -616,6 +741,7 @@ async def update_schema(full_name: str, req: UpdateSchemaRequest) -> SchemaInfo:
 @router.delete("/schemas/{full_name}")
 async def delete_schema(full_name: str, force: bool = Query(False)) -> dict[str, str]:
     """Delete a schema, requiring force when it contains child objects."""
+    full_name = _stored_name("schemas", full_name)
     if full_name not in _state["schemas"]:
         raise DatabricksError(
             error_code="NOT_FOUND",
@@ -664,9 +790,7 @@ def _delete_catalog_children(name: str) -> None:
         for full_name in [k for k in _state[registry] if k.startswith(f"{name}.")]:
             del _state[registry][full_name]
 
-    from minilake.services import grants
-
-    grants.delete_grants_for_parent(name, "CATALOG")
+    _delete_grants(name, "CATALOG")
 
 
 def _delete_schema_children(full_name: str) -> None:
@@ -681,9 +805,7 @@ def _delete_schema_children(full_name: str) -> None:
         for table_name in [k for k in _state[registry] if k.startswith(prefix)]:
             del _state[registry][table_name]
 
-    from minilake.services import grants
-
-    grants.delete_grants_for_parent(full_name, "SCHEMA")
+    _delete_grants(full_name, "SCHEMA")
 
 
 # ============================================================================
@@ -695,7 +817,8 @@ def _delete_schema_children(full_name: str) -> None:
 async def create_table(req: CreateTableRequest) -> TableInfo:
     """Create a new table (backed by real DuckDB)."""
     validate_identifier(req.name, "table")
-    schema_full_name = f"{req.catalog_name}.{req.schema_name}"
+    catalog_name, schema_name = _stored_schema(req.catalog_name, req.schema_name)
+    schema_full_name = f"{catalog_name}.{schema_name}"
     if schema_full_name not in _state["schemas"]:
         raise DatabricksError(
             error_code="INVALID_REQUEST",
@@ -703,11 +826,11 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
             status_code=400,
         )
 
-    full_name = f"{req.catalog_name}.{req.schema_name}.{req.name}"
+    full_name = f"{schema_full_name}.{req.name}"
     # Check DuckDB too, not just the registry: a MANAGED table can outlive its metadata
     # (created by raw DDL through the statements API, or restored from disk without a
     # persisted snapshot), and silently adopting it would hide a real name collision.
-    if full_name in _state["tables"] or await _managed_table_exists(req.catalog_name, req.schema_name, req.name):
+    if await _table_record(_stored_name("tables", full_name)) is not None:
         raise DatabricksError(
             error_code="ALREADY_EXISTS",
             message=f"Table '{full_name}' already exists",
@@ -734,7 +857,7 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
                 "position": position,
                 "nullable": col.nullable,
                 "comment": col.comment,
-                "_duckdb_ddl": spec.duckdb_ddl,
+                "_duckdb_ddl": spec.duckdb_ddl if col.nullable else f"{spec.duckdb_ddl} NOT NULL",
             }
         )
 
@@ -748,11 +871,11 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
                 message="EXTERNAL Delta tables require storage_location",
                 status_code=400,
             )
-        ensure_writable_dir(Path(req.storage_location))
+        _create_storage_dir(req.storage_location)
         _state["external_tables"][full_name] = {
             "name": req.name,
-            "catalog_name": req.catalog_name,
-            "schema_name": req.schema_name,
+            "catalog_name": catalog_name,
+            "schema_name": schema_name,
             "storage_location": req.storage_location,
             "created_at": now_ms,
         }
@@ -768,7 +891,7 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
         if pool:
             try:
                 conn = await pool.get_uc_connection()
-                qualified = f'"{req.catalog_name}"."{req.schema_name}"."{req.name}"'
+                qualified = f'"{catalog_name}"."{schema_name}"."{req.name}"'
                 col_defs = ", ".join(f'"{c["name"]}" {c["_duckdb_ddl"]}' for c in columns)
                 async with await pool.get_uc_lock():
                     conn.execute(f"CREATE TABLE {qualified} ({col_defs})")
@@ -784,8 +907,8 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
 
     table = {
         "name": req.name,
-        "catalog_name": req.catalog_name,
-        "schema_name": req.schema_name,
+        "catalog_name": catalog_name,
+        "schema_name": schema_name,
         "full_name": full_name,
         "table_id": str(uuid.uuid4()),
         "table_type": req.table_type,
@@ -840,31 +963,27 @@ async def list_tables(
     schema_name: str = Query(..., alias="schema_name"),
 ) -> ListTablesResponse:
     """List tables in a schema."""
+    catalog_name, schema_name = _stored_schema(catalog_name, schema_name)
     records = {
         full_name: record
         for full_name, record in _state["tables"].items()
         if record["catalog_name"] == catalog_name and record["schema_name"] == schema_name
     }
 
-    # Sweep DuckDB for tables the registry does not know about. The registry wins on
-    # conflict: it is the only side that has comments, properties and timestamps.
-    pool = get_duckdb_pool()
-    if pool:
-        try:
-            conn = await pool.get_uc_connection()
-            async with await pool.get_uc_lock():
-                rows = conn.execute(
-                    """
-                    SELECT table_name FROM information_schema.tables
-                    WHERE table_catalog = ? AND table_schema = ?
-                    """,
-                    [catalog_name, schema_name],
-                ).fetchall()
-            for (table_name,) in rows:
-                full_name = f"{catalog_name}.{schema_name}.{table_name}"
-                records.setdefault(full_name, _adopt_unregistered(catalog_name, schema_name, table_name))
-        except Exception as e:
-            logger.warning(f"Failed to list tables from DuckDB: {e}")
+    # Sweep DuckDB for tables the registry does not know about, and forget the native
+    # tables that raw SQL dropped. The registry wins on conflict: it is the only side that
+    # has comments, properties and timestamps.
+    try:
+        native = await _native_tables(catalog_name, schema_name)
+        for full_name, record in list(records.items()):
+            if native.pop(record["name"].lower(), None) is None and record["table_type"] != "EXTERNAL":
+                _forget_table(full_name)
+                del records[full_name]
+        for table_name, _ in native.values():
+            full_name = f"{catalog_name}.{schema_name}.{table_name}"
+            records[full_name] = _adopt_unregistered(catalog_name, schema_name, table_name)
+    except Exception as e:
+        logger.warning(f"Failed to list tables from DuckDB: {e}")
 
     tables = [await _table_info(record) for record in records.values()]
     return ListTablesResponse(tables=tables)
@@ -873,12 +992,8 @@ async def list_tables(
 @router.get("/tables/{full_name}", response_model=TableInfo)
 async def get_table(full_name: str) -> TableInfo:
     """Get a table by full name."""
-    catalog_name, schema_name, table_name = _split_three_part(full_name, "table")
-
-    record = _state["tables"].get(full_name)
-    if record is None and await _managed_table_exists(catalog_name, schema_name, table_name):
-        record = _adopt_unregistered(catalog_name, schema_name, table_name)
-
+    _split_three_part(full_name, "table")
+    record = await _table_record(_stored_name("tables", full_name))
     if record is None:
         raise DatabricksError(
             error_code="NOT_FOUND",
@@ -893,7 +1008,7 @@ async def get_table(full_name: str) -> TableInfo:
 async def update_table(full_name: str, req: UpdateTableRequest) -> TableInfo:
     """Update a table's metadata (comment, properties, owner)."""
     _split_three_part(full_name, "table")
-    record = _state["tables"].get(full_name)
+    record = await _table_record(_stored_name("tables", full_name))
     if record is None:
         raise DatabricksError(
             error_code="NOT_FOUND",
@@ -901,6 +1016,8 @@ async def update_table(full_name: str, req: UpdateTableRequest) -> TableInfo:
             status_code=404,
         )
 
+    # The record of a table made with raw SQL is not in the registry yet.
+    _state["tables"][record["full_name"]] = record
     if req.comment is not None:
         record["comment"] = req.comment
     if req.properties is not None:
@@ -924,35 +1041,38 @@ async def table_exists(full_name: str) -> dict[str, bool]:
 
 @router.delete("/tables/{full_name}")
 async def delete_table(full_name: str) -> dict[str, str]:
-    """Delete a table."""
-    catalog_name, schema_name, table_name = _split_three_part(full_name, "table")
+    """Delete a table or a view."""
+    _split_three_part(full_name, "table")
+    full_name = _stored_name("tables", full_name)
+    catalog_name, schema_name, _ = _split_three_part(full_name, "table")
 
-    known = full_name in _state["tables"] or full_name in _state["external_tables"]
-    if not known and not await _managed_table_exists(catalog_name, schema_name, table_name):
+    if full_name not in _state["external_tables"] and await _table_record(full_name) is None:
         raise DatabricksError(
             error_code="NOT_FOUND",
             message=f"Table '{full_name}' not found",
             status_code=404,
         )
 
-    _state["tables"].pop(full_name, None)
-
-    # EXTERNAL tables are metadata-only: dropping the registration must not touch the
-    # Delta files, which may be shared or rebuilt.
-    if full_name in _state["external_tables"]:
-        del _state["external_tables"][full_name]
-        return {"message": f"Table '{full_name}' deleted"}
-
-    # Delete from DuckDB (native catalog.schema.table addressing)
-    pool = get_duckdb_pool()
-    if pool:
+    # EXTERNAL Delta tables are metadata-only: dropping the registration must not touch
+    # the Delta files, which may be shared or rebuilt.
+    native = None if full_name in _state["external_tables"] else await _native_table(full_name)
+    if native is not None:
+        # Delete from DuckDB (native catalog.schema.table addressing)
+        kind = "VIEW" if native[1] == "VIEW" else "TABLE"
+        table_name = native[0].replace('"', '""')
         try:
+            pool = get_duckdb_pool()
             conn = await pool.get_uc_connection()
             async with await pool.get_uc_lock():
-                conn.execute(f'DROP TABLE IF EXISTS "{catalog_name}"."{schema_name}"."{table_name}"')
+                conn.execute(f'DROP {kind} IF EXISTS "{catalog_name}"."{schema_name}"."{table_name}"')
         except Exception as e:
-            logger.warning(f"Failed to drop table in DuckDB: {e}")
+            raise DatabricksError(
+                error_code="INVALID_STATE",
+                message=f"Could not delete table '{full_name}': {e}",
+                status_code=500,
+            ) from e
 
+    _forget_table(full_name)
     return {"message": f"Table '{full_name}' deleted"}
 
 
@@ -1016,7 +1136,8 @@ async def generate_temporary_path_credentials(request: Request) -> TemporaryCred
 @router.post("/volumes", response_model=VolumeInfo)
 async def create_volume(req: CreateVolumeRequest) -> VolumeInfo:
     """Create a new volume (directory on disk)."""
-    schema_full_name = f"{req.catalog_name}.{req.schema_name}"
+    catalog_name, schema_name = _stored_schema(req.catalog_name, req.schema_name)
+    schema_full_name = f"{catalog_name}.{schema_name}"
     if schema_full_name not in _state["schemas"]:
         raise DatabricksError(
             error_code="INVALID_REQUEST",
@@ -1025,10 +1146,10 @@ async def create_volume(req: CreateVolumeRequest) -> VolumeInfo:
         )
 
     validate_identifier(req.name, "volume")
-    full_name = f"{req.catalog_name}.{req.schema_name}.{req.name}"
+    full_name = f"{schema_full_name}.{req.name}"
 
-    vol_dir = _get_volumes_dir() / req.catalog_name / req.schema_name / req.name
-    if full_name in _state["volumes"] or vol_dir.exists():
+    vol_dir = _get_volumes_dir() / catalog_name / schema_name / req.name
+    if _stored_name("volumes", full_name) in _state["volumes"] or vol_dir.exists():
         raise DatabricksError(
             error_code="ALREADY_EXISTS",
             message=f"Volume '{full_name}' already exists",
@@ -1039,8 +1160,8 @@ async def create_volume(req: CreateVolumeRequest) -> VolumeInfo:
     now_ms = _now_ms()
     volume = {
         "name": req.name,
-        "catalog_name": req.catalog_name,
-        "schema_name": req.schema_name,
+        "catalog_name": catalog_name,
+        "schema_name": schema_name,
         "full_name": full_name,
         "volume_type": req.volume_type,
         "comment": req.comment,
@@ -1060,6 +1181,7 @@ async def list_volumes(
     schema_name: str = Query(..., alias="schema_name"),
 ) -> ListVolumesResponse:
     """List volumes in a schema."""
+    catalog_name, schema_name = _stored_schema(catalog_name, schema_name)
     if catalog_name not in _state["catalogs"] or f"{catalog_name}.{schema_name}" not in _state["schemas"]:
         return ListVolumesResponse(volumes=[])
 
@@ -1101,6 +1223,8 @@ def _adopt_unregistered_volume(full_name: str) -> dict:
 @router.get("/volumes/{full_name}", response_model=VolumeInfo)
 async def get_volume(full_name: str) -> VolumeInfo:
     """Get a volume by its three-level (fully qualified) name: catalog.schema.volume."""
+    _split_three_part(full_name, "volume")
+    full_name = _stored_name("volumes", full_name)
     catalog_name, schema_name, name = _split_three_part(full_name, "volume")
     if catalog_name not in _state["catalogs"] or f"{catalog_name}.{schema_name}" not in _state["schemas"]:
         raise DatabricksError(
@@ -1126,7 +1250,9 @@ async def get_volume(full_name: str) -> VolumeInfo:
 @router.patch("/volumes/{full_name}", response_model=VolumeInfo)
 async def update_volume(full_name: str, req: UpdateVolumeRequest) -> VolumeInfo:
     """Update a volume's metadata (comment, properties, owner)."""
-    catalog_name, schema_name, _ = _split_three_part(full_name, "volume")
+    _split_three_part(full_name, "volume")
+    full_name = _stored_name("volumes", full_name)
+    catalog_name, schema_name, name = _split_three_part(full_name, "volume")
     if catalog_name not in _state["catalogs"] or f"{catalog_name}.{schema_name}" not in _state["schemas"]:
         raise DatabricksError(
             error_code="NOT_FOUND",
@@ -1141,6 +1267,7 @@ async def update_volume(full_name: str, req: UpdateVolumeRequest) -> VolumeInfo:
             status_code=404,
         )
 
+    _reject_rename("volume", name, req.new_name)
     if req.comment is not None:
         record["comment"] = req.comment
     if req.properties is not None:
@@ -1155,6 +1282,8 @@ async def update_volume(full_name: str, req: UpdateVolumeRequest) -> VolumeInfo:
 @router.delete("/volumes/{full_name}")
 async def delete_volume(full_name: str) -> dict[str, str]:
     """Delete a volume. `full_name` is the three-level name: catalog.schema.volume."""
+    _split_three_part(full_name, "volume")
+    full_name = _stored_name("volumes", full_name)
     catalog_name, schema_name, name = _split_three_part(full_name, "volume")
 
     vol_path = _get_volumes_dir() / catalog_name / schema_name / name
@@ -1169,6 +1298,7 @@ async def delete_volume(full_name: str) -> dict[str, str]:
 
     if vol_path.exists():
         shutil.rmtree(vol_path)
+    _delete_grants(full_name, "VOLUME")
 
     return {"message": f"Volume '{full_name}' deleted"}
 
@@ -1188,7 +1318,7 @@ async def delete_volume(full_name: str) -> dict[str, str]:
 
 
 def _function_or_404(full_name: str) -> Dict[str, Any]:
-    function = _state["functions"].get(full_name)
+    function = _state["functions"].get(_stored_name("functions", full_name))
     if function is None:
         raise DatabricksError(
             error_code="RESOURCE_DOES_NOT_EXIST",
@@ -1264,6 +1394,7 @@ async def create_function(req: CreateFunctionRequest) -> FunctionInfo:
         )
 
     validate_identifier(name, "function")
+    catalog_name, schema_name = _stored_schema(catalog_name, schema_name)
     schema_full = f"{catalog_name}.{schema_name}"
     if schema_full not in _state["schemas"]:
         raise DatabricksError(
@@ -1273,7 +1404,7 @@ async def create_function(req: CreateFunctionRequest) -> FunctionInfo:
         )
 
     full_name = f"{catalog_name}.{schema_name}.{name}"
-    if full_name in _state["functions"]:
+    if _stored_name("functions", full_name) in _state["functions"]:
         raise DatabricksError(
             error_code="ALREADY_EXISTS",
             message=f"Function '{full_name}' already exists",
@@ -1283,6 +1414,8 @@ async def create_function(req: CreateFunctionRequest) -> FunctionInfo:
     now_ms = int(time.time() * 1000)
     function = {
         **payload,
+        "catalog_name": catalog_name,
+        "schema_name": schema_name,
         "full_name": full_name,
         "function_id": str(uuid.uuid4()),
         "metastore_id": METASTORE_ID,
@@ -1293,11 +1426,18 @@ async def create_function(req: CreateFunctionRequest) -> FunctionInfo:
         "updated_at": now_ms,
         "updated_by": "minilake-user",
     }
+    # Validate before the registry changes: one invalid record would break every list.
+    try:
+        info = FunctionInfo(**function)
+    except ValidationError as e:
+        reasons = "; ".join(f"{'.'.join(map(str, error['loc']))}: {error['msg']}" for error in e.errors())
+        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=reasons, status_code=400) from e
+    function = info.model_dump(exclude_none=True)
     _state["functions"][full_name] = function
     await _create_duckdb_macro(function)
 
     logger.info(f"Created function: {full_name}")
-    return FunctionInfo(**function)
+    return info
 
 
 @router.get("/models")
@@ -1313,17 +1453,30 @@ async def list_registered_models() -> Dict[str, List[Any]]:
 async def list_functions(
     catalog_name: str = Query(...),
     schema_name: str = Query(...),
-    max_results: int = Query(None),
+    max_results: Optional[int] = Query(None, ge=0),
+    page_token: Optional[str] = Query(None),
 ) -> ListFunctionsResponse:
-    """List functions in a schema."""
+    """List functions in a schema. `page_token` is the offset of the next page."""
+    catalog_name, schema_name = _stored_schema(catalog_name, schema_name)
+    try:
+        offset = int(page_token) if page_token else 0
+        if offset < 0:
+            raise ValueError
+    except ValueError:
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE",
+            message=f"Invalid page_token '{page_token}'",
+            status_code=400,
+        )
     matches = [
         FunctionInfo(**f)
         for f in _state["functions"].values()
         if f["catalog_name"] == catalog_name and f["schema_name"] == schema_name
     ]
-    if max_results:
-        matches = matches[:max_results]
-    return ListFunctionsResponse(functions=matches)
+    end = offset + (max_results or len(matches))
+    return ListFunctionsResponse(
+        functions=matches[offset:end], next_page_token=str(end) if end < len(matches) else None
+    )
 
 
 @router.get("/functions/{full_name}", response_model=FunctionInfo)
@@ -1346,8 +1499,10 @@ async def update_function(full_name: str, req: UpdateFunctionRequest) -> Functio
 async def delete_function(full_name: str) -> dict:
     """Delete a function and the macro behind it."""
     function = _function_or_404(full_name)
+    full_name = function["full_name"]
     await _drop_duckdb_macro(function)
     del _state["functions"][full_name]
+    _delete_grants(full_name, "FUNCTION")
     logger.info(f"Deleted function: {full_name}")
     return {}
 
@@ -1364,8 +1519,15 @@ def get_state() -> Dict[str, Any]:
 
 def restore_state(data: Dict[str, Any]) -> None:
     """Restore state from snapshot."""
-    global _state
     _state.update(data)
+    # Older versions stored a function before its validation, and one invalid record breaks
+    # every list.
+    for full_name, function in list(_state["functions"].items()):
+        try:
+            FunctionInfo(**function)
+        except ValidationError:
+            logger.warning(f"Skipped the invalid function '{full_name}' of the saved state")
+            del _state["functions"][full_name]
 
 
 async def reset() -> None:

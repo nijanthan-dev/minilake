@@ -2,7 +2,7 @@
 
 from typing import Any, Optional
 
-from minilake.mcp.client import MinilakeClient
+from minilake.mcp.client import MinilakeClient, url_name
 
 _PREFIX = "/api/2.1/unity-catalog"
 
@@ -25,12 +25,12 @@ def register(mcp: Any, client: MinilakeClient) -> None:
     @mcp.tool()
     async def get_catalog(name: str) -> dict[str, Any]:
         """Get one catalog by name."""
-        return await client.get(f"{_PREFIX}/catalogs/{name}")
+        return await client.get(f"{_PREFIX}/catalogs/{url_name(name)}")
 
     @mcp.tool()
     async def delete_catalog(name: str) -> dict[str, Any]:
         """Delete a catalog and detach its DuckDB database."""
-        return await client.delete(f"{_PREFIX}/catalogs/{name}")
+        return await client.delete(f"{_PREFIX}/catalogs/{url_name(name)}")
 
     # --- Schemas ----------------------------------------------------------------
 
@@ -50,7 +50,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
     @mcp.tool()
     async def delete_schema(full_name: str) -> dict[str, Any]:
         """Delete a schema. `full_name` is `catalog.schema`."""
-        return await client.delete(f"{_PREFIX}/schemas/{full_name}")
+        return await client.delete(f"{_PREFIX}/schemas/{url_name(full_name)}")
 
     # --- Tables -----------------------------------------------------------------
 
@@ -112,20 +112,20 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         Use this before writing SQL against a table you have not seen. Types are the
         physical ones (read from DuckDB for MANAGED tables and from the Delta log for
         EXTERNAL ones) so they match what a query will actually return. For EXTERNAL
-        tables the `storage_location` is the path PySpark needs, since Spark cannot
-        resolve the three-part name.
+        tables the `storage_location` is the path for PySpark. The three-part name works in
+        Spark only with the Unity Catalog connector (see minilake://pyspark-guide).
         """
-        return await client.get(f"{_PREFIX}/tables/{full_name}")
+        return await client.get(f"{_PREFIX}/tables/{url_name(full_name)}")
 
     @mcp.tool()
     async def table_exists(full_name: str) -> dict[str, Any]:
         """Check whether `catalog.schema.table` exists, without raising if it does not."""
-        return await client.get(f"{_PREFIX}/tables/{full_name}/exists")
+        return await client.get(f"{_PREFIX}/tables/{url_name(full_name)}/exists")
 
     @mcp.tool()
     async def delete_table(full_name: str) -> dict[str, Any]:
         """Delete a table. `full_name` is `catalog.schema.table`."""
-        return await client.delete(f"{_PREFIX}/tables/{full_name}")
+        return await client.delete(f"{_PREFIX}/tables/{url_name(full_name)}")
 
     # --- Volumes ----------------------------------------------------------------
 
@@ -160,4 +160,4 @@ def register(mcp: Any, client: MinilakeClient) -> None:
     @mcp.tool()
     async def delete_volume(full_name: str) -> dict[str, Any]:
         """Delete a volume. `full_name` is `catalog.schema.volume`."""
-        return await client.delete(f"{_PREFIX}/volumes/{full_name}")
+        return await client.delete(f"{_PREFIX}/volumes/{url_name(full_name)}")

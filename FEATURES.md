@@ -64,11 +64,11 @@ after each item, run via
 **Module:** `minilake/services/identity.py`
 **Endpoints:**
 
-- `GET /api/2.0/preview/scim/v2/Me`: Returns fake current user + `x-databricks-org-id` header
+- `GET /api/2.0/preview/scim/v2/Me`: Returns the current user + `x-databricks-org-id` header
 
 **Details:**
 
-- Returns a static fake SCIM user object
+- Returns the record of the seeded user from the SCIM Users store
 - Used by SDK internals for workspace/org identity
 - No real authentication (deliberate for local dev)
 
@@ -89,6 +89,7 @@ after each item, run via
 **Key Features:**
 
 - ✅ **Real SQL Execution**: Statements run against actual DuckDB tables
+- ✅ **`row_limit`**: the server stops reading at the limit and sets `truncated` in the manifest and the result. `0` returns only the schema. `byte_limit` is accepted and ignored
 - ✅ **Result Formatting**: `JSON_ARRAY`, `ARROW_STREAM`, and `CSV` formats; `INLINE` and `EXTERNAL_LINKS` disposition (T2.7)
 - ✅ **Catalog/Schema Support**: Can target specific UC catalogs/schemas
 - ✅ **Synchronous Execution**: MVP returns results immediately
@@ -255,6 +256,11 @@ after each item, run via
 - ✅ Full CRUD for catalogs
 - ✅ Each catalog is a real, separate DuckDB database file (`catalogs/{name}.duckdb`), `ATTACH`ed onto the shared UC connection: native `catalog.schema.table` addressing, no naming-rewrite hack (see `duckdb_pool.attach_catalog`/`detach_catalog`)
 - ✅ No default catalog is auto-created: catalogs are created on demand like real Databricks
+- ✅ Names of catalogs, schemas, tables, volumes and functions ignore case. The spelling of the
+  first create stays, and a second create in another case returns `409 ALREADY_EXISTS`
+- ⚠️ `main`, `system`, `temp` and `unity_catalog` are not possible as catalog names, because
+  DuckDB uses them
+- 🚫 No rename: `new_name` on a catalog, schema or volume returns `501`
 
 **Response Format:**
 
@@ -338,6 +344,9 @@ after each item, run via
   MANAGED, the Delta log for EXTERNAL) so a declaration that disagrees with the files is
   visible instead of silently believed
 - ✅ Duplicate create returns `409 ALREADY_EXISTS`; delete of a missing table returns `404`
+- ✅ `nullable: false` is enforced: an `INSERT` of `NULL` fails
+- ✅ A table or view that raw SQL created is in the list and can be deleted. One that raw SQL
+  dropped is gone from the list, together with its grants
 - ✅ Table existence checking
 
 **Response Format:**
@@ -401,7 +410,7 @@ after each item, run via
 
 **Limitations:**
 
-- ⚠️ **Read-only from minilake's SQL engine**: DuckDB's `delta` extension doesn't support writes; `INSERT`/`UPDATE` against an EXTERNAL Delta table fails (write via Spark/notebook instead)
+- ⚠️ **DuckDB's `delta` extension cannot write**: `INSERT`/`UPDATE`/`DELETE` on an EXTERNAL Delta table run as a Spark job. With the extra `minilake[delta-writer]`, delta-rs does the `INSERT` of a plain table without Spark (`minilake/delta_writer.py`, tests: `tests/test_delta_writer.py`)
 - ✅ **Unity Catalog REST-based Spark catalog resolution**: `spark.table("cat.sch.tbl")` resolves against minilake. Spark's `io.unitycatalog.spark.UCSingleCatalog` connector calls minilake's `/api/2.1/unity-catalog/*` endpoints to resolve the three-part name to a `storage_location`, then reads the Delta files directly. Verified end-to-end in `tests/mcp_server/test_job_tools.py::test_spark_resolves_a_table_by_three_part_name` (a real Spark container doing `INSERT` and `spark.table()` by name), with the wire contract pinned in `tests/unity_catalog/test_spark_catalog_protocol.py`.
 
   What it took, in case it ever breaks:
@@ -433,6 +442,8 @@ after each item, run via
 - ✅ Real filesystem backing (`data/volumes/catalog/schema/volume/`)
 - ✅ CRUD operations for external volumes
 - ✅ Volume metadata tracking
+- ✅ The root folder of a volume cannot be moved or deleted with the Files or DBFS API: only
+  the volumes API removes a volume
 
 **Response Format:**
 
@@ -473,6 +484,7 @@ after each item, run via
   attached database, so a function registered through the UC API is then callable from
   the Statement Execution API by its three-part name (`SELECT cat.sch.fn(100)`), not
   metadata-only. Deleting it drops the macro too
+- ✅ The list has pages (`max_results`, `page_token`)
 - ⚠️ An `EXTERNAL` function (Python/Java UDF) has no DuckDB counterpart and is stored as
   metadata only; calling one fails, which is the honest outcome
 - 🚫 A workspace here has exactly one metastore and cannot be reassigned, so metastore
@@ -526,7 +538,7 @@ after each item, run via
 - `GET /api/2.2/jobs/get` / `list`: Read jobs
 - `POST /api/2.2/jobs/run-now`: Trigger a run (executes in the background, for real)
 - `GET /api/2.2/jobs/runs/get` / `list`: Run status + per-task results
-- `POST /api/2.2/jobs/runs/cancel` / `delete`: Cancel / delete run history
+- `POST /api/2.2/jobs/runs/cancel` / `delete`: Cancel a run / delete run history
 - `GET /api/2.2/jobs/runs/get-output`: Real captured stdout/stderr
 
 **How real execution works (the point of this feature):** minilake mounts the host's Docker socket (`/var/run/docker.sock`) and, on `run-now`, spawns a **sibling container** from a real Spark image (`apache/spark`, configurable via `MINILAKE_SPARK_IMAGE`) to run the task with `spark-submit`: the same architecture LocalStack uses to execute Lambda functions in real Docker containers rather than faking them in-process. The spawned container shares the same data volume as minilake (via `MINILAKE_DOCKER_VOLUME` or introspection of the running container's own mounts), so it can see workspace files written via the Workspace API, and joins minilake's own Docker network (`MINILAKE_DOCKER_NETWORK` or introspection) so the task can call back into the API, which is what lets Spark resolve `catalog.schema.table` through Unity Catalog. If no Docker socket is available, `MINILAKE_JOB_EXECUTOR=subprocess` falls back to running the task script as a plain local subprocess instead.
@@ -539,17 +551,19 @@ after each item, run via
 - ⚠️ Any other task type (`dbt_task`, `pipeline_task`, `sql_task.dashboard`, ...) is accepted but marked `SKIPPED` at run time, not faked
 - ✅ `POST /api/2.2/jobs/runs/submit`: one-shot runs that carry their tasks inline and belong to no job (the path `databricks bundle run` and most CI code take). Reuses the same DAG scheduler as `run-now`, and honours `idempotency_token` so a repeated submit returns the original run
 
-**Real state machine:** `PENDING → RUNNING → TERMINATED`, with `result_state` (`SUCCESS`/`FAILED`/`TIMEDOUT`/`CANCELED`) derived from the container's actual exit code, not a fixed delay or canned response. Runtime parameters (`python_params`, `notebook_params`, `job_parameters`) are passed as real argv to the executed script.
+**Real state machine:** `PENDING → RUNNING → TERMINATED`, with `result_state` (`SUCCESS`/`SUCCESS_WITH_FAILURES`/`FAILED`/`TIMEDOUT`/`CANCELED`) derived from the container's actual exit code, not a fixed delay or canned response. A run is `SUCCESS_WITH_FAILURES` if a task failed but all last tasks of the graph succeeded. A cancel or a timeout stops the process or container; a SQL task that already runs finishes first. A task and a job have no time limit unless `timeout_seconds` is set.
+
+**Parameters:** the values of `run-now` replace those of the job. A notebook or Python task gets them as real argv. A SQL task gets `sql_params`, `job_parameters` and the defaults of the job parameters. A Python task does not get those defaults, only the values that `run-now` sends.
 
 **Real DAG scheduling:** multi-task jobs evaluate `depends_on` (direct dependencies) and `run_if` (`ALL_SUCCESS`, `ALL_DONE`, `AT_LEAST_ONE_SUCCESS`, `ALL_FAILED`, `AT_LEAST_ONE_FAILED`, `NONE_FAILED`) as a real scheduler; independent branches with no unmet dependencies run concurrently via `asyncio.gather`, not strictly in definition order.
 
-**Real secret injection:** `{{secrets/scope/key}}` templates in a task's `new_cluster.spark_env_vars` are resolved into real environment variables in the executed container/subprocess; a missing secret fails the task loudly.
+**Real secret injection:** `{{secrets/scope/key}}` templates in the `spark_env_vars` of a task's `new_cluster`, or of the shared job cluster that it names in `job_cluster_key`, are resolved into real environment variables in the executed container/subprocess; a missing secret fails the task loudly.
 
 **Known limitations:**
 
 - ⚠️ First run pulls the Spark image if not already cached (can take a while; subsequent runs are fast: `prewarm_spark_image()` pre-pulls it best-effort at server startup, and `MINILAKE_SPARK_PREWARM=0` skips the attempt on an offline machine). This is the one dependency an image cannot bake in (a Docker image cannot contain another Docker image) so offline use means pulling `apache/spark:3.5.3-scala2.12-java17-python3-ubuntu` once while you still have network
 - ✅ The Delta and Unity Catalog connector jars *are* baked in: the image resolves them at build time with `spark-submit` and copies that Ivy cache onto the shared data volume on first use (`docker_executor._seed_ivy_cache`), so `spark-submit --packages` resolves locally. Only extra coordinates you pass yourself (`libraries` on a task, `packages=[...]` on the MCP tool) still need Maven Central
-- ⚠️ Job/run history survives a restart only when `MINILAKE_PERSIST=1` (see Persistence below): running job containers are not resumed, only completed run records are restored
+- ⚠️ Job/run history survives a restart only when `MINILAKE_PERSIST=1` (see Persistence below): running job containers are not resumed, and a run that was active comes back as failed
 
 **Status:** ✅ Complete and tested (`tests/test_jobs.py`, `tests/test_docker_executor.py`: real container/subprocess execution, DAG scheduling, secret injection, `sql_task`)
 
@@ -586,7 +600,7 @@ after each item, run via
 
 - `GET /_minilake/health`: Liveness check
 - `GET /_minilake/ready`: Readiness check (DuckDB pool, data dir writable)
-- `POST /_minilake/reset`: Reset all service state (preserves DuckDB tables)
+- `POST /_minilake/reset`: Reset all service state. The files of volumes and of EXTERNAL Delta tables stay; `?full=true` deletes the volumes too
 - `GET /_minilake/services`: List enabled services
 
 **Key Features:**
@@ -756,8 +770,8 @@ verified by executing them non-interactively end to end
 
 - ✅ Real in-memory CRUD for scopes and secrets
 - ✅ `GET /secrets/get` always raises `BAD_REQUEST`, matching real Databricks (secret values are documented as only readable via `dbutils.secrets.get()`, never the direct REST API)
-- ✅ `{{secrets/scope/key}}` templates in a job task's `new_cluster.spark_env_vars` are resolved into real environment variables at job-run time (see Jobs); a missing secret fails the run loudly rather than silently
-- 🚫 **ACLs not implemented** (`acls/put`/`get`/`delete`/`list` routes don't exist, return `501` via the generic catch-all): intentional scope cut, no real Databricks ACL enforcement needed for local single-user dev
+- ✅ `{{secrets/scope/key}}` templates in the `spark_env_vars` of a job task's cluster are resolved into real environment variables at job-run time (see Jobs); a missing secret fails the run loudly rather than silently
+- ✅ `bytes_value` is decoded from base64, so a job gets the same value that the client stored
 
 **Status:** ✅ Complete and tested: `tests/test_secrets.py`, `tests/test_jobs.py`
 
@@ -829,11 +843,12 @@ plus `GET` / `PUT` / `PATCH` / `DELETE` on `/{id}` for each: 18 routes.
   (`userName`, `displayName`, capital-R `Resources`)
 - ✅ `PATCH` supports the forms clients actually send: `replace` on an attribute, and
   `add`/`remove` on multi-valued attributes, including the `members[value eq "id"]`
-  path Terraform uses to drop one group member
+  path Terraform uses to drop one group member. `name.givenName`, `name.familyName` and
+  `emails[type eq "work"].value` work too; an unknown path gives a 400
 - ✅ `filter` supports `attribute eq/co/sw "value"`; anything else is rejected loudly
   rather than silently returning everything
-- ✅ Unique-attribute conflicts (`userName`, `displayName`, `applicationId`) return 409
-- ✅ The `identity.py` user is seeded into Users, so `Me` and `Users` never disagree
+- ✅ Unique-attribute conflicts (`userName` without case, `displayName`, `applicationId`) return 409
+- ✅ The `identity.py` user is seeded into Users and cannot be deleted, so `Me` and `Users` never disagree
 - 🚫 **No authentication or access control.** Identities are records, not credentials:
   creating a user makes no way to log in, deleting one revokes nothing
 
@@ -963,7 +978,8 @@ that every `AccountClient` call has a route.
   `terraform apply` touches before it reaches a catalog, and one 501 fails a whole plan
 - ✅ A git credential's `personal_access_token` is stored but **never returned**
 - ✅ `list` omits the fields that can carry secrets: the script body for init scripts,
-  `config` for notification destinations
+  `config` for notification destinations. The other answers for a destination say only that a
+  secret is set, for example `password_set`
 - ✅ `workspace-conf` values are coerced to strings, because the real API only ever
   stores strings; an unset key reads back as `""` rather than being omitted, which is
   what lets Terraform see a value it set and later cleared
@@ -1079,7 +1095,8 @@ shadcn/ui. Full documentation in [docs/ui.md](docs/ui.md).
 - ✅ Multiple query tabs; Monaco editor with SQL completion fed by live Unity
   Catalog metadata (catalogs → schemas → tables → columns)
 - ✅ Run / run selection (`Ctrl`/`Cmd`+`Enter`), cancel, format, `EXPLAIN`, save
-- ✅ Auto limit for bare `SELECT`s, leaving explicit `LIMIT`s and DDL/DML alone
+- ✅ Auto limit, sent as `row_limit` next to the unchanged statement, with a notice when there are
+  more rows
 - ✅ Virtualized result grid with column types, sort, filter, CSV/JSON download,
   a chart tab and query stats
 - ✅ Data catalog tree with table details, *Preview table* and *Generate table DDL*,
@@ -1099,15 +1116,15 @@ the wheel's `force-include`, in a PyPI install), with a fallback to the checkout
 **Limitations:**
 
 - ⚠️ Client-side only, no server rendering, no auth, one user
-- ⚠️ Results are rendered from the INLINE response; a query returning far more rows
-  than the auto limit should be aggregated in SQL first
+- ⚠️ The grid shows the rows up to the auto limit. *All rows* in the download menu runs the
+  query again without it
 - 🚫 **`permissions` and `dbfs` have no UI, deliberately.** Permissions are stored
   but never enforced (single-user allow-all), so a screen for them would imply
   access control that does not exist. DBFS shares its on-disk root with the Files
   API, which the Files page already browses: a second view of the same bytes
-- ⚠️ Job editing covers the task types minilake actually executes (`notebook_task`,
-  `spark_python_task`, `sql_task.file`) and a linear task chain. Real DAGs, and the
-  task types that run `SKIPPED`, still need the SDK
+- ⚠️ The job editor creates tasks of three types (`notebook_task`, `spark_python_task`,
+  `sql_task.file`) in a linear chain. For an existing job it keeps the task graph, and the
+  tasks and settings that it cannot show. To create those, use the SDK
 - ⚠️ Tested at the asset level (`tests/test_ui_assets.py`) plus vitest over the pure
   helpers; there is no component or end-to-end browser suite
 
@@ -1263,8 +1280,8 @@ Running job containers and open SQL statement cursors are not resumable across a
 
 - ✅ **Real DAG scheduling**: `depends_on` + `run_if` evaluated against direct dependencies; independent branches run concurrently (T2.6)
 - ✅ **`sql_task.file`, `.query` and `.alert` execute for real** via minilake's own SQL engine; only `sql_task.dashboard` is still `SKIPPED` (no Dashboards API)
-- ✅ **Secrets resolved into real env vars**: `{{secrets/scope/key}}` in `new_cluster.spark_env_vars` (T2.8)
-- ⚠️ **Job history survives restart only with `MINILAKE_PERSIST=1`**: running containers are not resumed, only completed run records
+- ✅ **Secrets resolved into real env vars**: `{{secrets/scope/key}}` in the `spark_env_vars` of a task's cluster or shared job cluster (T2.8)
+- ⚠️ **Job history survives restart only with `MINILAKE_PERSIST=1`**: running containers are not resumed, and a run that was active comes back as failed
 - ⚠️ **Requires Docker socket for `notebook_task`/`spark_python_task`**: falls back to a plain-subprocess executor with `MINILAKE_JOB_EXECUTOR=subprocess` if no Docker socket is available (T1.4)
 
 #### DBFS / Files

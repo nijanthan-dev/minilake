@@ -6,10 +6,12 @@ Everything is set through environment variables. Nothing needs a config file.
 
 ### Core
 
+An empty variable means the default.
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `MINILAKE_PORT` | `8000` | HTTP port |
-| `MINILAKE_BIND_HOST` | `127.0.0.1` | Bind address. The Docker image sets `0.0.0.0` so the port is reachable from outside the container |
+| `MINILAKE_BIND_HOST` | `127.0.0.1` | Bind address. `MINILAKE_HOST` is another name for it. MiniLake has no authentication, so with `0.0.0.0` outside Docker your whole network can use it. The Docker image sets `0.0.0.0` so the port is reachable from outside the container |
 | `MINILAKE_DATA_DIR` | `./data` | Where catalogs, workspace files, DBFS and Delta data live |
 | `MINILAKE_VERBOSE` | unset | `1` for full `INFO` logs (per-request access logs, SQL and job traces). Off by default, only the startup banner and warnings appear |
 | `MINILAKE_SERVICES` | (all) | Comma-separated allowlist, e.g. `unity_catalog,sql_statements,sql_warehouses` |
@@ -55,6 +57,12 @@ These differ from Databricks:
 |---|---|---|
 | `MINILAKE_PERSIST` | unset | `1` to snapshot state as JSON on shutdown and restore it on startup |
 | `MINILAKE_SNAPSHOT_PATH` | under `MINILAKE_DATA_DIR` | Explicit snapshot location |
+
+MiniLake does not overwrite a snapshot that it cannot read. It renames the file to
+`snapshot.json.bad-<number>`, logs the new path and starts with no saved state. The file can
+hold secrets as plain text, and a reset does not delete it, so delete it when you do not need it.
+If only one service cannot restore its part, the snapshot keeps the old entry of that service.
+Changes to that service are not saved until a reset.
 
 ### Job execution
 
@@ -114,7 +122,8 @@ Covered in [MCP overview](mcp/index.md#configuration).
 MiniLake has no telemetry: no usage data, crash reports or traces go to the authors of this fork,
 to the original project or to anyone else. Logs stay on your machine. JupyterLab's update check,
 news feed and PyPI extension list are off, and so is FastAPI's OpenTelemetry export, even when
-your environment has `OTEL_*` variables.
+your environment has `OTEL_*` variables. The optional `delta-writer` extra installs delta-rs, which can
+export traces, but only after a call to its `init_tracing()`. MiniLake does not call it.
 
 These connections are downloads. As with any download, the server sees your IP address and the
 version that you ask for:

@@ -31,7 +31,7 @@ Website: <https://dmux.github.io/minilake/>
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_ACCOUNT_HOSTS=127.0.0.1 \
   -e MINILAKE_SQL_DIALECT=databricks \
-  ghcr.io/nijanthan-dev/minilake:1.11.1
+  ghcr.io/nijanthan-dev/minilake:1.12.0
 
 curl http://localhost:8000/_minilake/health
 ```

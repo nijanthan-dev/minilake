@@ -8,7 +8,7 @@ import re
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import PlainTextResponse
 
 from minilake.models.accounts import (
@@ -146,7 +146,19 @@ async def replace_budget_policy(account_id: str, record_id: str, req: BudgetPoli
     return _store_budget_policy(account_id, record_id, req)
 
 
-add_read_routes(router, ACCOUNT_V21 + "/budget-policies", _BUDGET_POLICIES, list_key="policies")
+@router.get(ACCOUNT_V21 + "/budget-policies", response_model=None)
+async def list_budget_policies(
+    account_id: str,
+    name: str = Query("", alias="filter_by.policy_name"),
+    descending: bool = Query(False, alias="sort_spec.descending"),
+) -> Dict[str, List[Record]]:
+    """List the policies by name, which is the only field that the API can sort by."""
+    policies = account(account_id)[_BUDGET_POLICIES.store].values()
+    found = [p for p in policies if name.lower() in p["policy_name"].lower()]
+    return {"policies": sorted(found, key=lambda p: p["policy_name"].lower(), reverse=descending)}
+
+
+add_read_routes(router, ACCOUNT_V21 + "/budget-policies", _BUDGET_POLICIES, list_all=False)
 
 
 # -------------------------------------------------------------------------- log delivery

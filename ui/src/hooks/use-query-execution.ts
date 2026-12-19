@@ -1,12 +1,13 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef } from "react";
+import { useCallback } from "react";
 import { toast } from "sonner";
 
+import { abortRequest, startRequest } from "@/lib/active-requests";
 import { errorMessage } from "@/lib/api/client";
-import { cancelStatement, executeStatement } from "@/lib/api/sql";
-import { applyAutoLimit } from "@/lib/sql-identifier";
+import { executeStatement } from "@/lib/api/sql";
+import { hasOwnLimit } from "@/lib/sql-identifier";
 import { useEditorTabsStore } from "@/stores/editor-tabs";
 import { useWorkspaceStore } from "@/stores/workspace";
 
@@ -15,50 +16,46 @@ import { useWorkspaceStore } from "@/stores/workspace";
  *
  * minilake executes statements synchronously: there is no PENDING/RUNNING to
  * poll for, so "running" here is the lifetime of a single HTTP request, and
- * cancelling means aborting that request and telling the server about it.
+ * cancelling means aborting that request. The server sends the statement id only with the
+ * result, so there is no id to cancel while the statement runs.
  */
 export function useQueryExecution() {
   const queryClient = useQueryClient();
   const setResult = useEditorTabsStore((s) => s.setResult);
-  const abortControllers = useRef(new Map<string, AbortController>());
-  const statementIds = useRef(new Map<string, string>());
 
   const run = useCallback(
-    async (tabId: string, sql: string) => {
+    async (tabId: string, statement: string) => {
       const { warehouseId, catalog, schema, autoLimit, autoLimitRows } = useWorkspaceStore.getState();
 
-      if (!sql.trim()) return;
+      if (!statement.trim()) return;
       if (!warehouseId) {
         toast.error("Select or create a warehouse first");
         return;
       }
 
-      const statement = autoLimit ? applyAutoLimit(sql, autoLimitRows) : sql;
-
-      abortControllers.current.get(tabId)?.abort();
-      const controller = new AbortController();
-      abortControllers.current.set(tabId, controller);
+      const request = { warehouseId, statement, catalog, schema };
+      const active = startRequest(tabId);
 
       setResult(tabId, { status: "running", executedSql: statement });
       const startedAt = performance.now();
 
       try {
         const response = await executeStatement({
-          warehouseId,
-          statement,
-          catalog,
-          schema,
-          signal: controller.signal,
+          ...request,
+          rowLimit: autoLimit && !hasOwnLimit(statement) ? autoLimitRows : undefined,
+          signal: active.signal,
         });
-        statementIds.current.set(tabId, response.statement_id);
+        if (!active.isCurrent()) return;
         setResult(tabId, {
           status: "succeeded",
           response,
+          request,
           elapsedMs: Math.round(performance.now() - startedAt),
           executedSql: statement,
         });
       } catch (error) {
-        if (controller.signal.aborted) {
+        if (!active.isCurrent()) return;
+        if (active.signal.aborted) {
           setResult(tabId, { status: "canceled", executedSql: statement });
         } else {
           setResult(tabId, {
@@ -69,7 +66,7 @@ export function useQueryExecution() {
           });
         }
       } finally {
-        abortControllers.current.delete(tabId);
+        active.finish();
         // Both successes and failures land in query history, so the panel is
         // stale either way.
         void queryClient.invalidateQueries({ queryKey: ["query-history"] });
@@ -78,13 +75,5 @@ export function useQueryExecution() {
     [queryClient, setResult],
   );
 
-  const cancel = useCallback((tabId: string) => {
-    abortControllers.current.get(tabId)?.abort();
-    const statementId = statementIds.current.get(tabId);
-    // Best effort: the server records the CANCELED status for history even though
-    // synchronous execution has usually already finished by the time this lands.
-    if (statementId) void cancelStatement(statementId).catch(() => undefined);
-  }, []);
-
-  return { run, cancel };
+  return { run, cancel: abortRequest };
 }

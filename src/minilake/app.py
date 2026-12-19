@@ -19,7 +19,7 @@ from minilake import notebook as notebook_server
 from minilake.admin import register_service_state_functions, set_duckdb_pool
 from minilake.admin import router as admin_router
 from minilake.config import settings
-from minilake.docker_executor import prewarm_spark_image
+from minilake.docker_executor import prewarm_spark_image, stop_all
 from minilake.duckdb_pool import DuckDBPool
 from minilake.errors import install_exception_handlers
 from minilake.persistence import load_state, save_state
@@ -185,18 +185,22 @@ async def lifespan(app: FastAPI):
         if settings.notebook_enabled:
             asyncio.create_task(notebook_server.start())
 
-        yield
-
-        logger.info("minilake shutting down...")
-        await notebook_server.stop()
-        if settings.persist_state:
-            get_funcs = {name: funcs["get_state"] for name, funcs in state_functions.items()}
-            await save_state(settings.resolved_snapshot_path, get_funcs)
-        if _duckdb_pool:
-            await _duckdb_pool.close_all()
-        mcp_client = getattr(app.state, "mcp_client", None)
-        if mcp_client is not None:
-            await mcp_client.aclose()
+        try:
+            yield
+        finally:
+            # `finally`: the server can also cancel this, for example when its HTTPS port is busy.
+            # The state comes first, because a supervisor can kill the process while the others stop.
+            logger.info("minilake shutting down...")
+            if settings.persist_state:
+                get_funcs = {name: funcs["get_state"] for name, funcs in state_functions.items()}
+                await save_state(settings.resolved_snapshot_path, get_funcs)
+            await stop_all()
+            await notebook_server.stop()
+            if _duckdb_pool:
+                await _duckdb_pool.close_all()
+            mcp_client = getattr(app.state, "mcp_client", None)
+            if mcp_client is not None:
+                await mcp_client.aclose()
 
 
 def _resolve_ui_dir() -> Path | None:

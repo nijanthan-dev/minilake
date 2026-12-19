@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class ErrorResponse(BaseModel):
     message: str
 
 
-def _describe_validation_error(exc: RequestValidationError) -> str:
+def _describe_validation_error(exc: RequestValidationError | ValidationError) -> str:
     """Render FastAPI's structured validation errors as one readable sentence."""
     parts = []
     for error in exc.errors():
@@ -55,6 +55,13 @@ def _describe_validation_error(exc: RequestValidationError) -> str:
         location = ".".join(str(p) for p in error.get("loc", ()) if p not in ("body", "query"))
         parts.append(f"{location}: {error.get('msg', 'invalid')}" if location else error.get("msg", "invalid"))
     return "; ".join(parts) or "Invalid request body"
+
+
+def invalid_fields_error(exc: ValidationError) -> DatabricksError:
+    """The 400 for an update whose values do not fit the stored object."""
+    return DatabricksError(
+        error_code="INVALID_PARAMETER_VALUE", message=_describe_validation_error(exc), status_code=400
+    )
 
 
 def install_exception_handlers(app: FastAPI) -> None:

@@ -9,7 +9,7 @@ import json
 from typing import Any
 
 from minilake.config import settings
-from minilake.mcp.client import MinilakeClient
+from minilake.mcp.client import MinilakeClient, url_name
 
 _UC = "/api/2.1/unity-catalog"
 
@@ -26,6 +26,7 @@ CAPABILITIES = """\
 - **Jobs**: real execution via spark-submit in sibling Spark containers, real DAG
   scheduling (`depends_on`, `run_if`), real captured stdout/stderr.
 - **Workspace, DBFS, Files, Volumes**: real bytes on disk.
+- **Saved queries, alerts, query history**: real CRUD and a real record of executed SQL.
 - **Secrets**: real CRUD; values readable only inside job containers, never via the API.
 
 ## Emulated without real backing
@@ -36,9 +37,8 @@ CAPABILITIES = """\
 
 ## Not emulated: these return NOT_IMPLEMENTED, retrying will not help
 billing, usage, ml, model_registry, vectorsearch, feature_store, dataquality,
-qualitymonitor, dashboards, queries, alerts, query_history, marketplace, sharing,
-provisioning, settings, networking, cleanrooms, apps, agentbricks, pipelines (DLT),
-serving, disasterrecovery, postgres, oauth2.
+qualitymonitor, dashboards, marketplace, sharing, provisioning, settings, networking,
+cleanrooms, apps, agentbricks, pipelines (DLT), serving, disasterrecovery, postgres, oauth2.
 
 Also unsupported: Secrets ACLs, Repos/Git, .ipynb and non-Python notebooks, dbt and
 pipeline job tasks.
@@ -220,7 +220,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
 
     @mcp.resource("minilake://pyspark-guide", mime_type="text/markdown")
     def pyspark_guide() -> str:
-        """How to write PySpark that actually runs here: read/write by path, not by name."""
+        """How to write PySpark that actually runs here: Delta by path, or by name with the connector."""
         return PYSPARK_GUIDE
 
     @mcp.resource("minilake://catalogs", mime_type="application/json")
@@ -249,7 +249,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
     @mcp.resource("minilake://table/{full_name}", mime_type="application/json")
     async def table_detail(full_name: str) -> str:
         """One table's columns, type and (for EXTERNAL tables) storage location."""
-        body = await client.get(f"{_UC}/tables/{full_name}")
+        body = await client.get(f"{_UC}/tables/{url_name(full_name)}")
         return json.dumps(
             {
                 "full_name": body.get("full_name"),

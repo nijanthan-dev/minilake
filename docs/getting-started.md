@@ -56,6 +56,10 @@ Catalog Spark jars are both resolved at build time and shipped inside it, so a c
 reads EXTERNAL Delta tables on an air-gapped machine. `./scripts/verify-offline.sh` proves
 it by running the image under `docker run --network none`.
 
+To build a smaller image without MCP, JupyterLab and the Spark jars, use
+`docker build --build-arg EXTRAS= --build-arg SPARK_JARS=no-jars .`. It still has the API, the web UI,
+SQL and Delta reads. Check it with `./scripts/verify-offline.sh <image> core`.
+
 One thing an image cannot contain is another image. If you want Jobs to run on real Spark
 offline, pull the executor image once while you still have network:
 
@@ -139,9 +143,9 @@ curl http://localhost:8000/_minilake/services
 `reset` is the one that earns its keep: call it in `setUp`/`beforeEach` and every test gets
 a clean workspace without restarting the container.
 
-> **What reset does not do:** it drops in-memory metadata, and detaches and deletes each
-> catalog's DuckDB file. Files written outside a catalog (Workspace, DBFS, EXTERNAL Delta
-> data under `storage_location`) survive on disk, because minilake never owned them.
+> **What reset keeps:** the files of volumes, and the Delta files of EXTERNAL tables. It
+> deletes everything else: the catalogs with their MANAGED tables, and the Workspace, DBFS
+> and Files API files. `reset?full=true` deletes the volumes too.
 
 ## Where to next
 

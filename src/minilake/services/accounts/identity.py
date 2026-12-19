@@ -175,14 +175,14 @@ def _add_principal_routes(kind: str) -> None:
     spec = _PRINCIPALS[kind]
     resource, item_key, id_field = spec.resource, spec.item_key, spec.id_field
     path = f"{_V2}/{kind}"
+    model = scim.RESOURCES[resource][0]
 
     async def create(account_id: str, body: Dict[str, Any]) -> Record:
         if not body.get(spec.name_field):
             raise invalid(f"{spec.name_field} is required")
         record = _to_scim(kind, {k: v for k, v in body.items() if k != id_field}, {})
-        model, schema, _unique, _label = scim.RESOURCES[resource]
         directory = account(account_id)["scim"]
-        return _to_v2(kind, scim.create_principal(directory, resource, model(**record, schemas=[schema])), account_id)
+        return _to_v2(kind, scim.create_principal(directory, resource, scim.validated(model, record)), account_id)
 
     async def list_(account_id: str, filter: Optional[str] = None) -> Dict[str, List[Record]]:
         records = [_to_v2(kind, r, account_id) for r in account(account_id)["scim"][resource].values()]
@@ -198,7 +198,7 @@ def _add_principal_routes(kind: str) -> None:
         stored = scim.get_principal(directory, resource, record_id)
         allowed = {f.split(".")[0] for f in spec.fields} - {id_field} | ({spec.status} if spec.status else set())
         changed = masked(_to_v2(kind, stored, account_id), body, update_mask, allowed, whole_record=True)
-        record = _to_scim(kind, changed, stored)
+        record = scim.validated(model, _to_scim(kind, changed, stored))
         return _to_v2(kind, scim.put_principal(directory, resource, record_id, record), account_id)
 
     async def delete(account_id: str, record_id: str) -> dict:
@@ -318,7 +318,7 @@ def _parent_groups(acct: Account, principal_id: str) -> List[Record]:
             if group["id"] not in found and any(m.get("value") == member for m in group.get("members") or []):
                 found[group["id"]] = group
                 todo.append(group["id"])
-    return sorted(found.values(), key=lambda group: int(group["id"]))
+    return sorted(found.values(), key=lambda group: (as_int(group["id"]) or 0, group["id"]))
 
 
 def _parent_group_view(account_id: str, child: str, group: Record) -> Record:
@@ -367,7 +367,7 @@ async def get_me(account_id: str) -> Record:
 def _my_groups(account_id: str) -> List[Record]:
     acct = account(account_id)
     groups = _parent_groups(acct, _me(acct)["id"])
-    return [_parent_group_view(account_id, "me", g) | {"group_name": g["displayName"]} for g in groups]
+    return [_parent_group_view(account_id, "me", g) | clean({"group_name": g.get("displayName")}) for g in groups]
 
 
 @router.get(_V2 + "/me/transitive-parent-groups", response_model=None)

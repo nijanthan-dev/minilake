@@ -142,7 +142,7 @@ class DuckDBPool:
         re-attaches every known catalog, since ATTACH state doesn't persist
         across connection lifetimes)."""
         conn = await self.get_uc_connection()
-        path = self._catalog_db_path(catalog_name)
+        path = str(self._catalog_db_path(catalog_name)).replace("'", "''")
         async with self._uc_lock:
             conn.execute(f"ATTACH IF NOT EXISTS '{path}' AS \"{catalog_name}\"")
 
