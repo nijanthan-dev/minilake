@@ -1,6 +1,7 @@
 """Workspace endpoints tests: real file-backed notebook storage."""
 
 import base64
+from uuid import uuid4
 
 import pytest
 from databricks.sdk import WorkspaceClient
@@ -169,3 +170,14 @@ def test_workspace_import_non_source_format_not_implemented(workspace_client: Wo
         )
 
     print("✓ Non-SOURCE import format returns 501")
+
+
+@pytest.mark.workflow
+def test_upload_of_the_sdk_stores_the_same_bytes(workspace_client: WorkspaceClient):
+    path, content = f"/upload_{uuid4().hex[:8]}.py", "# Databricks notebook source\nprint('é')\n".encode()
+    workspace_client.workspace.upload(path, content)
+    assert workspace_client.workspace.download(path).read() == content
+    with pytest.raises(DatabricksError, match="already exists"):
+        workspace_client.workspace.upload(path, content)
+    workspace_client.workspace.upload(path, b"print(2)\n", overwrite=True)
+    assert workspace_client.workspace.download(path).read() == b"print(2)\n"

@@ -15,7 +15,9 @@ see files written under `settings.data_dir` (e.g. imported workspace notebooks).
 
 import asyncio
 import contextlib
+import functools
 import hashlib
+import io
 import logging
 import os
 import re
@@ -23,6 +25,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import tarfile
 import threading
 import time
 import uuid
@@ -32,7 +35,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 from urllib.parse import urlparse
 
 import docker
-from docker.errors import APIError, DockerException
+from docker.errors import APIError, DockerException, ImageNotFound
 
 from minilake import notebook_source
 from minilake.config import ensure_writable_dir, settings
@@ -295,8 +298,12 @@ def _run_container_sync(
     env: Optional[Dict[str, str]] = None,
     extra_hosts: Optional[Dict[str, str]] = None,
     handle: Optional[StopHandle] = None,
+    links: Optional[Dict[str, Path]] = None,
 ) -> ExecutionResult:
-    """Blocking: spawn a container, wait for it, collect logs, remove it."""
+    """Blocking: spawn a container, wait for it, collect logs, remove it.
+
+    `links` are paths that the container gets, such as `/Workspace`, and where they lead.
+    """
     handle = handle or StopHandle()
     client = _get_client()
     container = None
@@ -307,7 +314,8 @@ def _run_container_sync(
             container.stop(timeout=5)
 
     try:
-        container = client.containers.run(
+        create = functools.partial(
+            client.containers.create,
             image,
             name=name,
             command=command,
@@ -321,8 +329,15 @@ def _run_container_sync(
             # Spark image runs as a non-root UID whose entrypoint needs a writable
             # cwd (e.g. to write java_opts.txt). Let the image use its own default
             # writable work dir; the script path passed in is always absolute.
-            detach=True,
         )
+        try:
+            container = create()
+        except ImageNotFound:
+            client.images.pull(image, tag=None if ":" in image.rsplit("/", 1)[-1] or "@" in image else "latest")
+            container = create()
+        if links:
+            _add_links(container, links)
+        container.start()
         timed_out = False
         try:
             with handle.watch(stop):
@@ -354,6 +369,20 @@ def _run_container_sync(
                 container.remove(force=True)
             except DockerException:
                 pass
+
+
+def _add_links(container: Any, links: Dict[str, Path]) -> None:
+    """Make links in the root folder of a container. Its own user cannot write there, but Docker can."""
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tar:
+        for name, target in links.items():
+            link = tarfile.TarInfo(name.lstrip("/"))
+            link.type, link.linkname, link.mode = tarfile.SYMTYPE, str(target), 0o777
+            tar.addfile(link)
+    try:
+        container.put_archive("/", archive.getvalue())
+    except DockerException as e:
+        logger.warning(f"Could not add {', '.join(links)} to the job container: {e}")
 
 
 def _own_container_address(network: Optional[str]) -> Optional[str]:
@@ -582,8 +611,16 @@ async def run_python_task(
     # Not the command: it holds the package index URLs, which can have credentials, and the job
     # parameters. services/jobs.py logs the run and the task.
     logger.info(f"Running job task in container: image={spark_image}")
+    links = {"/Volumes": settings.data_dir / "volumes", "/Workspace": settings.data_dir / "workspace" / "Workspace"}
     return await _run_in_thread(
-        handle, _run_container_sync, spark_image, command, volumes, timeout_seconds, job_env, extra_hosts
+        handle,
+        functools.partial(_run_container_sync, links=links),
+        spark_image,
+        command,
+        volumes,
+        timeout_seconds,
+        job_env,
+        extra_hosts,
     )
 
 
@@ -597,12 +634,14 @@ async def run_notebook_task(
     pypi_index_urls: Optional[List[str]] = None,
     handle: Optional[StopHandle] = None,
     task_values: Optional[Dict[str, Dict[str, Any]]] = None,
+    names: Optional[List[str]] = None,
 ) -> ExecutionResult:
     """Run a Databricks notebook as a job task, with `spark` and `dbutils` ready to use.
 
     spark-submit gets a launcher that ends in `.py`, so the notebook itself needs no file
     extension. Raises `UnsupportedNotebookError` for a notebook that cannot run here.
-    `task_values` are those of the earlier tasks. The other arguments are those of
+    `task_values` are those of the earlier tasks. `names` is for a Python file that uses names of
+    Databricks, see `notebook_source.databricks_names`. The other arguments are those of
     `run_python_task`.
     """
     has_spark = _executor_mode() != "subprocess"
@@ -611,7 +650,7 @@ async def run_notebook_task(
         **minilake_serverless.dbfs_conf(str(settings.data_dir)),  # `dbfs:/...` paths also work in classic Spark
         **(DELTA_SPARK_CONF if has_delta else {}),
     }
-    with notebook_run(notebook_path, "classic" if has_spark else None, conf, task_values) as run:
+    with notebook_run(notebook_path, "classic" if has_spark else None, conf, task_values, names) as run:
         # `%pip install` puts its libraries here: in the container, or in the folder of the run.
         libraries = "/tmp/notebook-libraries" if has_spark else str(run.folder / "libraries")
         result = await run_python_task(
@@ -640,13 +679,14 @@ def notebook_run(
     spark: Optional[str],
     spark_conf: Optional[Dict[str, str]] = None,
     task_values: Optional[Dict[str, Dict[str, Any]]] = None,
+    names: Optional[List[str]] = None,
 ) -> Iterator[NotebookRun]:
     """Keep the launcher and the output of a notebook on the shared data volume while it runs."""
     folder = settings.data_dir / _NOTEBOOK_RUNS_DIRNAME / uuid.uuid4().hex
     ensure_writable_dir(folder)
     try:
         launcher = notebook_source.write_launcher(
-            folder, notebook_path, settings.data_dir, spark, spark_conf, task_values
+            folder, notebook_path, settings.data_dir, spark, spark_conf, task_values, names
         )
         make_files_writable()
         # The notebook runs in its own folder, and can write there.

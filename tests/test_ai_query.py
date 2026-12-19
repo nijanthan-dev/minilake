@@ -44,7 +44,7 @@ def query(**fields):
 
 
 def test_request_has_the_format_of_openai(model, monkeypatch):
-    assert query(model_parameters={"max_tokens": 5}).json() == {"response": "fine", "error": None}
+    assert query(model_parameters={"max_tokens": 5}).json() == {"response": "fine"}
     path, body = model.requests[-1]
     assert path == "/v1/chat/completions"
     assert body == {"model": "m", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 5, "temperature": 0.0}

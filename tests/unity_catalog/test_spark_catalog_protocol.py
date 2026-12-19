@@ -81,7 +81,7 @@ def test_temporary_path_credentials_are_vended(workspace_client):
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["expiration_time"] is None
+    assert "expiration_time" not in response.json()
 
 
 @pytest.mark.error

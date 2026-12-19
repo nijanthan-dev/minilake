@@ -24,6 +24,7 @@ from minilake.duckdb_pool import DuckDBPool
 from minilake.errors import install_exception_handlers
 from minilake.external_tables import for_spark
 from minilake.persistence import load_state, save_state
+from minilake.responses import DatabricksJSONResponse
 from minilake.serverless import is_available as serverless_is_available
 from minilake.services import get_enabled_routers, get_service_module, get_state_functions
 from minilake.services.workspace import ensure_user_home
@@ -311,6 +312,7 @@ def create_app() -> FastAPI:
         version=__version__,
         lifespan=lifespan,
         telemetry=_NO_TELEMETRY,
+        default_response_class=DatabricksJSONResponse,
     )
 
     # Install exception handlers (DatabricksError -> {error_code, message})

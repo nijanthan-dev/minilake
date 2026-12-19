@@ -19,9 +19,11 @@ from databricks.sdk.service.jobs import (
     NotebookTask,
     Run,
     RunIf,
+    RunResultState,
     SparkPythonTask,
     SqlTask,
     SqlTaskFile,
+    SubmitTask,
     Task,
     TaskDependency,
 )
@@ -445,6 +447,29 @@ def test_job_run_notebook_with_dbutils_and_magic_commands(workspace_client: Work
 
 
 @pytest.mark.serial
+@pytest.mark.workflow
+def test_python_file_gets_the_names_and_folders_of_databricks(workspace_client: WorkspaceClient):
+    """The VS Code extension runs a Python file through a file like this one."""
+    folder = f"/Users/minilake-user/files_{uuid4().hex[:8]}"
+    main = b"print('rows', spark.range(3).count(), display.__name__, __name__)\n"
+    wrapper = f"""import os, runpy
+os.chdir("/Workspace{folder}")
+names = {{"spark": spark, "dbutils": dbutils, "sql": sql, "display": display, "sc": sc, "sqlContext": sqlContext}}
+runpy.run_path("/Workspace{folder}/main.py", run_name="__main__", init_globals=names)
+print(sqlContext.sql("SELECT 7").first()[0], sc.parallelize([1, 2]).sum(), os.path.isdir("/Volumes"))
+"""
+    api = workspace_client.api_client
+    api.do("POST", f"/api/2.0/workspace-files/import-file/Workspace{folder}/main.py", data=main)
+    workspace_client.workspace.upload(f"{folder}/wrapper.py", wrapper.encode())
+    # The job names the folder with the prefix, and the file was stored without it.
+    task = SparkPythonTask(python_file=f"/Workspace{folder}/wrapper.py")
+    run = workspace_client.jobs.submit(tasks=[SubmitTask(task_key="t", spark_python_task=task)]).result(RUN_TIMEOUT)
+    output = workspace_client.jobs.get_run_output(run.tasks[0].run_id)
+    assert run.state.result_state == RunResultState.SUCCESS, output.logs
+    assert "FutureWarning" not in output.logs
+    assert "rows 3 display __main__" in output.logs and "7 3 True" in output.logs
+
+
 @pytest.mark.workflow
 def test_job_run_spark_python_task_fails_on_nonzero_exit(workspace_client: WorkspaceClient):
     """End-to-end: a script that exits non-zero produces a real FAILED run."""

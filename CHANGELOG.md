@@ -17,6 +17,12 @@ this file records what changed between releases.
 - **Serverless in the MCP server.** Five new tools list and set up the environments, and create, list and delete
   instances.
 - [A page for the Databricks CLI and bundles](docs/databricks-cli.md), and tests that run the official CLI.
+- **The Databricks extension for VS Code works**: connect, browse, deploy a bundle, and run a Python file or a
+  notebook. [How to connect it](docs/vscode.md).
+- A Python file of a job has `spark`, `dbutils`, `sql`, `display` and the other names of Databricks, as a notebook has.
+- `/Workspace/...` and `/Volumes/...` work as paths in classic Spark jobs. Before, only serverless had them.
+- `GET /api/2.2/jobs/runs/export` returns the notebook of a run and its output as an HTML page.
+- `WorkspaceClient().workspace.upload` works. Before, MiniLake refused its form.
 - A volume keeps the `storage_location` that you give it.
 
 ### Changed
@@ -24,10 +30,13 @@ this file records what changed between releases.
 - **The SQL API sends every value as text, as Databricks does**: `[["1", "Ana"]]` and not `[[1, "Ana"]]`. Clients
   written in Go, such as `databricks experimental aitools tools query`, refused the numbers. If your code depends
   on numbers, convert the values by the types in `manifest.schema`, or send the header `X-MiniLake-Values: typed`.
+- **An answer leaves out a field that has no value, as Databricks does.** Before, it was `null`, and newer clients
+  such as the VS Code extension refuse that. A `null` in the rows of a SQL result stays.
 - An `EXTERNAL` volume needs a `storage_location`, as in Databricks, and a `MANAGED` volume cannot have one.
 
 ### Fixed
 
+- A job finds its file with and without `/Workspace` at the start of the path.
 - `databricks fs cp file dbfs:/tmp` works on a new server. Before, `/tmp` did not exist.
 - A `STRUCT`, `MAP` or `ARRAY` in a SQL result is JSON text. Before, it was the text of a Python value.
 

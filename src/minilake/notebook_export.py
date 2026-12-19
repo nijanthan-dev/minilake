@@ -50,8 +50,11 @@ def to_jupyter(content: bytes) -> bytes:
     return (json.dumps(notebook, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
 
 
-def to_html(content: bytes, name: str) -> bytes:
-    """The notebook as one HTML page that loads nothing. Raises ValueError as `to_jupyter` does."""
+def to_html(content: bytes, name: str, output: str = "") -> bytes:
+    """The notebook as one HTML page that loads nothing, with the output of a run of it at the end.
+
+    Raises ValueError as `to_jupyter` does.
+    """
     text = _decode(content)
     notebook = _parse_jupyter(text)
     cells = _source_cells(text)[1] if notebook is None else _jupyter_cells(notebook)
@@ -62,6 +65,8 @@ def to_html(content: bytes, name: str) -> bytes:
         kind = "markdown" if cell.is_markdown else "code"
         # The line break after <pre> is not part of the text, so one in the cell would be lost.
         body.append(f'<pre class="{kind}">\n{html.escape(cell.text)}</pre>')
+    if output:
+        body.append(f'<h2>Output</h2>\n<pre class="code">\n{html.escape(output)}</pre>')
     title = html.escape(name)
     page = f"""<!DOCTYPE html>
 <html lang="en">

@@ -212,7 +212,7 @@ def test_table_dropped_with_sql_is_forgotten(api, names, prefix, run_sql):
     assert api("GET", f"{UC}/tables", params=names).json()["tables"] == []
     created = _table(api, names, "one")
     assert created.status_code == 200
-    assert created.json()["comment"] is None
+    assert "comment" not in created.json()
     assert api("GET", f"{UC}/permissions/TABLE/{prefix}.one").json()["privilege_assignments"] == []
 
 
@@ -335,7 +335,7 @@ def test_functions_are_paged(api, names):
         params = {**names, "max_results": 2, "page_token": token}
         page = api("GET", f"{UC}/functions", params=params).json()
         seen.append([f["name"] for f in page["functions"]])
-        token = page["next_page_token"]
+        token = page.get("next_page_token")
         if token is None:
             break
     assert seen == [["f1", "f2"], ["f3"]]

@@ -14,7 +14,7 @@ from threading import Thread
 
 import pytest
 
-from minilake import docker_executor
+from minilake import docker_executor, notebook_source
 from minilake.serverless_image.dbruntime import load_notebook, split_sql
 
 HEADER = "# Databricks notebook source\n"
@@ -246,3 +246,38 @@ def test_sql_is_split_at_the_right_semicolons():
         ("SELECT ';', `a;b` -- c;", []),
         ("SELECT :day, x::int", ["day"]),
     ]
+
+
+@pytest.mark.parametrize(
+    "source, names",
+    [
+        ("print(spark.range(3).count())", ["spark"]),
+        ("def load(spark):\n    return sql('SELECT 1')\nload(spark)", ["spark", "sql"]),
+        ("spark = make()\nspark.range(1)\ndisplay(1)", ["display"]),
+        ("from pyspark.sql.functions import udf\nudf(len)", []),
+        ("def f():\n    global spark\n    spark = 1\nprint(spark)", []),
+        ("def f(sql):\n    return sql", []),
+        ("print(", []),
+    ],
+)
+def test_names_that_a_python_file_gets(tmp_path, source, names):
+    script = tmp_path / "main.py"
+    script.write_text(source)
+    assert notebook_source.databricks_names(script) == names
+
+
+def test_python_file_gets_dbutils(lake):
+    script = lake.data_dir / "workspace" / "Shared" / "main.py"
+    script.write_text(
+        "import sys\nfrom lib import answer\nif __name__ == '__main__':\n"
+        "    display(answer)\n    print(sys.argv[1:], __file__ == sys.argv[0])\n"
+        "    dbutils.notebook.exit('done')\n"
+    )
+    (script.parent / "lib.py").write_text("answer = 42\n")
+    names = notebook_source.databricks_names(script)
+    result = asyncio.run(docker_executor.run_notebook_task(str(script), args=["a", "b=1"], names=names))
+    assert result.logs.splitlines() == ["42", "['a', 'b=1'] True", "Notebook exited: done"]
+    assert result.notebook_output["result"] == "done"
+    script.write_text("x = 1\nraise ValueError(dbutils and 'broken')\n")
+    result = asyncio.run(docker_executor.run_notebook_task(str(script), names=["dbutils"]))
+    assert result.exit_code == 1 and 'main.py", line 2' in result.logs and "dbruntime" not in result.logs

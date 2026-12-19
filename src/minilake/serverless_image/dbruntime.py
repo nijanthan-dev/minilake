@@ -35,6 +35,7 @@ import types
 import urllib.error
 import urllib.parse
 import urllib.request
+import warnings
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
@@ -757,6 +758,10 @@ NO_SPARK = "There is no Spark when MINILAKE_JOB_EXECUTOR=subprocess. Use the doc
 NO_SPARK_CONTEXT = "sc is not available on serverless compute. Use spark, with DataFrames."
 
 
+# The names that Databricks gives a notebook or a Python file.
+NAMES = frozenset("spark sc sqlContext sql table udf dbutils display displayHTML getArgument".split())
+
+
 def display(value: Any = None, *args: Any, **kwargs: Any) -> None:
     if callable(getattr(value, "show", None)):
         value.show()
@@ -825,6 +830,7 @@ class Runtime:
         task_values  {task: {name: value}} of the earlier tasks
         output       the file for the exit value and the task values
         next_cell    the first cell to run, after a restart of Python
+        names        for a Python file and not a notebook: the names such as `spark` that it needs
         secrets      the texts that the output must not show. Only in a file that this user can read
     """
 
@@ -860,6 +866,7 @@ class Runtime:
                 else self.spark
                 if unavailable
                 else Unavailable(NO_SPARK_CONTEXT),
+                "sqlContext": self.spark if unavailable else Unavailable(NO_SPARK_CONTEXT),
                 "sql": self.spark if unavailable else self.spark.sql,
                 "table": self.spark if unavailable else self.spark.table,
                 "dbutils": self.dbutils,
@@ -867,6 +874,12 @@ class Runtime:
                 "displayHTML": displayHTML,
                 "getArgument": self.dbutils.widgets.getArgument,
             }
+            if classic:
+                from pyspark.sql import SQLContext
+
+                with warnings.catch_warnings():  # Spark calls it deprecated, but Databricks still has it
+                    warnings.simplefilter("ignore")
+                    self._names["sqlContext"] = SQLContext.getOrCreate(self.spark.sparkContext)
             if not unavailable:
                 from pyspark.sql.functions import udf
 
@@ -955,8 +968,13 @@ class Runtime:
     # Cells
 
     def run(self, names: Dict[str, Any]) -> None:
-        steps = load_notebook(self.path, self.data_dir)
+        is_file = self.context.get("names") is not None
+        steps = [] if is_file else load_notebook(self.path, self.data_dir)
         try:
+            if is_file:
+                with open(self.path, "rb") as stream:
+                    code = compile(stream.read(), self.path, "exec", 0, True)
+                exec(code, names)
             for step in steps:
                 if step.cell >= self.context.get("next_cell", 0):
                     self.cell = step.cell
@@ -1231,7 +1249,8 @@ def main(names: Dict[str, Any], context: Optional[Dict[str, Any]] = None) -> Non
     sys.stdout = _Output(sys.stdout, runtime)
     sys.stderr = _Output(sys.stderr, runtime)
     try:
-        names.update(runtime.names(), __file__=runtime.path)
+        wanted = runtime.context.get("names")
+        names.update({k: v for k, v in runtime.names().items() if wanted is None or k in wanted}, __file__=runtime.path)
         runtime.run(names)
     except SystemExit:
         raise

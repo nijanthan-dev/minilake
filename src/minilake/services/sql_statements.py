@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from fastapi import APIRouter, Query, Request, Response
+from pydantic import BaseModel
 
 from minilake import delta_writer, external_tables
 from minilake.app import get_duckdb_pool
@@ -1599,6 +1600,11 @@ def _for_client(result: Optional[ResultData], request: Request) -> Optional[Resu
     return result.model_copy(update={"data_array": [[_as_text(value) for value in row] for row in result.data_array]})
 
 
+def _reply(answer: BaseModel) -> Response:
+    """Write the JSON here, without a second check of every row by FastAPI."""
+    return Response(answer.model_dump_json(exclude_none=True, by_alias=True), media_type="application/json")
+
+
 def _serialize_chunk(columns: List[str], rows: List[List[Any]], fmt: str) -> tuple[bytes, str]:
     """Serialize one chunk's rows to the requested wire format. Returns (bytes, content_type)."""
     if fmt == "CSV":
@@ -1748,7 +1754,7 @@ def _build_result_data(
 
 
 @router.post("/statements", response_model=ExecuteStatementResponse)
-async def execute_statement(req: ExecuteStatementRequest, request: Request) -> ExecuteStatementResponse:
+async def execute_statement(req: ExecuteStatementRequest, request: Request) -> Response:
     """Execute a SQL statement."""
     # Validate warehouse exists
     from minilake.services import sql_warehouses
@@ -1833,7 +1839,7 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> E
 
         logger.info(f"Statement {statement_id} executed successfully")
 
-        return ExecuteStatementResponse(
+        answer = ExecuteStatementResponse(
             statement_id=statement_id,
             status=StatementStatus(state=StatementState.SUCCEEDED),
             manifest=manifest,
@@ -1842,6 +1848,7 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> E
             started_at=now_ms,
             ended_at=int(time.time() * 1000),
         )
+        return _reply(answer)
 
     # A failed statement is still a statement that ran: record it before re-raising,
     # or query history would only ever show the queries that worked, which is the
@@ -1861,7 +1868,7 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> E
 
 
 @router.get("/statements/{statement_id}", response_model=GetStatementResponse)
-async def get_statement(statement_id: str, request: Request) -> GetStatementResponse:
+async def get_statement(statement_id: str, request: Request) -> Response:
     """Get statement status and result."""
     if statement_id not in _state["statements"]:
         raise DatabricksError(
@@ -1899,7 +1906,7 @@ async def get_statement(statement_id: str, request: Request) -> GetStatementResp
     )
 
     error = stmt.get("error_message")
-    return GetStatementResponse(
+    answer = GetStatementResponse(
         statement_id=statement_id,
         status=StatementStatus(
             state=StatementState(stmt.get("status", "SUCCEEDED")),
@@ -1911,10 +1918,11 @@ async def get_statement(statement_id: str, request: Request) -> GetStatementResp
         started_at=stmt.get("started_at"),
         ended_at=stmt.get("ended_at"),
     )
+    return _reply(answer)
 
 
 @router.get("/statements/{statement_id}/result/chunks/{chunk_index}", response_model=ResultData)
-async def get_result_chunk(statement_id: str, chunk_index: int, request: Request) -> ResultData:
+async def get_result_chunk(statement_id: str, chunk_index: int, request: Request) -> Response:
     """Get metadata (or, for INLINE, the actual data) for a specific result chunk."""
     if statement_id not in _state["statements"]:
         raise DatabricksError(error_code="NOT_FOUND", message=f"Statement '{statement_id}' not found", status_code=404)
@@ -1951,7 +1959,9 @@ async def get_result_chunk(statement_id: str, chunk_index: int, request: Request
                 else None
             ),
         )
-        return ResultData(external_links=[link], row_count=len(chunk_rows), truncated=stmt.get("truncated", False))
+        return _reply(
+            ResultData(external_links=[link], row_count=len(chunk_rows), truncated=stmt.get("truncated", False))
+        )
 
     result = ResultData(
         columns=_column_infos(columns, stmt.get("raw_column_types")),
@@ -1959,7 +1969,7 @@ async def get_result_chunk(statement_id: str, chunk_index: int, request: Request
         row_count=len(chunk_rows),
         truncated=stmt.get("truncated", False),
     )
-    return _for_client(result, request) or result
+    return _reply(_for_client(result, request) or result)
 
 
 @router.get("/statements/{statement_id}/result/chunks/{chunk_index}/data")

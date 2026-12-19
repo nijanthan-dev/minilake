@@ -471,7 +471,8 @@ def test_docker_job_log_has_the_image_but_not_the_command(monkeypatch, caplog, t
     monkeypatch.setattr(docker_executor.settings, "data_dir", tmp_path)
     commands = []
 
-    def fake_run(image, command, *_):
+    def fake_run(image, command, *_, links):
+        assert set(links) == {"/Volumes", "/Workspace"}
         commands.append(command)
         return docker_executor.ExecutionResult(exit_code=0, logs="")
 
@@ -499,7 +500,9 @@ def test_docker_error_does_not_show_index_credentials(monkeypatch, caplog):
     def fail(*args, **kwargs):
         raise DockerException(f"cannot start: pip install --index-url {_SECRET_INDEX} some-lib")
 
-    monkeypatch.setattr(docker_executor, "_get_client", lambda: SimpleNamespace(containers=SimpleNamespace(run=fail)))
+    monkeypatch.setattr(
+        docker_executor, "_get_client", lambda: SimpleNamespace(containers=SimpleNamespace(create=fail))
+    )
     monkeypatch.setattr(docker_executor, "_resolve_network", lambda: None)
     with caplog.at_level(logging.DEBUG):
         result = docker_executor._run_container_sync("image", ["sh"], {}, 1)

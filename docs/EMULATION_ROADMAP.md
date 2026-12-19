@@ -9,14 +9,14 @@ overwritten on the next run.
 
 ## Where we stand
 
-minilake answers **479 of the 1261 endpoints** the `databricks-sdk` calls: 38.0%. That includes
+minilake answers **496 of the 1261 endpoints** the `databricks-sdk` calls: 39.3%. That includes
 every call of `AccountClient`.
 
 That headline number understates things, and the roadmap used to repeat it without
 the qualification. **390 of the missing endpoints are in blocks this project has
 deliberately decided not to emulate** (MLflow, feature store, marketplace, Genie, agents,
 Lakebase, vector search, AI search, serving, clean rooms, apps). Against the
-*reachable* surface, coverage is **479 of 871, about 55%**. That is the number worth
+*reachable* surface, coverage is **496 of 871, about 57%**. That is the number worth
 tracking.
 
 Of the 138 command groups the `databricks` CLI exposes, **31** work end to end, and 59 have no

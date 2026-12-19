@@ -4,7 +4,7 @@
 
 **minilake** is a local Databricks API emulator backed by DuckDB for real SQL execution. This document details all implemented features, APIs, and their current status.
 
-**Coverage:** 479 of the 1261 endpoints the `databricks-sdk` calls (38.0%), or ~55% of
+**Coverage:** 496 of the 1261 endpoints the `databricks-sdk` calls (39.3%), or ~57% of
 the *reachable* surface, once the blocks this project deliberately skips are excluded. Measured, see
 [docs/CLI_COVERAGE.md](docs/CLI_COVERAGE.md) for the generated map and
 [docs/EMULATION_ROADMAP.md](docs/EMULATION_ROADMAP.md) for what to build next.
@@ -574,6 +574,7 @@ after each item, run via
 - `GET /api/2.2/jobs/runs/get` / `list`: Run status + per-task results
 - `POST /api/2.2/jobs/runs/cancel` / `delete`: Cancel a run / delete run history
 - `GET /api/2.2/jobs/runs/get-output`: Real captured stdout/stderr
+- `GET /api/2.2/jobs/runs/export`: The notebook of a run and its output, as HTML
 
 **How real execution works (the point of this feature):** minilake mounts the host's Docker socket (`/var/run/docker.sock`) and, on `run-now`, spawns a **sibling container** from a real Spark image (`apache/spark`, configurable via `MINILAKE_SPARK_IMAGE`) to run the task with `spark-submit`: the same architecture LocalStack uses to execute Lambda functions in real Docker containers rather than faking them in-process. The spawned container shares the same data volume as minilake (via `MINILAKE_DOCKER_VOLUME` or introspection of the running container's own mounts), so it can see workspace files written via the Workspace API, and joins minilake's own Docker network (`MINILAKE_DOCKER_NETWORK` or introspection) so the task can call back into the API, which is what lets Spark resolve `catalog.schema.table` through Unity Catalog. If no Docker socket is available, `MINILAKE_JOB_EXECUTOR=subprocess` falls back to running the task script as a plain local subprocess instead.
 

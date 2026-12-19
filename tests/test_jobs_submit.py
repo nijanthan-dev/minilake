@@ -14,6 +14,7 @@ import pytest
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import DatabricksError
 from databricks.sdk.service.jobs import (
+    NotebookTask,
     RunIf,
     SqlTask,
     SqlTaskFile,
@@ -22,6 +23,7 @@ from databricks.sdk.service.jobs import (
     TaskDependency,
 )
 from databricks.sdk.service.sql import CreateQueryRequestQuery
+from databricks.sdk.service.workspace import Language
 
 from minilake.services import jobs
 
@@ -257,3 +259,27 @@ def test_submit_without_tasks_is_rejected(workspace_client: WorkspaceClient):
     with pytest.raises(DatabricksError) as exc:
         workspace_client.jobs.submit(run_name="empty", tasks=[])
     assert "tasks" in str(exc.value).lower()
+
+
+@pytest.mark.workflow
+def test_export_shows_the_notebook_and_its_output(workspace_client: WorkspaceClient):
+    path = f"/export_{uuid4().hex[:8]}"
+    source = "# Databricks notebook source\nprint('<b>' + 'out' + '</b>')\ndbutils.notebook.exit('the result')\n"
+    workspace_client.workspace.upload(path, source.encode(), language=Language.PYTHON)
+    task = SubmitTask(task_key="nb", notebook_task=NotebookTask(notebook_path=path))
+    run = workspace_client.jobs.submit(run_name="export", tasks=[task]).result(timeout=RUN_TIMEOUT)
+    workspace_client.workspace.delete(path)
+
+    for run_id in (run.run_id, run.tasks[0].run_id):
+        (view,) = workspace_client.jobs.export_run(run_id).views
+        assert view.name == path[1:] and "&lt;b&gt;out&lt;/b&gt;" in view.content and "the result" in view.content
+
+
+@pytest.mark.error
+def test_export_needs_a_notebook_run(workspace_client: WorkspaceClient, warehouse: str, query_id: str):
+    task = SubmitTask(task_key="q", sql_task=SqlTask(warehouse_id=warehouse, query=SqlTaskQuery(query_id=query_id)))
+    run = workspace_client.jobs.submit(run_name="sql", tasks=[task]).result(timeout=RUN_TIMEOUT)
+    with pytest.raises(DatabricksError, match="one notebook task"):
+        workspace_client.jobs.export_run(run.run_id)
+    with pytest.raises(DatabricksError, match="not found"):
+        workspace_client.jobs.export_run(10**15)

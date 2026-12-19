@@ -116,6 +116,8 @@ A `notebook_task` can be a Python or SQL source notebook, or an `.ipynb` file. T
 Notebooks in classic Spark have the same commands. In the built-in JupyterLab, `dbutils` is ready in each
 notebook, but there is no Spark.
 
+A Python file of a `spark_python_task` has the same names ready: `spark`, `dbutils`, `sql`, `display` and the others.
+
 In your own code, `from databricks.sdk.runtime import dbutils` and `DBUtils(spark)` work too.
 
 ## Tables

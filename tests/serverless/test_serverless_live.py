@@ -506,6 +506,14 @@ print("rows", spark.table("{schema}.from_job").count())
     assert sql(api, f"SELECT count(*) FROM {schema}.from_job") == [[12]]
 
 
+def test_python_file_gets_the_names_of_databricks(api):
+    """The file was stored without `/Workspace`. `sc` fails only when the file uses it."""
+    upload(api, "/sl/names.py", b"print('rows', spark.range(4).count(), [dbutils.widgets, sc] and 'ok')\n")
+    run, output = run_job(api, {"spark_python_task": {"python_file": "/Workspace/sl/names.py"}})
+    assert run["state"]["result_state"] == "SUCCESS", output
+    assert output["logs"].strip() == "rows 4 ok"
+
+
 def test_failed_task(api):
     upload(api, "/Workspace/sl/bad.py", b"raise ValueError('my error')")
     run, output = run_job(api, {"spark_python_task": {"python_file": "/Workspace/sl/bad.py"}})

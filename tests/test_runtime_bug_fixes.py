@@ -617,20 +617,25 @@ class _FakeContainers:
         self.start_fails = start_fails
         self.calls = []
         self.existing = {}
+        self.archives = []
         self.stopped = threading.Event()
 
-    def run(self, image, name=None, **options):
+    def create(self, image, name=None, **options):
         container = SimpleNamespace(
             name=name,
+            start=self._start,
+            put_archive=lambda path, data: self.archives.append(data),
             wait=self._wait,
             stop=lambda timeout=None: (self.calls.append("stop"), self.stopped.set()),
             logs=lambda **kwargs: b"log",
             remove=lambda force=False: (self.calls.append("remove"), self.existing.pop(name)),
         )
         self.existing[name] = container
+        return container
+
+    def _start(self):
         if self.start_fails:
             raise APIError("synthetic start error")
-        return container
 
     def get(self, name):
         return self.existing[name]
@@ -776,7 +781,7 @@ def test_cluster_update_with_a_wrong_type_changes_nothing(local_app, mask):
             await update({"policy_id": "none"}, "policy_id", 400)
             await update({"state": "BROKEN", "cluster_name": "new"}, "*", 200)
             (cluster,) = (await _get(client, "/api/2.1/clusters/list"))["clusters"]
-            assert cluster["num_workers"] == 1 and cluster["policy_id"] is None
+            assert cluster["num_workers"] == 1 and "policy_id" not in cluster
             assert cluster["state"] != "BROKEN" and cluster["cluster_name"] == "new"
 
     asyncio.run(scenario())

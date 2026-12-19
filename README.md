@@ -195,6 +195,7 @@ cover it.
 - [Configuration](https://github.com/nijanthan-dev/minilake/blob/main/docs/configuration.md): environment variables, persistence, TLS
 - [Databricks SDK](https://github.com/nijanthan-dev/minilake/blob/main/docs/databricks-sdk.md)
 - [Databricks CLI and bundles](https://github.com/nijanthan-dev/minilake/blob/main/docs/databricks-cli.md)
+- [VS Code extension](https://github.com/nijanthan-dev/minilake/blob/main/docs/vscode.md)
 - [Terraform](https://github.com/nijanthan-dev/minilake/blob/main/docs/terraform.md)
 - [Spark and Delta Lake](https://github.com/nijanthan-dev/minilake/blob/main/docs/spark-and-delta.md)
 - [Serverless compute](https://github.com/nijanthan-dev/minilake/blob/main/docs/serverless.md)

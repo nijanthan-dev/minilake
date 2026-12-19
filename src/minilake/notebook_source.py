@@ -10,8 +10,9 @@ skipped cell would let the job succeed without its work.
 
 import json
 import shutil
+import symtable
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from minilake.serverless_image import dbruntime
 
@@ -33,6 +34,25 @@ dbruntime.main(globals(), context)
 """
 
 
+def databricks_names(script: Path) -> List[str]:
+    """The names such as `spark` that a Python file uses but does not define. Databricks gives them to it."""
+    try:
+        top = symtable.symtable(script.read_bytes(), str(script), "exec")
+    except (OSError, SyntaxError, ValueError):
+        return []  # Python shows the error when it runs the file
+    used, defined, tables = set(), set(), [top]
+    while tables:
+        table = tables.pop()
+        tables += table.get_children()
+        for symbol in table.get_symbols():
+            if table is top or symbol.is_global():
+                if symbol.is_assigned() or symbol.is_imported():
+                    defined.add(symbol.get_name())
+                elif symbol.is_referenced():
+                    used.add(symbol.get_name())
+    return sorted(used & dbruntime.NAMES - defined)
+
+
 def write_launcher(
     folder: Path,
     notebook_path: str,
@@ -40,12 +60,16 @@ def write_launcher(
     spark: Optional[str],
     spark_conf: Optional[Dict[str, str]] = None,
     task_values: Optional[Dict[str, Dict[str, Any]]] = None,
+    names: Optional[List[str]] = None,
 ) -> Path:
     """Check the notebook, and put everything that its run needs into a folder.
 
+    With `names`, `notebook_path` is a Python file that needs only these names.
+
     `spark` is "connect", "classic" or None. `task_values` come from the earlier tasks of the job.
     """
-    dbruntime.load_notebook(notebook_path, str(data_dir))
+    if names is None:
+        dbruntime.load_notebook(notebook_path, str(data_dir))
     context = {
         "path": notebook_path,
         "data_dir": str(data_dir),
@@ -54,6 +78,7 @@ def write_launcher(
         "in_job": True,
         "task_values": task_values or {},
         "output": str(folder / _OUTPUT),
+        "names": names,
     }
     (folder / "context.json").write_text(json.dumps(context), encoding="utf-8")
     shutil.copyfile(_RUNTIME, folder / "dbruntime.py")

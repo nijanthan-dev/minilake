@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Query, Request
 
-from minilake import docker_executor, notebook_source, serverless
+from minilake import docker_executor, notebook_export, notebook_source, serverless
 from minilake.errors import DatabricksError
 from minilake.models.jobs import (
     CancelRunRequest,
@@ -598,7 +598,7 @@ def _find_notebook(notebook_path: str) -> Optional[Path]:
     `databricks bundle` names a notebook without its extension but uploads the file with it.
     The formats that cannot run are found too, so their error is better than "not found".
     """
-    return find_notebook(workspace.resolve_workspace_path(notebook_path))
+    return next(filter(None, map(find_notebook, workspace.workspace_candidates(notebook_path))), None)
 
 
 _TASK_VALUE_RE = re.compile(r"\{\{\s*tasks\.([\w-]+)\.values\.([\w-]+)\s*\}\}")
@@ -739,8 +739,9 @@ async def _execute_task(
         else:
             pypi_packages, pypi_index_urls = _pypi_libraries(task)
             run_task = docker_executor.run_python_task
-            if task.notebook_task:
-                run_task = functools.partial(docker_executor.run_notebook_task, task_values=task_values)
+            names = None if task.notebook_task else notebook_source.databricks_names(script_path)
+            if task.notebook_task or names:
+                run_task = functools.partial(docker_executor.run_notebook_task, task_values=task_values, names=names)
             result = await run_task(
                 str(script_path),
                 args=static_args + argv,
@@ -781,9 +782,10 @@ async def _run_serverless(
         named = [f"--{name}={value}" for name, value in (wheel.named_parameters or {}).items()]
         command = ["wheel", wheel.package_name, wheel.entry_point, *(wheel.parameters or []), *named]
         return await serverless.run_task(environment, command, **common)
-    if task.notebook_task is None:
+    names = None if task.notebook_task else notebook_source.databricks_names(script_path)
+    if names == []:
         return await serverless.run_task(environment, ["script", str(script_path), *args], **common)
-    with docker_executor.notebook_run(str(script_path), "connect", task_values=task_values) as run:
+    with docker_executor.notebook_run(str(script_path), "connect", task_values=task_values, names=names) as run:
         result = await serverless.run_task(environment, ["script", str(run.launcher), *args], **common)
         result.notebook_output = notebook_source.read_output(run.folder)
         return result
@@ -1241,6 +1243,28 @@ async def get_run_output(run_id: int = Query(...)) -> RunOutputResponse:
         message=f"Run {run_id} not found",
         status_code=404,
     )
+
+
+@router.get("/runs/export")
+async def export_run(run_id: int = Query(...)) -> Dict[str, Any]:
+    """The notebook of a task run as an HTML page, with its output. The VS Code extension shows this page."""
+    tasks = [task for run in _state["runs"].values() for task in run.get("tasks") or []]
+    tasks = [task for task in tasks if task.get("run_id") == run_id] or (_state["runs"].get(run_id) or {}).get("tasks")
+    if not tasks:
+        raise DatabricksError(error_code="NOT_FOUND", message=f"Run {run_id} not found", status_code=404)
+    if len(tasks) > 1 or not tasks[0].get("notebook_task"):
+        message = "Only the run of one notebook task can be exported"
+        raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=message, status_code=400)
+    path = tasks[0]["notebook_task"]["notebook_path"]
+    output = _state.get("task_outputs", {}).get(tasks[0]["run_id"]) or {}
+    result = (output.get("notebook_output") or {}).get("result")
+    text = "\n".join(part for part in (output.get("logs"), result, output.get("error")) if part)
+    name = path.rsplit("/", 1)[-1]
+    notebook = _find_notebook(path)
+    # A notebook that was deleted after the run still has its output.
+    content = notebook.read_bytes() if notebook else b"# Databricks notebook source"
+    page = notebook_export.to_html(content, name, text)
+    return {"views": [{"content": page.decode(), "name": name, "type": "NOTEBOOK"}]}
 
 
 # ============================================================================

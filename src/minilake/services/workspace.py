@@ -11,13 +11,14 @@ import logging
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
+from pydantic import ValidationError
 
 from minilake import notebook_export
 from minilake.config import settings
-from minilake.errors import DatabricksError
+from minilake.errors import DatabricksError, invalid_fields_error
 from minilake.models.workspace import (
     DeleteWorkspaceRequest,
     ExportResponse,
@@ -126,17 +127,38 @@ def ensure_user_home() -> None:
     _resolve(f"/Users/{USER_NAME}").mkdir(parents=True, exist_ok=True)
 
 
-def resolve_workspace_path(path: str) -> Path:
-    """Public helper: resolve a workspace path to its real filesystem path.
+def workspace_candidates(path: str) -> List[Path]:
+    """The real files that a workspace path can mean, the one with exactly this path first.
 
-    Used by services/jobs.py to locate the .py file backing a
-    notebook_task/spark_python_task before executing it.
+    On Databricks, `/Users/me` and `/Workspace/Users/me` are the same folder.
     """
-    return _resolve(path)
+    path = _normalize(path)
+    other = path.removeprefix("/Workspace") if path.startswith("/Workspace/") else f"/Workspace{path}"
+    return [_resolve(path), _resolve(other)]
+
+
+def resolve_workspace_path(path: str) -> Path:
+    """The real file of a workspace path. Used by services/jobs.py to run the file of a task."""
+    candidates = workspace_candidates(path)
+    return next((file for file in candidates if file.exists()), candidates[0])
+
+
+async def _import_request(request: Request) -> ImportWorkspaceRequest:
+    """The request as JSON, or as the form that `WorkspaceClient().workspace.upload` sends."""
+    try:
+        if not request.headers.get("content-type", "").startswith("multipart/form-data"):
+            return ImportWorkspaceRequest.model_validate_json(await request.body())
+        async with request.form() as form:
+            fields = dict(form)
+            if hasattr(fields.get("content"), "read"):
+                fields["content"] = base64.b64encode(await fields["content"].read()).decode()
+            return ImportWorkspaceRequest.model_validate(fields)
+    except ValidationError as e:
+        raise invalid_fields_error(e)
 
 
 @router.post("/workspace/import")
-async def import_object(req: ImportWorkspaceRequest) -> dict:
+async def import_object(req: ImportWorkspaceRequest = Depends(_import_request)) -> dict:
     """Import a notebook/file into the workspace (SOURCE format, PYTHON only).
 
     AUTO is accepted as an alias for SOURCE: the real API infers the format
