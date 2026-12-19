@@ -30,5 +30,6 @@ ui/.next/
 ui/out/
 # Monaco is copied in from node_modules by the ui build itself.
 ui/public/monaco/
+ui/public/licenses.txt
 # Staged by the ui build on the host; the image copies it from frontend-builder.
 src/minilake/ui_static/

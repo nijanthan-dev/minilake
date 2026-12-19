@@ -23,23 +23,34 @@ RUN cp /tmp/ivy/jars/io.delta_*.jar /tmp/ivy/jars/io.unitycatalog_*.jar \
        /tmp/ivy/jars/com.google.protobuf_protobuf-java-*.jar /opt/spark/jars/
 COPY *.java /tmp/java/
 RUN cd /tmp/java && javac -nowarn -cp '/opt/spark/jars/*' -d classes *.java && \
-    jar cf /opt/spark/jars/minilake-catalog.jar -C classes .
+    jar --create --date 1980-01-01T00:00:02Z --file /opt/spark/jars/minilake-catalog.jar -C classes .
 
 # Some libraries have no ready build for every processor type, so this stage has a compiler.
-FROM ubuntu:24.04 AS libraries
-ARG ENVIRONMENT
+FROM ubuntu:24.04 AS tools
 RUN apt-get update -qq && \
     apt-get install -y -qq --no-install-recommends python3 python3-dev gcc g++ libpq-dev ca-certificates > /dev/null
+
+# With fixed file times, this folder is the same layer in the images of all environments.
+FROM tools AS engine
+COPY --from=spark /opt/spark /opt/spark
+COPY slim_jars.py /tmp/slim_jars.py
+RUN python3 /tmp/slim_jars.py /opt/spark/jars && find /opt/spark -exec touch --no-dereference --date=@0 {} +
+
+FROM tools AS libraries
+ARG ENVIRONMENT
 COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /usr/local/bin/uv
 COPY requirements-${ENVIRONMENT}.txt /tmp/requirements.txt
 # delta-spark asks for the full pyspark package, which has a second engine in it.
 RUN export UV_BREAK_SYSTEM_PACKAGES=1 UV_LINK_MODE=copy && \
     uv pip install --system --no-cache -r /tmp/requirements.txt && \
     case "$ENVIRONMENT" in 4) delta=4.0.1 ;; 5) delta=4.1.0 ;; 6) delta=4.5.0 ;; esac && \
-    uv pip install --system --no-cache --no-deps "delta-spark==$delta"
+    uv pip install --system --no-cache --no-deps "delta-spark==$delta" && \
+    find /usr/local/lib/python3.12 -type f \( -name '*.so' -o -name '*.so.*' \) ! -name 'attach_linux_*' \
+        -exec strip --strip-unneeded {} +
 COPY databricks_connect/ /usr/local/lib/python3.12/dist-packages/databricks/connect/
 
 FROM ubuntu:24.04
+COPY --from=engine /opt/spark /opt/spark
 ARG ENVIRONMENT
 RUN apt-get update -qq && \
     apt-get install -y -qq --no-install-recommends python3 openjdk-17-jre-headless libpq5 libgomp1 ca-certificates procps > /dev/null && \
@@ -47,12 +58,12 @@ RUN apt-get update -qq && \
     ln -s /usr/bin/python3 /usr/local/bin/python && \
     useradd --uid 185 --gid 0 --create-home spark && \
     mkdir -m 777 /run/minilake && ln -s /run/minilake/Volumes /Volumes && ln -s /run/minilake/Workspace /Workspace
-COPY --from=spark /opt/spark /opt/spark
 COPY --from=libraries /usr/local/lib/python3.12 /usr/local/lib/python3.12
 COPY --from=libraries /usr/local/bin /usr/local/bin
 COPY minilake_serverless.py /opt/minilake/minilake_serverless.py
 COPY dbruntime.py /usr/local/lib/python3.12/dist-packages/dbruntime.py
-RUN echo 'from dbruntime import DBUtils' > /usr/local/lib/python3.12/dist-packages/pyspark/dbutils.py
+RUN cd /usr/local/lib/python3.12/dist-packages && echo 'from dbruntime import DBUtils' > pyspark/dbutils.py && \
+    mkdir /licenses && cp -r pyspark_client-*.dist-info/licenses /licenses/spark
 # Four of these variables stop libraries that would send usage data or download at an import.
 ENV SPARK_HOME=/opt/spark \
     SPARK_REMOTE=sc://localhost:15002 \
