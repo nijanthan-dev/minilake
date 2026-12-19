@@ -37,7 +37,8 @@ RUN apt-get update -qq && \
 FROM tools AS engine
 COPY --from=spark /opt/spark /opt/spark
 COPY slim_jars.py /tmp/slim_jars.py
-RUN python3 /tmp/slim_jars.py /opt/spark/jars && find /opt/spark -exec touch --no-dereference --date=@0 {} +
+# With fixed dates each build gives the same layer, so versions 4, 5 and 6 share it. A layer holds the date of /opt too.
+RUN python3 /tmp/slim_jars.py /opt/spark/jars && find /opt -exec touch --no-dereference --date=@0 {} +
 
 FROM tools AS libraries
 ARG ENVIRONMENT
@@ -53,7 +54,7 @@ RUN export UV_BREAK_SYSTEM_PACKAGES=1 UV_LINK_MODE=copy && \
 COPY databricks_connect/ /usr/local/lib/python3.12/dist-packages/databricks/connect/
 
 FROM ubuntu:24.04
-COPY --from=engine /opt/spark /opt/spark
+COPY --from=engine /opt /opt
 ARG ENVIRONMENT
 RUN apt-get update -qq && \
     apt-get install -y -qq --no-install-recommends python3 openjdk-17-jre-headless libpq5 libgomp1 ca-certificates procps > /dev/null && \
