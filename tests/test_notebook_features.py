@@ -48,6 +48,7 @@ def lake(monkeypatch, tmp_path):
     return Lake()
 
 
+@pytest.mark.crud
 def test_widgets_have_defaults_and_get_the_parameters_of_the_run(lake):
     cells = [
         "dbutils.widgets.text('day', 'mon')\ndbutils.widgets.dropdown('size', 'S', ['S', 'L'])",
@@ -59,6 +60,7 @@ def test_widgets_have_defaults_and_get_the_parameters_of_the_run(lake):
     assert missing.exit_code == 1 and "InputWidgetNotDefined" in missing.logs
 
 
+@pytest.mark.workflow
 def test_file_commands_use_the_same_files_as_the_apis(lake):
     (lake.data_dir / "volumes/c/s/v").mkdir(parents=True)
     out = lake.output(
@@ -75,6 +77,7 @@ def test_file_commands_use_the_same_files_as_the_apis(lake):
     assert (lake.data_dir / "volumes/c/s/v/in/a.txt").read_text() == "hello"
 
 
+@pytest.mark.workflow
 def test_file_commands_hide_and_remove_the_checksums_of_spark(lake):
     folder = lake.data_dir / "volumes/c/s/v"
     folder.mkdir(parents=True)
@@ -91,12 +94,14 @@ def test_file_commands_hide_and_remove_the_checksums_of_spark(lake):
     assert sorted(path.name for path in (lake.data_dir / "dbfs/copy").iterdir()) == ["a", "b", "c"]
 
 
+@pytest.mark.workflow
 def test_file_commands_stay_in_the_data_folder(lake):
     (lake.data_dir.parent / "outside.txt").write_text("not for you")
     result = lake.run("print(dbutils.fs.head('dbfs:/../../outside.txt'))")
     assert result.exit_code == 1 and "not for you" not in result.logs
 
 
+@pytest.mark.workflow
 def test_run_command_shares_names_and_notebook_run_does_not(lake):
     lake.write("lib", "def inc(x):\n    return x + 1")
     lake.write(
@@ -111,22 +116,26 @@ def test_run_command_shares_names_and_notebook_run_does_not(lake):
     assert out[-1] == "2 44 parent"
 
 
+@pytest.mark.workflow
 def test_run_command_takes_a_jupyter_notebook(lake):
     source = {"cells": [{"cell_type": "code", "source": ["value = 5\n", "value"]}], "metadata": {}, "nbformat": 4}
     (lake.data_dir / "workspace/Shared/lib.ipynb").write_text(json.dumps(source))
     assert lake.output("# MAGIC %run ./lib", "print('from lib', value)") == ["5", "from lib 5"]
 
 
+@pytest.mark.workflow
 def test_exit_gives_the_result_and_skips_the_rest(lake):
     result = lake.run("dbutils.notebook.exit('done')", "print('not here')")
     assert result.exit_code == 0 and "not here" not in result.logs
     assert result.notebook_output["result"] == "done"
 
 
+@pytest.mark.workflow
 def test_value_of_the_last_line_is_shown_unless_it_ends_with_a_semicolon(lake):
     assert lake.output("x = []\nx.append(1)\nx", "x.append(2);", "len(x);", "len(x)") == ["[1]", "2"]
 
 
+@pytest.mark.error
 def test_error_names_the_line_of_the_notebook(lake):
     result = lake.run("x = 1", "def f():\n    raise ValueError('broken')\nf()")
     assert result.exit_code == 1
@@ -134,6 +143,7 @@ def test_error_names_the_line_of_the_notebook(lake):
     assert "dbruntime" not in result.logs
 
 
+@pytest.mark.error
 def test_error_in_a_child_notebook_reaches_the_parent(lake):
     lake.write("child", "1 / 0")
     result = lake.run("dbutils.notebook.run('child', 60)")
@@ -141,6 +151,7 @@ def test_error_in_a_child_notebook_reaches_the_parent(lake):
     assert "ZeroDivisionError" in result.logs and "NotebookExecutionException" in result.logs
 
 
+@pytest.mark.workflow
 def test_restart_continues_at_the_next_cell_with_new_names(lake):
     out = lake.output(
         "dbutils.widgets.text('a', '1')\nx = 1",
@@ -150,6 +161,7 @@ def test_restart_continues_at_the_next_cell_with_new_names(lake):
     assert out == ["False 1"]
 
 
+@pytest.mark.workflow
 def test_shell_and_file_magic_commands(lake):
     out = lake.output(
         "# MAGIC %sh\n# MAGIC echo one; exit 3",
@@ -161,6 +173,7 @@ def test_shell_and_file_magic_commands(lake):
     assert lake.run("# MAGIC %sh -e\n# MAGIC false").exit_code == 1
 
 
+@pytest.mark.workflow
 def test_task_values_go_to_the_result(lake):
     result = lake.run(
         "dbutils.jobs.taskValues.set('rows', 5)\nprint(dbutils.jobs.taskValues.get('a', 'n', 0))",
@@ -170,6 +183,7 @@ def test_task_values_go_to_the_result(lake):
     assert result.notebook_output["task_values"] == {"rows": 5}
 
 
+@pytest.mark.workflow
 def test_secret_comes_from_the_api_and_is_hidden_in_the_output(lake, monkeypatch):
     class Api(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -206,21 +220,25 @@ def test_secret_comes_from_the_api_and_is_hidden_in_the_output(lake, monkeypatch
     assert result.exit_code == 1 and "Secret does not exist with scope: app and key: none" in result.logs
 
 
+@pytest.mark.workflow
 def test_the_databricks_sdk_finds_the_same_dbutils(lake):
     code = "from databricks.sdk.runtime import dbutils as other\nprint(other is dbutils)"
     assert lake.output(code)[-1] == "True"
 
 
+@pytest.mark.error
 def test_spark_says_why_it_is_missing(lake):
     result = lake.run("spark.range(1)")
     assert result.exit_code == 1 and "There is no Spark when" in result.logs
 
 
+@pytest.mark.workflow
 def test_no_files_stay_after_a_run(lake):
     lake.run("dbutils.notebook.exit('x')")
     assert list((lake.data_dir / docker_executor._NOTEBOOK_RUNS_DIRNAME).iterdir()) == []
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     ("source", "message"),
     [
@@ -241,6 +259,7 @@ def test_notebook_that_cannot_run_says_why(tmp_path, source, message):
         load_notebook(path, tmp_path)
 
 
+@pytest.mark.workflow
 def test_sql_is_split_at_the_right_semicolons():
     assert split_sql("SELECT ';', `a;b` -- c;\n; SELECT :day, x::int") == [
         ("SELECT ';', `a;b` -- c;", []),
@@ -248,6 +267,7 @@ def test_sql_is_split_at_the_right_semicolons():
     ]
 
 
+@pytest.mark.crud
 @pytest.mark.parametrize(
     "source, names",
     [
@@ -266,6 +286,7 @@ def test_names_that_a_python_file_gets(tmp_path, source, names):
     assert notebook_source.databricks_names(script) == names
 
 
+@pytest.mark.crud
 def test_python_file_gets_dbutils(lake):
     script = lake.data_dir / "workspace" / "Shared" / "main.py"
     script.write_text(

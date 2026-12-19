@@ -56,6 +56,7 @@ def spark_view(definition, name="v", column="id"):
     }
 
 
+@pytest.mark.workflow
 def test_view_of_spark(lake):
     """The table name in the query has no schema. The properties say where Spark was."""
     view = spark_view("SELECT id FROM t WHERE id > 1")
@@ -73,6 +74,7 @@ def test_view_of_spark(lake):
     assert lake.sql("SELECT * FROM lake.s.v").status_code == 400
 
 
+@pytest.mark.workflow
 def test_view_that_only_spark_can_read(lake):
     assert lake.post(f"{UC}/tables", json=spark_view("SELECT no_such_function(id) AS id FROM t")).status_code == 200
     names = [table["name"] for table in lake.get(f"{UC}/tables?catalog_name=lake&schema_name=s").json()["tables"]]
@@ -82,6 +84,7 @@ def test_view_that_only_spark_can_read(lake):
     assert lake.delete(f"{UC}/tables/lake.s.v").status_code == 200
 
 
+@pytest.mark.workflow
 def test_view_of_minilake_sql_keeps_its_query_for_spark(lake):
     assert lake.sql("CREATE VIEW lake.s.one AS SELECT id AS n FROM lake.s.t WHERE id = 1").status_code == 200
     assert lake.sql("CREATE OR REPLACE VIEW two AS SELECT n FROM one", catalog="lake", schema="s").status_code == 200
@@ -95,12 +98,14 @@ def test_view_of_minilake_sql_keeps_its_query_for_spark(lake):
     assert lake.get(f"{UC}/tables/lake.s.two").status_code == 404
 
 
+@pytest.mark.workflow
 def test_view_of_minilake_sql_with_column_names(lake):
     assert lake.sql("CREATE VIEW lake.s.v (a, `b c`) AS SELECT id, id + 1 FROM lake.s.t").status_code == 200
     definition = lake.get(f"{UC}/tables/lake.s.v").json()["view_definition"]
     assert definition == "SELECT * FROM (SELECT id, id + 1 FROM lake.s.t) AS `view`(`a`, `b c`)"
 
 
+@pytest.mark.workflow
 def test_view_keeps_the_schema_of_its_short_names(lake):
     """Spark must look for `t` in the schema that was current, and not in the schema of the view."""
     lake.post(f"{UC}/schemas", json={"name": "other", "catalog_name": "lake"})
@@ -110,6 +115,7 @@ def test_view_keeps_the_schema_of_its_short_names(lake):
     assert [properties[f"view.catalogAndNamespace.part.{i}"] for i in (0, 1)] == ["lake", "s"]
 
 
+@pytest.mark.crud
 def test_create_view_if_not_exists_keeps_the_old_query(lake):
     for number in (1, 2):
         sql = f"CREATE VIEW IF NOT EXISTS lake.s.v AS SELECT {number} AS n"
@@ -118,11 +124,13 @@ def test_create_view_if_not_exists_keeps_the_old_query(lake):
     assert lake.get(f"{UC}/tables/lake.s.v").json()["view_definition"] == "SELECT 1 AS n"
 
 
+@pytest.mark.workflow
 def test_view_needs_a_query(lake):
     view = spark_view("")
     assert lake.post(f"{UC}/tables", json=view).status_code == 400
 
 
+@pytest.mark.workflow
 def test_ai_query_says_where_it_works(lake):
     if settings.sql_dialect == "databricks":
         assert "serverless compute" in lake.sql("SELECT ai_query('m', 'x')").json()["message"]

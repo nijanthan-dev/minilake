@@ -114,6 +114,7 @@ def add_routes(
     *,
     item: str = "/{name:path}",
     required: Iterable[str] = (),
+    new_key: Optional[Callable[[], str]] = None,
     defaults: Callable[[Record], Record] = lambda body: {},
     check: Callable[[Record, Optional[Record]], Record] = lambda record, before: record,
     view: Callable[[Record], Record] = lambda record: record,
@@ -124,6 +125,7 @@ def add_routes(
 ) -> None:
     """Add create, list, get, update and delete for records that one name identifies.
 
+    The client gives the name, unless `new_key` makes an id for each new record.
     `fields` are the ones that a client sets. `defaults` gives the fields that the server adds to
     a new record. `check` gets a new or changed record, and the one before. It returns the record
     to store, or raises an error.
@@ -131,6 +133,8 @@ def add_routes(
     fields, label = tuple(fields), records.label.lower()
 
     async def create(body: Record = Body(...)) -> Record:
+        if new_key:
+            body = body | {records.key: new_key()}
         for field in (records.key, *required):
             if body.get(field) in (None, ""):
                 raise invalid(f"{field} is required")

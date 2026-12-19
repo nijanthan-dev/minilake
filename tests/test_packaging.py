@@ -24,6 +24,7 @@ def _readme_targets() -> list[str]:
     return [markdown or html for markdown, html in _TARGETS.findall(text)]
 
 
+@pytest.mark.workflow
 @pytest.mark.skipif(not README.exists(), reason="running outside a source checkout")
 def test_readme_has_no_relative_links():
     """PyPI renders the README with no base URL, so a relative path resolves to nothing.
@@ -37,6 +38,7 @@ def test_readme_has_no_relative_links():
     assert not relative, f"README.md must use absolute URLs so it renders on PyPI. Relative targets found: {relative}"
 
 
+@pytest.mark.workflow
 @pytest.mark.skipif(not README.exists(), reason="running outside a source checkout")
 def test_readme_image_is_served_raw():
     """A github.com/blob URL returns an HTML page, not an image; only raw. does."""
@@ -50,6 +52,7 @@ def test_readme_image_is_served_raw():
 _OPEN_PORT = re.compile(r'(?:-p |--publish[ =]|^\s*#?\s*- ")(?!127\.0\.0\.1:)\d+:\d+', re.MULTILINE)
 
 
+@pytest.mark.workflow
 @pytest.mark.skipif(not README.exists(), reason="running outside a source checkout")
 def test_published_ports_stay_on_this_machine():
     """MiniLake has no authentication and runs notebook code, so no example may open a port."""

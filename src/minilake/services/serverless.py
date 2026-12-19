@@ -9,15 +9,21 @@ import asyncio
 import hashlib
 import logging
 import time
-from typing import Dict, List, Literal, Optional
+from typing import Dict, Optional
 
 import docker
 from docker.errors import DockerException, NotFound
 from fastapi import APIRouter
-from pydantic import BaseModel, Field
 
 from minilake import docker_executor, serverless
 from minilake.errors import DatabricksError
+from minilake.models.serverless import (
+    CreateInstanceRequest,
+    Environment,
+    Instance,
+    ListEnvironmentsResponse,
+    ListInstancesResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -27,45 +33,6 @@ ENGINE_PORT = 15002
 _READY = b"MiniLake serverless engine is ready"
 _START_TIMEOUT_SECONDS = 600  # the dependencies of the user install in this time too
 _LABEL = "minilake.serverless"
-
-State = Literal["PENDING", "RUNNING", "FAILED"]
-
-
-class CreateInstanceRequest(BaseModel):
-    environment_version: str = serverless.LATEST_VERSION
-    name: Optional[str] = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$")
-    port: Optional[int] = Field(default=None, ge=1, le=65535)
-    dependencies: List[str] = Field(default_factory=list)
-
-
-class Instance(BaseModel):
-    name: str
-    environment_version: str
-    dependencies: List[str] = Field(default_factory=list)
-    state: State = "PENDING"
-    state_message: str = ""
-    port: int
-    url: str
-    container_name: str
-    created_at: int
-
-
-class ListInstancesResponse(BaseModel):
-    instances: List[Instance] = Field(default_factory=list)
-    environment_versions: List[str] = Field(default_factory=lambda: list(serverless.VERSIONS))
-
-
-class Environment(BaseModel):
-    """One environment version, and whether its image is on this machine."""
-
-    environment_version: str
-    state: Literal["NOT_SET_UP", "SETTING_UP", "READY", "FAILED", "UNAVAILABLE"]
-    state_message: str = ""
-
-
-class ListEnvironmentsResponse(BaseModel):
-    environments: List[Environment] = Field(default_factory=list)
-
 
 _instances: Dict[str, Instance] = {}
 _starting: Dict[str, asyncio.Task] = {}

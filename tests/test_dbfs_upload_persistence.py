@@ -26,6 +26,7 @@ from minilake import persistence
 from minilake.persistence import save_state
 
 
+@pytest.mark.error
 def test_save_state_serialization_failure_preserves_previous_snapshot(tmp_path):
     snapshot_path = tmp_path / "snapshot.json"
     previous_snapshot = {"format_version": 1, "modules": {"catalogs": {"existing": True}}}
@@ -37,6 +38,7 @@ def test_save_state_serialization_failure_preserves_previous_snapshot(tmp_path):
     assert not list(tmp_path.glob(".snapshot.json.*.tmp"))
 
 
+@pytest.mark.error
 def test_save_state_replace_failure_preserves_previous_snapshot(tmp_path, monkeypatch):
     snapshot_path = tmp_path / "snapshot.json"
     previous_snapshot = {"format_version": 1, "modules": {"catalogs": {"existing": True}}}

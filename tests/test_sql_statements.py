@@ -121,6 +121,7 @@ def test_backtick_identifier_after_unicode_typed_literal(workspace_client: Works
     assert response.manifest.schema.columns[0].name == "value"
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "statement, expected",
     [

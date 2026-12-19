@@ -181,3 +181,18 @@ def test_upload_of_the_sdk_stores_the_same_bytes(workspace_client: WorkspaceClie
         workspace_client.workspace.upload(path, content)
     workspace_client.workspace.upload(path, b"print(2)\n", overwrite=True)
     assert workspace_client.workspace.download(path).read() == b"print(2)\n"
+
+
+@pytest.mark.crud
+def test_workspace_list_version_3(workspace_client):
+    for name in ("one", "two", "three"):
+        workspace_client.workspace.mkdirs(f"/Shared/newer/{name}")
+    query = {"parent": "/Shared/newer", "page_size": 2}
+    first = workspace_client.api_client.do("GET", "/api/3.0/workspace/list", query=query)
+    assert len(first["objects"]) == 2
+    query["page_token"] = first["next_page_token"]
+    last = workspace_client.api_client.do("GET", "/api/3.0/workspace/list", query=query)
+    assert len(last["objects"]) == 1 and "next_page_token" not in last
+    assert {o["path"] for o in first["objects"] + last["objects"]} == {
+        f"/Shared/newer/{n}" for n in ("one", "two", "three")
+    }

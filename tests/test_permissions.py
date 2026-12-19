@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from databricks.sdk import WorkspaceClient
+from databricks.sdk.service import sql
 from databricks.sdk.service.iam import AccessControlRequest, PermissionLevel
 
 
@@ -77,3 +78,24 @@ def test_permissions_get_permission_levels(workspace_client: WorkspaceClient):
     assert len(levels.permission_levels) > 0
 
     print("✓ Permission levels catalog returned")
+
+
+@pytest.fixture
+def warehouse_id(workspace_client: WorkspaceClient):
+    created = workspace_client.warehouses.create(name="permissions", cluster_size="Small").id
+    yield created
+    workspace_client.warehouses.delete(created)
+
+
+@pytest.mark.crud
+def test_permissions_of_a_warehouse_through_the_older_api(workspace_client, warehouse_id):
+    api = workspace_client.dbsql_permissions
+    api.set(
+        sql.ObjectTypePlural.DATA_SOURCES,
+        warehouse_id,
+        access_control_list=[sql.AccessControl(group_name="analysts", permission_level=sql.PermissionLevel.CAN_RUN)],
+    )
+    entries = api.get(sql.ObjectTypePlural.DATA_SOURCES, warehouse_id).access_control_list
+    assert [(e.group_name, e.permission_level) for e in entries] == [("analysts", sql.PermissionLevel.CAN_RUN)]
+    newer = workspace_client.permissions.get("warehouses", warehouse_id).access_control_list
+    assert newer[0].group_name == "analysts"

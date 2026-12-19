@@ -251,8 +251,9 @@ def minilake_routes() -> dict[str, set[tuple[str, str]]]:
     for name, module in SERVICE_REGISTRY.items():
         if name == "catchall":
             continue
-        app = FastAPI()
-        app.include_router(importlib.import_module(module).router)
+        app, service = FastAPI(), importlib.import_module(module)
+        for router in getattr(service, "routers", None) or [service.router]:
+            app.include_router(router)
         by_service[name] = {
             (method.upper(), re.sub(r"\{[^}]+\}", PROBE_PLACEHOLDER, path).rstrip("/"))
             for path, operations in app.openapi()["paths"].items()

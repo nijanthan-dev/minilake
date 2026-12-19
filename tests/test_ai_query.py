@@ -43,6 +43,7 @@ def query(**fields):
     return TestClient(create_app()).post("/_minilake/ai/query", json={"endpoint": "m", "request": "hi", **fields})
 
 
+@pytest.mark.workflow
 def test_request_has_the_format_of_openai(model, monkeypatch):
     assert query(model_parameters={"max_tokens": 5}).json() == {"response": "fine"}
     path, body = model.requests[-1]
@@ -54,6 +55,7 @@ def test_request_has_the_format_of_openai(model, monkeypatch):
     assert model.requests[-1][1]["messages"] == [{"role": "system", "content": "x"}]
 
 
+@pytest.mark.workflow
 def test_response_format_becomes_a_json_schema(model):
     query(response_format="STRUCT<n: INT, ok: BOOLEAN, tags: ARRAY<STRING>, score: DOUBLE>")
     schema = model.requests[-1][1]["response_format"]["json_schema"]["schema"]
@@ -68,18 +70,21 @@ def test_response_format_becomes_a_json_schema(model):
     assert query(response_format="STRUCT<").status_code == 400
 
 
+@pytest.mark.error
 @pytest.mark.parametrize("status", [500, 302])
 def test_error_of_the_model_server(model, status):
     model.status = status
     assert f"HTTP status {status}" in query().json()["error"]
 
 
+@pytest.mark.error
 def test_it_is_off_without_an_address(monkeypatch):
     monkeypatch.setattr(settings, "ai_url", "")
     reply = query()
     assert reply.status_code == 400 and "MINILAKE_AI_URL" in reply.json()["message"]
 
 
+@pytest.mark.error
 @pytest.mark.parametrize("url", ["http://93.184.216.34/v1", "https://[2606:4700::1111]/v1", "file:///etc/hosts"])
 def test_it_refuses_an_address_on_the_internet(monkeypatch, url):
     monkeypatch.setattr(settings, "ai_url", url)
@@ -87,6 +92,7 @@ def test_it_refuses_an_address_on_the_internet(monkeypatch, url):
     assert query().status_code == 400
 
 
+@pytest.mark.workflow
 def test_a_name_must_have_only_local_addresses(monkeypatch):
     monkeypatch.setattr(settings, "ai_url", "http://model.test/v1")
     found = [(0, 0, 0, "", (address, 0)) for address in ("127.0.0.1", "93.184.216.34")]
@@ -95,6 +101,7 @@ def test_a_name_must_have_only_local_addresses(monkeypatch):
     assert reply.status_code == 400 and "does not send data to the internet" in reply.json()["message"]
 
 
+@pytest.mark.error
 def test_a_stopped_server_is_an_error_in_the_answer(monkeypatch):
     monkeypatch.setattr(settings, "ai_url", "http://127.0.0.1:9/v1")
     assert "Cannot reach the model server" in query().json()["error"]

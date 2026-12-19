@@ -36,6 +36,7 @@ def cli(minilake_server, tmp_path):
     return run
 
 
+@pytest.mark.workflow
 def test_cluster(cli):
     cli("clusters", "create", "15.4.x-scala2.12", "--cluster-name", "c", "--num-workers", "1")
     cluster = json.loads(cli("clusters", "list", "-o", "json"))[0]
@@ -45,6 +46,7 @@ def test_cluster(cli):
     cli("clusters", "start", cluster["cluster_id"])
 
 
+@pytest.mark.workflow
 def test_unity_catalog_and_files(cli, tmp_path):
     role = {"name": "cli_cred", "aws_iam_role": {"role_arn": "arn:aws:iam::123456789012:role/data"}}
     cli("storage-credentials", "create", "--json", json.dumps(role))
@@ -63,6 +65,7 @@ def test_unity_catalog_and_files(cli, tmp_path):
         assert cli("fs", "cat", f"{folder}/f.txt").strip() == "hello"
 
 
+@pytest.mark.workflow
 def test_bundle_with_a_location_deploys_and_changes_nothing_the_second_time(cli, tmp_path):
     bundle = tmp_path / "bundle"
     (bundle / "src").mkdir(parents=True)
@@ -98,6 +101,7 @@ targets:
     assert json.loads(cli("external-locations", "list", "-o", "json")) == []
 
 
+@pytest.mark.workflow
 def test_sql_query(cli):
     cli("warehouses", "create", "--name", "cli_wh", "--cluster-size", "Small", "--no-wait")
     answer = json.loads(cli("experimental", "aitools", "tools", "query", "SELECT 41 + 1 AS n", "-o", "json"))

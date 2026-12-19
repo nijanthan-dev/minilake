@@ -60,6 +60,7 @@ def test_external_links_arrow_stream_preserves_sql_types_and_values(workspace_cl
     assert table.column("struct_value").to_pylist() == [{"label": "nested"}]
 
 
+@pytest.mark.workflow
 def test_arrow_chunk_serialization_preserves_extension_field_metadata():
     """Arrow IPC chunks retain metadata needed to interpret opaque SQL types."""
     import pyarrow as pa

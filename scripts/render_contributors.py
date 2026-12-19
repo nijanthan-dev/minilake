@@ -21,8 +21,12 @@ START, END = "<!-- contributors:start -->", "<!-- contributors:end -->"
 def fetch(repo: str) -> list[dict]:
     out = subprocess.run(
         [
-            "gh", "api", "--paginate", f"repos/{repo}/contributors",
-            "--jq", '.[] | select(.type == "User") | {login, html_url, avatar_url}',
+            "gh",
+            "api",
+            "--paginate",
+            f"repos/{repo}/contributors",
+            "--jq",
+            '.[] | select(.type == "User") | {login, html_url, avatar_url}',
         ],
         check=True,
         capture_output=True,

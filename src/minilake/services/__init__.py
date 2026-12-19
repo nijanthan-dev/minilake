@@ -47,6 +47,7 @@ SERVICE_REGISTRY = {
     "cluster_policies": "minilake.services.cluster_policies",
     "workspace_settings": "minilake.services.workspace_settings",
     "dashboards": "minilake.services.dashboards",
+    "compute_policies": "minilake.services.compute_policies",
     "policy_compliance": "minilake.services.policy_compliance",
     "libraries": "minilake.services.libraries",
     "command_execution": "minilake.services.command_execution",

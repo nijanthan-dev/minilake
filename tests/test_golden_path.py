@@ -156,6 +156,7 @@ def test_uc_sql_create_table_as_select(
     print("\n✅ CTAS TEST PASSED")
 
 
+@pytest.mark.workflow
 def test_warehouse_lifecycle(
     workspace_client: WorkspaceClient,
     reset_state_sync,
@@ -204,6 +205,7 @@ def test_warehouse_lifecycle(
     print("\n✅ WAREHOUSE LIFECYCLE TEST PASSED")
 
 
+@pytest.mark.crud
 def test_catalog_crud(
     workspace_client: WorkspaceClient,
     reset_state_sync,
@@ -238,6 +240,7 @@ def test_catalog_crud(
     print("\n✅ CATALOG CRUD TEST PASSED")
 
 
+@pytest.mark.crud
 def test_schema_crud(
     workspace_client: WorkspaceClient,
     reset_state_sync,
@@ -280,6 +283,7 @@ def test_schema_crud(
     print("\n✅ SCHEMA CRUD TEST PASSED")
 
 
+@pytest.mark.workflow
 def test_current_user(
     workspace_client: WorkspaceClient,
 ):
@@ -292,6 +296,7 @@ def test_current_user(
     print("\n✅ CURRENT USER TEST PASSED")
 
 
+@pytest.mark.workflow
 def test_admin_reset(
     workspace_client: WorkspaceClient,
     minilake_server: str,

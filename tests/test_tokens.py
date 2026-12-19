@@ -60,3 +60,24 @@ def test_negative_lifetime_rejected(workspace_client: WorkspaceClient):
     with pytest.raises(DatabricksError) as exc:
         workspace_client.tokens.create(comment="bad", lifetime_seconds=-5)
     assert "lifetime_seconds" in str(exc.value)
+
+
+@pytest.mark.crud
+def test_token_management(workspace_client):
+    token_id = workspace_client.tokens.create(comment="mine").token_info.token_id
+    found = workspace_client.token_management.get(token_id).token_info
+    assert (found.comment, found.created_by_username) == ("mine", workspace_client.current_user.me().user_name)
+    assert token_id in [t.token_id for t in workspace_client.token_management.list()]
+    workspace_client.token_management.delete(token_id)
+    assert token_id not in [t.token_id for t in workspace_client.tokens.list()]
+
+
+@pytest.mark.crud
+def test_token_on_behalf_of_a_service_principal(workspace_client):
+    principal = workspace_client.service_principals.create(display_name="robot")
+    made = workspace_client.token_management.create_obo_token(principal.application_id, comment="ci")
+    assert made.token_value
+    by_name = workspace_client.token_management.list(created_by_username=principal.application_id)
+    assert [t.token_id for t in by_name] == [made.token_info.token_id]
+    with pytest.raises(NotFound):
+        workspace_client.token_management.create_obo_token("no-such-application")

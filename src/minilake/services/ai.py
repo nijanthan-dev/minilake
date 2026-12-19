@@ -15,30 +15,16 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter
-from pydantic import BaseModel
 
 from minilake.config import settings
 from minilake.errors import DatabricksError
+from minilake.models.ai import AiQueryRequest, AiQueryResponse
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/_minilake/ai", tags=["ai"])
 
 _TIMEOUT_SECONDS = 600
-
-
-class AiQueryRequest(BaseModel):
-    endpoint: str
-    request: str
-    model_parameters: Dict[str, Any] = {}
-    response_format: str = ""
-
-    model_config = {"protected_namespaces": ()}
-
-
-class AiQueryResponse(BaseModel):
-    response: Optional[str] = None
-    error: Optional[str] = None
 
 
 def _setting_error(message: str) -> DatabricksError:

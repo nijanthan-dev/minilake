@@ -115,6 +115,7 @@ def test_delta_write_keeps_the_permissions_of_a_users_table(monkeypatch, tmp_pat
     assert [stat.S_IMODE(p.stat().st_mode) for p in (table, log, commit)] == [dir_mode, dir_mode, file_mode]
 
 
+@pytest.mark.workflow
 def test_make_tree_writable(tmp_path):
     (tmp_path / "cat" / "schema").mkdir(parents=True, mode=0o755)
     file = tmp_path / "cat" / "schema" / "data.csv"

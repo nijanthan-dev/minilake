@@ -32,6 +32,7 @@ def test_account_principals_and_networks_survive_restart():
         shutil.rmtree(data_dir, ignore_errors=True)
 
 
+@pytest.mark.crud
 def test_state_of_an_older_version_gets_the_built_in_records(monkeypatch: pytest.MonkeyPatch):
     """Version 1.10 saved only principals and network records. The rest appears when it loads."""
     monkeypatch.setattr(store, "_state", {"accounts": {}})

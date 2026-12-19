@@ -5,6 +5,7 @@ import pytest
 pytestmark = pytest.mark.anyio
 
 
+@pytest.mark.crud
 async def test_workspace_file_round_trip(mcp):
     """A script written through the tools reads back byte-identical."""
     source = "print('hello from minilake')\n"
@@ -17,6 +18,7 @@ async def test_workspace_file_round_trip(mcp):
     assert any(o["path"] == "/Shared/t.py" for o in listing["objects"])
 
 
+@pytest.mark.crud
 async def test_files_api_round_trip(mcp):
     """Upload, download and delete through the Files API tools."""
     await mcp.call("upload_file", {"file_path": "mcp/data.csv", "content": "a,b\n1,2\n"})
@@ -29,6 +31,7 @@ async def test_files_api_round_trip(mcp):
     assert message
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("name", ["report#2.csv", "report?.csv", "report%25.csv", "r\u00e9sum\u00e9 1.csv"])
 async def test_files_api_uses_the_exact_path(mcp, name):
     """A special character in a path must not cut the URL and reach another file."""
@@ -43,6 +46,7 @@ async def test_files_api_uses_the_exact_path(mcp, name):
     assert (await mcp.call("download_file", {"file_path": "exact/report"}))["content"] == "keep"
 
 
+@pytest.mark.crud
 async def test_dbfs_round_trip(mcp):
     """DBFS put/read round-trips, with base64 handled by the tool."""
     await mcp.call("dbfs_put", {"path": "/tmp/x.txt", "content": "payload"})
@@ -50,6 +54,7 @@ async def test_dbfs_round_trip(mcp):
     assert read["content"] == "payload"
 
 
+@pytest.mark.workflow
 async def test_secret_value_is_never_readable(mcp, mcp_session):
     """Keys are listable, values are not, matching real Databricks.
 
@@ -65,6 +70,7 @@ async def test_secret_value_is_never_readable(mcp, mcp_session):
     assert "get_secret" not in {t.name for t in tools.tools}
 
 
+@pytest.mark.workflow
 async def test_cluster_lifecycle_flags_no_real_compute(mcp):
     """Cluster creation works and the response says there is no Spark behind it."""
     created = await mcp.call("create_cluster", {"cluster_name": "c1"})
@@ -74,6 +80,7 @@ async def test_cluster_lifecycle_flags_no_real_compute(mcp):
     assert any(c["cluster_id"] == created["cluster_id"] for c in listing["clusters"])
 
 
+@pytest.mark.workflow
 async def test_admin_tools(mcp):
     """health, list_services and reset_state all work through the MCP layer."""
     assert (await mcp.call("health", {}))["status"] == "ok"
@@ -87,6 +94,7 @@ async def test_admin_tools(mcp):
     assert not any(c["name"] == "wiped" for c in catalogs["catalogs"])
 
 
+@pytest.mark.crud
 async def test_reset_state_deletes_tables_and_files(mcp):
     """The tool description says what a reset deletes."""
     await mcp.call(

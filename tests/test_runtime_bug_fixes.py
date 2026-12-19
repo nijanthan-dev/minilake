@@ -141,6 +141,7 @@ def _load(path, funcs):
 # ============================================================================
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     "content",
     ['{"format_version": 2, "modules": {"jobs": {"n": 1}}}', '{"format_version": 1, "mod', "[]", '{"modules": [1]}'],
@@ -158,12 +159,14 @@ def test_unreadable_snapshot_is_renamed_and_not_overwritten(tmp_path, caplog, co
     assert json.loads(path.read_text())["modules"] == {"jobs": {}}
 
 
+@pytest.mark.error
 def test_snapshot_without_modules_does_not_stop_startup(tmp_path):
     path = tmp_path / "snapshot.json"
     path.write_text('{"format_version": 1, "modules": null}')
     _load(path, {"jobs": lambda data: pytest.fail("nothing to restore")})
 
 
+@pytest.mark.error
 def test_snapshot_keeps_modules_that_are_off_or_failed_to_restore(tmp_path):
     path = tmp_path / "snapshot.json"
     path.write_text(json.dumps({"format_version": 1, "modules": {"sql": {"a": 1}, "jobs": {"b": 2}, "bad": {"c": 3}}}))
@@ -178,6 +181,7 @@ def test_snapshot_keeps_modules_that_are_off_or_failed_to_restore(tmp_path):
     assert json.loads(path.read_text())["modules"] == {"sql": {"a": 9}, "jobs": {"b": 2}, "bad": {"c": 3}}
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("full,expected", [(False, {"on": {}, "off": {"x": 1}}), (True, {"on": {}})])
 def test_reset_also_clears_the_kept_snapshot_entries(monkeypatch, tmp_path, full, expected):
     path = tmp_path / "snapshot.json"
@@ -194,6 +198,7 @@ def test_reset_also_clears_the_kept_snapshot_entries(monkeypatch, tmp_path, full
     assert json.loads(path.read_text())["modules"] == expected
 
 
+@pytest.mark.workflow
 def test_state_is_saved_before_jupyter_stops(monkeypatch, local_app):
     """A supervisor can kill the process while Jupyter is slow to stop."""
     monkeypatch.setattr(settings, "persist_state", True)
@@ -217,6 +222,7 @@ def test_state_is_saved_before_jupyter_stops(monkeypatch, local_app):
 # ============================================================================
 
 
+@pytest.mark.workflow
 def test_active_runs_end_when_they_are_restored(monkeypatch):
     monkeypatch.setattr(jobs, "_state", {**jobs._state, "runs": {}})
     done = {"life_cycle_state": "TERMINATED", "result_state": "SUCCESS", "state_message": None}
@@ -236,6 +242,7 @@ def test_active_runs_end_when_they_are_restored(monkeypatch):
     assert runs[2]["state"] == done and runs[2]["end_time"] == 5
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "before,after",
     [
@@ -257,6 +264,7 @@ def test_cluster_transitions_end_when_they_are_restored(monkeypatch, before, aft
 # ============================================================================
 
 
+@pytest.mark.crud
 def test_job_update_merges_tasks_and_clusters_by_key(local_app):
     async def scenario():
         async with _client() as client:
@@ -288,6 +296,7 @@ def test_job_update_merges_tasks_and_clusters_by_key(local_app):
     asyncio.run(scenario())
 
 
+@pytest.mark.crud
 def test_job_and_run_lists_filter_sort_and_page(local_app):
     async def scenario():
         async with _client() as client:
@@ -325,6 +334,7 @@ def test_job_and_run_lists_filter_sort_and_page(local_app):
     asyncio.run(scenario())
 
 
+@pytest.mark.crud
 def test_sdk_lists_iterate_to_the_end(workspace_client: WorkspaceClient):
     created = [workspace_client.jobs.create(name="paged", tasks=[]).job_id for _ in range(5)]
     runs = [workspace_client.jobs.run_now(job_id=created[0]).run_id for _ in range(5)]
@@ -335,6 +345,7 @@ def test_sdk_lists_iterate_to_the_end(workspace_client: WorkspaceClient):
         assert sorted(r.run_id for r in workspace_client.jobs.list_runs(job_id=created[0], **options)) == runs
 
 
+@pytest.mark.workflow
 def test_old_single_task_format_runs(local_app):
     async def scenario():
         async with _client() as client:
@@ -384,6 +395,7 @@ def _node(key, *dependencies, run_if="ALL_SUCCESS"):
     return {"task_key": key, "depends_on": [{"task_key": d} for d in dependencies], "run_if": run_if}
 
 
+@pytest.mark.workflow
 def test_run_result_comes_from_the_leaf_tasks(monkeypatch):
     cleanup = [_node("a"), _node("b", "a", run_if="ALL_DONE")]
     assert _run_graph(monkeypatch, {}, cleanup)[0] == "SUCCESS"
@@ -393,6 +405,7 @@ def test_run_result_comes_from_the_leaf_tasks(monkeypatch):
     assert _run_graph(monkeypatch, {"a": "FAILED"}, [*cleanup, _node("c", "a")])[0] == "FAILED"
 
 
+@pytest.mark.error
 def test_none_failed_needs_a_dependency_that_ran(monkeypatch):
     chain = [_node("a"), _node("b", "a"), _node("c", "b", run_if="NONE_FAILED")]
     result, states = _run_graph(monkeypatch, {"a": "FAILED"}, chain)
@@ -406,6 +419,7 @@ def test_none_failed_needs_a_dependency_that_ran(monkeypatch):
 # ============================================================================
 
 
+@pytest.mark.workflow
 def test_run_now_parameters_replace_the_ones_of_the_job(local_app):
     async def scenario():
         async with _client() as client:
@@ -433,6 +447,7 @@ def test_run_now_parameters_replace_the_ones_of_the_job(local_app):
     asyncio.run(scenario())
 
 
+@pytest.mark.crud
 def test_sql_task_gets_run_and_job_parameters(local_app):
     async def scenario():
         async with _client() as client:
@@ -455,6 +470,7 @@ def test_sql_task_gets_run_and_job_parameters(local_app):
     asyncio.run(scenario())
 
 
+@pytest.mark.workflow
 def test_shared_job_cluster_gives_its_environment_to_the_task(local_app):
     async def scenario():
         async with _client() as client:
@@ -475,6 +491,7 @@ def test_shared_job_cluster_gives_its_environment_to_the_task(local_app):
     asyncio.run(scenario())
 
 
+@pytest.mark.crud
 def test_idempotency_tokens_of_deleted_runs_and_empty_tokens(local_app):
     async def scenario():
         async with _client() as client:
@@ -499,6 +516,7 @@ def test_idempotency_tokens_of_deleted_runs_and_empty_tokens(local_app):
 # ============================================================================
 
 
+@pytest.mark.error
 def test_every_early_failure_has_an_output(local_app):
     async def scenario():
         async with _client() as client:
@@ -531,6 +549,7 @@ def _slow_script(folder, seconds=30):
     return marker, source
 
 
+@pytest.mark.workflow
 def test_reset_stops_the_run_and_its_output_is_not_stored(local_app):
     marker, source = _slow_script(local_app)
 
@@ -549,6 +568,7 @@ def test_reset_stops_the_run_and_its_output_is_not_stored(local_app):
     asyncio.run(scenario())
 
 
+@pytest.mark.workflow
 def test_cancel_stops_the_process_of_the_task(local_app):
     marker, source = _slow_script(local_app)
 
@@ -570,6 +590,7 @@ def test_cancel_stops_the_process_of_the_task(local_app):
     asyncio.run(scenario())
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("submit", [True, False])
 def test_timeout_of_the_whole_run_stops_it(local_app, submit):
     marker, source = _slow_script(local_app)
@@ -590,6 +611,7 @@ def test_timeout_of_the_whole_run_stops_it(local_app, submit):
     asyncio.run(scenario())
 
 
+@pytest.mark.error
 @pytest.mark.parametrize("value,expected", [(None, None), (0, None), (7, 7)])
 def test_task_without_timeout_has_no_limit(monkeypatch, local_app, value, expected):
     seen = []
@@ -655,6 +677,7 @@ def fake_docker(monkeypatch, tmp_path):
     return containers
 
 
+@pytest.mark.workflow
 def test_container_that_does_not_start_is_removed(fake_docker):
     fake_docker.start_fails = True
     result = docker_executor._run_container_sync("image", ["sh"], {}, 1)
@@ -662,6 +685,7 @@ def test_container_that_does_not_start_is_removed(fake_docker):
     assert fake_docker.calls == ["remove"] and fake_docker.existing == {}
 
 
+@pytest.mark.workflow
 def test_shutdown_stops_and_removes_running_containers(fake_docker, tmp_path):
     async def scenario():
         task = asyncio.create_task(docker_executor.run_python_task(str(tmp_path / "t.py"), timeout_seconds=None))
@@ -673,6 +697,7 @@ def test_shutdown_stops_and_removes_running_containers(fake_docker, tmp_path):
     asyncio.run(scenario())
 
 
+@pytest.mark.crud
 @pytest.mark.parametrize("relative", [True, False])
 def test_container_mount_uses_the_paths_that_the_job_gets(monkeypatch, tmp_path, relative):
     """The default data folder is relative, and on macOS a temporary folder is behind a link."""
@@ -765,6 +790,7 @@ def test_busy_https_port_leaves_no_child_process(tmp_path):
 # ============================================================================
 
 
+@pytest.mark.error
 @pytest.mark.parametrize("mask", ["num_workers", "*"])
 def test_cluster_update_with_a_wrong_type_changes_nothing(local_app, mask):
     async def scenario():
@@ -787,6 +813,7 @@ def test_cluster_update_with_a_wrong_type_changes_nothing(local_app, mask):
     asyncio.run(scenario())
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     "path,key,bad",
     [("/api/2.0/sql/alerts", "alert", {"owner_user_name": 5}), ("/api/2.0/sql/queries", "query", {"id": 5})],
@@ -805,6 +832,7 @@ def test_update_with_mask_star_cannot_break_the_stored_object(local_app, path, k
     asyncio.run(scenario())
 
 
+@pytest.mark.workflow
 def test_resize_and_restart_do_not_start_a_stopped_cluster(local_app):
     async def scenario():
         async with _client() as client:
@@ -840,6 +868,7 @@ def _proxy(monkeypatch, handler):
     return app
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "target",
     [
@@ -873,6 +902,7 @@ def test_notebook_proxy_keeps_path_query_and_cookies(monkeypatch, target):
     assert response.headers["x-one"] == "1" and response.content == b"ok"
 
 
+@pytest.mark.workflow
 def test_notebook_websocket_keeps_the_encoded_path(monkeypatch):
     import websockets
     from fastapi.testclient import TestClient
@@ -906,6 +936,7 @@ def _settings_in_new_process(tmp_path, **env):
     return json.loads(result.stdout)
 
 
+@pytest.mark.workflow
 def test_empty_environment_values_mean_the_default(tmp_path):
     """Compose files often pass `NAME=${NAME:-}`."""
     names = {f"MINILAKE_{name.upper()}" for name in type(settings).model_fields}
@@ -916,6 +947,7 @@ def test_empty_environment_values_mean_the_default(tmp_path):
     assert defaults["bind_host"] == "127.0.0.1"
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "env,expected",
     [
@@ -929,6 +961,7 @@ def test_minilake_host_is_the_bind_address(tmp_path, env, expected):
     assert _settings_in_new_process(tmp_path, **env)["bind_host"] == expected
 
 
+@pytest.mark.workflow
 def test_run_server_tells_jobs_its_real_port(monkeypatch):
     monkeypatch.setattr(settings, "port", 8000)
     monkeypatch.setattr(settings, "bind_host", "127.0.0.1")
@@ -939,6 +972,7 @@ def test_run_server_tells_jobs_its_real_port(monkeypatch):
     assert settings.bind_host == "127.0.0.2"
 
 
+@pytest.mark.workflow
 def test_certificate_is_made_again_for_other_names(tmp_path):
     pytest.importorskip("cryptography")
     cert, _ = tls.resolve_cert(None, None, tmp_path, ["localhost", "127.0.0.1"])
@@ -949,6 +983,7 @@ def test_certificate_is_made_again_for_other_names(tmp_path):
     assert cert.read_bytes() != first
 
 
+@pytest.mark.error
 def test_certificate_without_key_is_an_error(tmp_path):
     for cert, key in ((tmp_path / "a.crt", None), (None, tmp_path / "a.key")):
         with pytest.raises(ValueError, match="both"):
@@ -961,6 +996,7 @@ def test_certificate_without_key_is_an_error(tmp_path):
 # ============================================================================
 
 
+@pytest.mark.error
 def test_dockerfile_version_limits_are_quoted():
     """Without quotes the shell reads `pytest>=8.0` as `pytest` with its output in a file."""
     for line in (REPO / "Dockerfile.test").read_text().splitlines():
@@ -968,6 +1004,7 @@ def test_dockerfile_version_limits_are_quoted():
             assert '"' in line, line
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "run_exit,output,expected",
     [(1, "", 1), (0, "collected 3 items\\nt PASSED\\n", 0), (1, "collected 3 items\\nt FAILED\\n", 1)],

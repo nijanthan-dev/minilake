@@ -5,6 +5,7 @@ import pytest
 pytestmark = pytest.mark.anyio
 
 
+@pytest.mark.workflow
 async def test_run_sql_provisions_its_own_warehouse(mcp):
     """run_sql works with no warehouse_id: it creates and reuses a shared one."""
     result = await mcp.call("run_sql", {"statement": "SELECT 1 AS one"})
@@ -23,6 +24,7 @@ async def test_run_sql_provisions_its_own_warehouse(mcp):
     assert len([w for w in warehouses_after["warehouses"] if w["name"] == "mcp-default"]) == len(mcp_warehouses)
 
 
+@pytest.mark.crud
 async def test_run_sql_round_trip_through_unity_catalog(mcp):
     """Create, insert and select back via three-part naming."""
     await mcp.call("create_catalog", {"name": "sqlcat"})
@@ -41,6 +43,7 @@ async def test_run_sql_round_trip_through_unity_catalog(mcp):
     assert result["rows"][0][1] == "a"
 
 
+@pytest.mark.workflow
 async def test_run_sql_caps_rows_and_says_so(mcp):
     """The row cap protects the agent's context and is reported, not silent."""
     result = await mcp.call(
@@ -55,12 +58,14 @@ async def test_run_sql_caps_rows_and_says_so(mcp):
     assert statement["manifest"]["total_row_count"] == 5
 
 
+@pytest.mark.workflow
 async def test_run_sql_that_fits_the_cap_is_not_truncated(mcp):
     result = await mcp.call("run_sql", {"statement": "SELECT * FROM range(5)", "max_rows": 5})
     assert result["row_count"] == 5
     assert "truncated" not in result
 
 
+@pytest.mark.error
 async def test_dialect_error_carries_a_hint(mcp):
     """A Spark-only construct fails with the DuckDB dialect hint attached.
 
@@ -75,6 +80,7 @@ async def test_dialect_error_carries_a_hint(mcp):
     assert "sql-dialect" in message
 
 
+@pytest.mark.crud
 async def test_get_statement_returns_a_previous_result(mcp):
     """A statement can be fetched again by id."""
     executed = await mcp.call("run_sql", {"statement": "SELECT 42 AS answer"})

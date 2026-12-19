@@ -8,6 +8,7 @@ from minilake.errors import DatabricksError
 from minilake.services import dbfs, files
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("service", [dbfs, files], ids=["dbfs", "files"])
 @pytest.mark.parametrize("root_kind", ["relative", "absolute", "symlink"], ids=["relative", "absolute", "symlink"])
 def test_file_apis_resolve_paths_under_data_root(monkeypatch, tmp_path, service, root_kind):

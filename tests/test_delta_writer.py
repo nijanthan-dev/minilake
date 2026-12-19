@@ -168,6 +168,7 @@ def local_table(tmp_path, monkeypatch):
     return location
 
 
+@pytest.mark.error
 def test_error_after_the_commit_does_not_lead_to_a_second_write(local_table, monkeypatch):
     def commit_then_fail(*args, **kwargs):
         write_deltalake(*args, **kwargs)
@@ -178,6 +179,7 @@ def test_error_after_the_commit_does_not_lead_to_a_second_write(local_table, mon
     assert DeltaTable(local_table).version() == 1
 
 
+@pytest.mark.error
 def test_error_is_raised_when_only_another_writer_committed(local_table, monkeypatch):
     def other_writer_then_fail(location, rows, **kwargs):
         write_deltalake(location, rows, mode="append")
@@ -188,6 +190,7 @@ def test_error_is_raised_when_only_another_writer_committed(local_table, monkeyp
         delta_writer.append(local_table, PEOPLE, "write-1")
 
 
+@pytest.mark.error
 def test_error_is_clear_when_the_table_cannot_be_read_after_it(local_table, monkeypatch):
     def break_the_log_then_fail(location, rows, **kwargs):
         shutil.rmtree(f"{location}/_delta_log")
@@ -198,6 +201,7 @@ def test_error_is_clear_when_the_table_cannot_be_read_after_it(local_table, monk
         delta_writer.append(local_table, PEOPLE, "write-1")
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("installed, usable", [("1.6.1", False), ("1.6.2", True), ("1.10.0", True), (None, False)])
 def test_old_versions_are_not_used(monkeypatch, installed, usable):
     def version(_name):
@@ -209,10 +213,12 @@ def test_old_versions_are_not_used(monkeypatch, installed, usable):
     assert delta_writer.is_available() is usable
 
 
+@pytest.mark.workflow
 def test_plain_table_is_supported(local_table):
     assert delta_writer.unsupported_reason(local_table) is None
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "fields, configuration, reason",
     [
@@ -231,6 +237,7 @@ def test_other_tables_stay_with_spark(tmp_path, monkeypatch, fields, configurati
     assert reason in delta_writer.unsupported_reason(location)
 
 
+@pytest.mark.error
 def test_table_outside_the_data_folder_or_without_data_stays_with_spark(local_table, tmp_path, monkeypatch):
     assert "no data yet" in delta_writer.unsupported_reason(str(tmp_path / "new"))
     for uri in ("s3://bucket/t", "relative/t"):

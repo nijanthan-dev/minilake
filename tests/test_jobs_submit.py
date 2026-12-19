@@ -189,6 +189,7 @@ def test_submit_sql_task_invalid_utf8_fails_terminally(workspace_client: Workspa
     assert "codec can't decode" in (output.error or "")
 
 
+@pytest.mark.error
 def test_run_executor_exception_marks_run_failed_with_diagnostics(monkeypatch):
     run_id = 987654321
     run = {

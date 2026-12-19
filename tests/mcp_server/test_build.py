@@ -10,6 +10,7 @@ from minilake.mcp.server import build_mcp_server
 pytestmark = pytest.mark.anyio
 
 
+@pytest.mark.workflow
 async def test_build_emits_no_incomplete_field_warning():
     """FastMCP's own `Settings` annotates `lifespan` with a forward reference to `FastMCP`,
     which is defined further down the same module and so is unresolved when the model is

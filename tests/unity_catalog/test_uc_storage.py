@@ -2,6 +2,7 @@
 
 import pytest
 from databricks.sdk.errors import AlreadyExists, BadRequest, InvalidParameterValue, NotFound, ResourceConflict
+from databricks.sdk.service import catalog
 from databricks.sdk.service.catalog import (
     AwsIamRole,
     AwsIamRoleRequest,
@@ -26,6 +27,7 @@ def sql(client, statement):
     return client.statement_execution.execute_statement(statement=statement, warehouse_id=warehouse.id).result
 
 
+@pytest.mark.workflow
 def test_credential_from_start_to_end(ws):
     credential = ws.storage_credentials.get("cred")
     assert credential.aws_iam_role.role_arn == ROLE.role_arn
@@ -43,6 +45,7 @@ def test_credential_from_start_to_end(ws):
         ws.storage_credentials.get("renamed")
 
 
+@pytest.mark.error
 def test_other_clouds_and_no_secret_comes_back(workspace_client):
     create = workspace_client.storage_credentials.create
     azure = create(
@@ -57,6 +60,7 @@ def test_other_clouds_and_no_secret_comes_back(workspace_client):
         create(name="none")
 
 
+@pytest.mark.workflow
 def test_location_from_start_to_end(ws):
     made = ws.external_locations.create(name="raw-data", url="s3://bucket/raw", credential_name="cred")
     assert (made.credential_id, made.read_only) == (ws.storage_credentials.get("cred").id, False)
@@ -72,6 +76,7 @@ def test_location_from_start_to_end(ws):
     ws.storage_credentials.delete("cred2")
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("url", ["s3://bucket/raw/inner", "s3://bucket", "s3://bucket/raw/"])
 def test_locations_do_not_overlap(ws, url):
     ws.external_locations.create(name="raw", url="s3://bucket/raw", credential_name="cred")
@@ -80,6 +85,7 @@ def test_locations_do_not_overlap(ws, url):
         ws.external_locations.create(name="other", url=url, credential_name="cred")
 
 
+@pytest.mark.error
 def test_wrong_requests_change_nothing(ws):
     create = ws.external_locations.create
     with pytest.raises(NotFound, match="'nope'"):
@@ -94,6 +100,7 @@ def test_wrong_requests_change_nothing(ws):
     assert [(x.name, x.credential_name) for x in ws.external_locations.list()] == [("a", "cred")]
 
 
+@pytest.mark.workflow
 def test_a_used_location_needs_force(ws, tmp_path):
     folder = tmp_path.as_uri()
     ws.external_locations.create(name="local", url=folder, credential_name="cred")
@@ -116,6 +123,7 @@ def test_a_used_location_needs_force(ws, tmp_path):
     ws.external_locations.delete("local", force=True)
 
 
+@pytest.mark.workflow
 def test_service_credentials_are_separate(ws):
     role = AwsIamRole(role_arn=ROLE.role_arn)
     ws.credentials.create_credential(name="svc", purpose=CredentialPurpose.SERVICE, aws_iam_role=role)
@@ -127,6 +135,7 @@ def test_service_credentials_are_separate(ws):
     ws.credentials.delete_credential("svc")
 
 
+@pytest.mark.workflow
 def test_validate_says_that_it_checks_nothing(ws):
     checked = ws.storage_credentials.validate(storage_credential_name="cred", url="s3://bucket")
     assert {r.result for r in checked.results} == {ValidationResultResult.SKIP}
@@ -134,6 +143,7 @@ def test_validate_says_that_it_checks_nothing(ws):
         ws.storage_credentials.validate(storage_credential_name="nope", url="s3://bucket")
 
 
+@pytest.mark.workflow
 def test_grants_go_with_the_object(ws):
     path = "/api/2.1/unity-catalog/permissions/EXTERNAL_LOCATION"
     ws.external_locations.create(name="a", url="s3://b", credential_name="cred")
@@ -146,6 +156,7 @@ def test_grants_go_with_the_object(ws):
     assert not ws.api_client.do("GET", f"{path}/b").get("privilege_assignments")
 
 
+@pytest.mark.workflow
 def test_sql(ws):
     create = "CREATE EXTERNAL LOCATION {} `raw-1` URL 's3://b/raw' WITH (STORAGE CREDENTIAL cred) COMMENT 'it''s' -- x"
     sql(ws, create.format(""))
@@ -161,3 +172,13 @@ def test_sql(ws):
     sql(ws, "DROP EXTERNAL LOCATION IF EXISTS raw2")
     sql(ws, "DROP STORAGE CREDENTIAL cred FORCE")
     assert sql(ws, "SHOW STORAGE CREDENTIALS").data_array in (None, [])
+
+
+@pytest.mark.error
+def test_temporary_service_credential(workspace_client):
+    api = workspace_client.credentials
+    role = catalog.AwsIamRole(role_arn="arn:aws:iam::123456789012:role/service")
+    api.create_credential("svc", purpose=catalog.CredentialPurpose.SERVICE, aws_iam_role=role)
+    assert api.generate_temporary_service_credential("svc").aws_temp_credentials is None
+    with pytest.raises(NotFound):
+        api.generate_temporary_service_credential("no-such-credential")

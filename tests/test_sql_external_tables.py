@@ -65,6 +65,7 @@ def lake(request, tmp_path, monkeypatch):
         loop.close()
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "statement, options, expected",
     [
@@ -86,10 +87,12 @@ def test_select(lake, statement, options, expected):
     assert lake.rows(statement, **options) == expected
 
 
+@pytest.mark.workflow
 def test_describe(lake):
     assert [row[:2] for row in lake.rows("DESCRIBE TABLE lake.s.people")] == [["id", "BIGINT"], ["name", "VARCHAR"]]
 
 
+@pytest.mark.crud
 def test_drop_removes_the_table_and_keeps_the_files(lake):
     assert lake.sql("DROP TABLE lake.s.PEOPLE").status_code == 200
 
@@ -98,6 +101,7 @@ def test_drop_removes_the_table_and_keeps_the_files(lake):
     assert DeltaTable(lake.location).version() == 0
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "statement, options",
     [
@@ -113,6 +117,7 @@ def test_insert(lake, statement, options):
     assert lake.rows("SELECT id, name FROM lake.s.people ORDER BY id")[-1] == ["3", "Cy"]
 
 
+@pytest.mark.crud
 @pytest.mark.parametrize(
     "statement, sent",
     [
@@ -146,6 +151,7 @@ def test_update_and_delete_send_the_text_of_the_user_to_spark(lake, monkeypatch,
     assert statement_sent == [sent.format(target=f"delta.`{lake.location}`")]
 
 
+@pytest.mark.error
 def test_numbers_that_json_cannot_hold_are_text(lake):
     statement = "SELECT 9007199254740991, 9007199254740992, CAST('NaN' AS DOUBLE), CAST('-Infinity' AS DOUBLE)"
     expected = [["9007199254740991", "9007199254740992", "NaN", "-Infinity"]]
@@ -155,12 +161,14 @@ def test_numbers_that_json_cannot_hold_are_text(lake):
     assert lake.request("GET", link).json() == expected
 
 
+@pytest.mark.error
 @pytest.mark.parametrize("statement", ["", "  ", "-- only a comment"])
 def test_empty_statement_has_a_clear_error(lake, statement):
     reply = lake.sql(statement)
     assert (reply.status_code, reply.json()["message"]) == (400, "The statement is empty")
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     "parameters",
     [
@@ -175,6 +183,7 @@ def test_bad_history_filter_is_a_client_error(lake, parameters):
     assert (reply.status_code, reply.json()["error_code"]) == (400, "INVALID_PARAMETER_VALUE")
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "statement, kind",
     [
@@ -189,6 +198,7 @@ def test_statement_type(statement, kind):
     assert sql_statements._statement_type(statement) == kind
 
 
+@pytest.mark.workflow
 def test_legacy_objects(lake):
     base = "/api/2.0/preview/sql"
     dashboard = lake.request("POST", f"{base}/dashboards", json={"name": "d"}).json()
@@ -203,6 +213,7 @@ def test_legacy_objects(lake):
     assert (reply.status_code, reply.json()["error_code"]) == (400, "INVALID_PARAMETER_VALUE")
 
 
+@pytest.mark.workflow
 def test_many_leading_comments_are_fast():
     statement = "/* a note */\n" * 200 + "SELECT 1"
     for pattern in (sql_statements._INSERT_RE, sql_statements._UPDATE_DELETE_RE, sql_statements._DROP_TABLE_RE):

@@ -21,6 +21,7 @@ def _load(cert_path):
     return x509.load_pem_x509_certificate(cert_path.read_bytes())
 
 
+@pytest.mark.workflow
 def test_generate_self_signed_has_sans_and_short_validity(tmp_path):
     cert = tmp_path / "minilake.crt"
     key = tmp_path / "minilake.key"
@@ -42,6 +43,7 @@ def test_generate_self_signed_has_sans_and_short_validity(tmp_path):
     assert lifetime < datetime.timedelta(days=398)
 
 
+@pytest.mark.workflow
 def test_resolve_cert_prefers_provided(tmp_path):
     cert = tmp_path / "byo.crt"
     key = tmp_path / "byo.key"
@@ -52,6 +54,7 @@ def test_resolve_cert_prefers_provided(tmp_path):
     assert not (tmp_path / "auto").exists()  # no auto-gen when BYO provided
 
 
+@pytest.mark.workflow
 def test_resolve_cert_autogenerates_and_reuses(tmp_path):
     cert_dir = tmp_path / "certs"
     c1, k1 = tls.resolve_cert(None, None, cert_dir, ["localhost", "127.0.0.1"])
@@ -63,6 +66,7 @@ def test_resolve_cert_autogenerates_and_reuses(tmp_path):
     assert _load(c2).serial_number == serial1
 
 
+@pytest.mark.workflow
 def test_resolve_cert_regenerates_when_expired(tmp_path, monkeypatch):
     cert_dir = tmp_path / "certs"
     c1, _ = tls.resolve_cert(None, None, cert_dir, ["localhost"])
@@ -74,6 +78,7 @@ def test_resolve_cert_regenerates_when_expired(tmp_path, monkeypatch):
     assert _load(c2).serial_number != serial1
 
 
+@pytest.mark.workflow
 def test_private_key_is_never_readable_by_others(tmp_path, monkeypatch):
     """The mode is right when the bytes are written, with the most open umask and an old open file."""
     key = tmp_path / "minilake.key"

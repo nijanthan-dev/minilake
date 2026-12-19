@@ -90,6 +90,7 @@ def conn():
     conn.close()
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("case", REFERENCE["statements"], ids=lambda case: case["sql"][:80])
 def test_same_result_as_spark(conn, case):
     sql = case["sql"]
@@ -105,6 +106,7 @@ def test_same_result_as_spark(conn, case):
     assert rows == expected
 
 
+@pytest.mark.workflow
 def test_functions_written_in_sql(conn):
     """DuckDB has no such functions, and a Python one would need numpy, which is not installed."""
     sql = "SELECT crc32('Spark'), crc32('é'), crc32(''), crc32(NULL), conv('ff', 16, 2), conv('100', 2, 10)"
@@ -112,6 +114,7 @@ def test_functions_written_in_sql(conn):
     assert list(run(conn, sql).fetchone()) == values
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     "sql, row",
     [
@@ -132,12 +135,14 @@ def test_odd_values(conn, sql, row):
     assert run(conn, f"SELECT {sql}").fetchone() == row
 
 
+@pytest.mark.error
 @pytest.mark.parametrize("value", ["'1.9'", "'1e2'", "'abc'", "v"])
 def test_text_that_is_not_a_whole_number_is_an_error(conn, value):
     with pytest.raises(duckdb.Error, match="CAST_INVALID_INPUT"):
         run(conn, f"SELECT CAST({value} AS INT) FROM VALUES ('1.9') s(v)").fetchall()
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "sql, names",
     [
@@ -153,6 +158,7 @@ def test_column_names(conn, sql, names):
     assert [column[0] for column in run(conn, sql).description] == names
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     "sql, message",
     [
@@ -173,6 +179,7 @@ def test_unsupported_sql_is_an_error(conn, sql, message):
         run(conn, sql)
 
 
+@pytest.mark.error
 def test_unknown_dialect_stops_startup():
     env = {**os.environ, "MINILAKE_SQL_DIALECT": "spark"}
     result = subprocess.run([sys.executable, "-c", "import minilake.config"], env=env, capture_output=True, text=True)
@@ -204,6 +211,7 @@ def server(request, tmp_path_factory):
     _stop_minilake(proc)
 
 
+@pytest.mark.workflow
 def test_statements_through_the_api(server):
     dialect, execute = server
     if dialect == "duckdb":
@@ -242,6 +250,7 @@ def test_statements_through_the_api(server):
     assert "does not exist" in execute("OPTIMIZE no_such_table")
 
 
+@pytest.mark.workflow
 def test_function_from_the_catalog_api_uses_the_dialect(server):
     dialect, execute = server
     function = {
@@ -263,6 +272,7 @@ def test_function_from_the_catalog_api_uses_the_dialect(server):
         assert execute("SELECT dev.raw.first_item([5, 6])") == [[None]]
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "sql",
     [
@@ -274,6 +284,7 @@ def test_insert_of_plain_values_skips_the_parser(sql):
     assert sql_dialect.translate(sql, lambda table: {}) is None
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "values",
     [
@@ -292,6 +303,7 @@ def test_other_inserts_go_to_the_parser(values):
     assert sql_dialect.translate(f"INSERT INTO t VALUES {values}", lambda table: {}) is not None
 
 
+@pytest.mark.workflow
 def test_tables_are_read_only_when_a_column_type_matters():
     read = []
 

@@ -95,6 +95,7 @@ def sql(api, statement):
 # An instance
 
 
+@pytest.mark.workflow
 def test_engine_behaves_as_on_databricks(python):
     out = python("""
         import sys
@@ -115,6 +116,7 @@ def test_engine_behaves_as_on_databricks(python):
     ]
 
 
+@pytest.mark.workflow
 def test_databricks_session_and_python_functions(python):
     """A UDF runs in the engine, so the engine must have the same Python and libraries."""
     out = python(
@@ -136,6 +138,7 @@ def test_databricks_session_and_python_functions(python):
     assert out == "[(1, 0.0), (2, 0.5), (3, 1.0)] 5"
 
 
+@pytest.mark.crud
 def test_listed_libraries_are_installed(python):
     from minilake.serverless import _IMAGE_SOURCE
 
@@ -154,6 +157,7 @@ def test_listed_libraries_are_installed(python):
     assert out == "{}"
 
 
+@pytest.mark.workflow
 def test_libraries_send_no_usage_data(python):
     """MLflow 3 and Hugging Face send it unless a variable turns it off."""
     out = python(
@@ -169,6 +173,7 @@ def test_libraries_send_no_usage_data(python):
     assert out == "1 1"
 
 
+@pytest.mark.workflow
 def test_tables_by_name(api, python, schema):
     """Spark creates, changes and replaces tables, and MiniLake SQL sees the same rows."""
     out = python(f"""
@@ -201,6 +206,7 @@ def test_tables_by_name(api, python, schema):
     assert [(c["name"], c["type_text"]) for c in info["columns"]] == [("id", "bigint"), ("next", "bigint")]
 
 
+@pytest.mark.crud
 def test_drop_deletes_the_files_of_a_managed_table(api, python, schema):
     location = f"""
         from pathlib import Path
@@ -224,6 +230,7 @@ def test_drop_deletes_the_files_of_a_managed_table(api, python, schema):
     assert out.splitlines() == ["False", "[]"]
 
 
+@pytest.mark.workflow
 def test_external_table_and_volume_paths(api, python, schema):
     catalog, name = schema.split(".")
     volume = {"catalog_name": catalog, "schema_name": name, "name": "files", "volume_type": "MANAGED"}
@@ -274,6 +281,7 @@ def test_external_table_and_volume_paths(api, python, schema):
     """)
 
 
+@pytest.mark.workflow
 def test_catalog_made_after_the_start(api, python):
     catalog = f"late_{uuid.uuid4().hex[:6]}"
     api("POST", "/api/2.1/unity-catalog/catalogs", json={"name": catalog})
@@ -287,6 +295,7 @@ def test_catalog_made_after_the_start(api, python):
     api("DELETE", f"/api/2.1/unity-catalog/catalogs/{catalog}", params={"force": "true"})
 
 
+@pytest.mark.workflow
 def test_views(api, python, schema):
     """Spark and MiniLake SQL read the views of each other."""
     out = python(f"""
@@ -313,6 +322,7 @@ def test_views(api, python, schema):
     assert out.splitlines() == ["[Row(label='n0')]", "False"]
 
 
+@pytest.mark.workflow
 def test_parameters_in_sql(python):
     out = python("""
         print(list(spark.sql("SELECT :x AS a, ':x' AS b", args={"x": "it is"}).first()))
@@ -321,6 +331,7 @@ def test_parameters_in_sql(python):
     assert out.splitlines() == ["['it is', ':x']", "[3]"]
 
 
+@pytest.mark.workflow
 def test_auto_loader(python, schema):
     volume = f"/Volumes/{schema.replace('.', '/')}/landing"
     out = python(f"""
@@ -347,6 +358,7 @@ def test_auto_loader(python, schema):
     assert out.splitlines() == ["1 1", "True", "2 ['_rescued_data', 'a', 'b']"]
 
 
+@pytest.mark.error
 def test_engine_refuses_what_serverless_does_not_have(python):
     out = python("""
         df = spark.range(1)
@@ -381,6 +393,7 @@ def test_engine_refuses_what_serverless_does_not_have(python):
     ]
 
 
+@pytest.mark.workflow
 def test_dbfs_paths(python):
     out = python("""
         spark.range(3).write.format("delta").mode("overwrite").save("dbfs:/tmp/live")
@@ -396,6 +409,7 @@ def test_dbfs_paths(python):
     assert out.splitlines() == ["5 00000", "Wrote 9 bytes.", "7"]
 
 
+@pytest.mark.error
 def test_ai_query_is_off_without_a_server(python):
     out = python("""
         try:
@@ -406,10 +420,12 @@ def test_ai_query_is_off_without_a_server(python):
     assert out == "True"
 
 
+@pytest.mark.crud
 def test_instance_listens_only_on_this_machine(instance):
     assert instance.ports["15002/tcp"] == [{"HostIp": "127.0.0.1", "HostPort": "15002"}]
 
 
+@pytest.mark.workflow
 def test_second_instance_with_a_dependency(api):
     filename, content = wheel()
     path = f"/Workspace/sl/{filename}"
@@ -433,6 +449,7 @@ print(SparkSession.builder.getOrCreate().range(1).select(udf(name)("id")).first(
     assert "minilake-second" not in {c.name for c in docker.from_env().containers.list(all=True)}
 
 
+@pytest.mark.workflow
 def test_stopped_engine_is_reported(api):
     third = start(api, name="third")
     docker.from_env().containers.get(third["container_name"]).kill()
@@ -489,6 +506,7 @@ def wheel(name="sl_demo", version="1.0"):
     return f"{name}-{version}-py3-none-any.whl", data.getvalue()
 
 
+@pytest.mark.workflow
 def test_python_file_task(api, schema):
     script = f"""
 import sys
@@ -505,6 +523,7 @@ print("rows", spark.table("{schema}.from_job").count())
     assert sql(api, f"SELECT count(*) FROM {schema}.from_job") == [["12"]]
 
 
+@pytest.mark.crud
 def test_python_file_gets_the_names_of_databricks(api):
     """The file was stored without `/Workspace`. `sc` fails only when the file uses it."""
     upload(api, "/sl/names.py", b"print('rows', spark.range(4).count(), [dbutils.widgets, sc] and 'ok')\n")
@@ -513,6 +532,7 @@ def test_python_file_gets_the_names_of_databricks(api):
     assert output["logs"].strip() == "rows 4 ok"
 
 
+@pytest.mark.error
 def test_failed_task(api):
     upload(api, "/Workspace/sl/bad.py", b"raise ValueError('my error')")
     run, output = run_job(api, {"spark_python_task": {"python_file": "/Workspace/sl/bad.py"}})
@@ -520,6 +540,7 @@ def test_failed_task(api):
     assert "ValueError: my error" in output["logs"]
 
 
+@pytest.mark.workflow
 def test_wheel_task(api):
     """The wheel comes from a workspace path in `dependencies`, so the test needs no network."""
     filename, content = wheel()
@@ -532,6 +553,7 @@ def test_wheel_task(api):
         assert output["logs"].strip() == "wheel 3 ['--day=1']"
 
 
+@pytest.mark.workflow
 def test_dependency_that_does_not_install(api):
     upload(api, "/Workspace/sl/job.py", b"print('not here')")
     task = {"spark_python_task": {"python_file": "/Workspace/sl/job.py"}}
@@ -541,6 +563,7 @@ def test_dependency_that_does_not_install(api):
     assert "not here" not in output["logs"]
 
 
+@pytest.mark.workflow
 def test_notebook_with_its_own_environment(api, schema):
     notebook = f"""# Databricks notebook source
 # /// script
@@ -571,6 +594,7 @@ except Exception as e:
     assert sql(api, f"SELECT * FROM {schema}.from_notebook") == [["42"]]
 
 
+@pytest.mark.workflow
 def test_notebook_with_dbutils_and_magic_commands(api, schema):
     scope = f"sl_{uuid.uuid4().hex[:6]}"
     api("POST", "/api/2.0/secrets/scopes/create", json={"scope": scope})

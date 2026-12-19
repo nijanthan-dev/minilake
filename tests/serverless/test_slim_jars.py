@@ -11,6 +11,7 @@ import minilake
 SCRIPT = Path(minilake.__file__).parent / "serverless_image" / "slim_jars.py"
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("processor, own", [("aarch64", "linux-aarch64"), ("x86_64", "linux64")])
 def test_only_the_libraries_of_this_processor_stay(tmp_path, monkeypatch, processor, own):
     monkeypatch.setattr("platform.machine", lambda: processor)
@@ -31,6 +32,7 @@ def test_only_the_libraries_of_this_processor_stay(tmp_path, monkeypatch, proces
     assert list(tmp_path.iterdir()) == [jar]
 
 
+@pytest.mark.workflow
 def test_the_system_can_be_in_the_name_of_the_jar(monkeypatch):
     monkeypatch.setattr("platform.machine", lambda: "x86_64")
     keep = runpy.run_path(str(SCRIPT))["is_for_this_system"]

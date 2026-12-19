@@ -2,6 +2,8 @@
 
 import pytest
 from databricks.sdk import WorkspaceClient
+from databricks.sdk.errors import NotFound, ResourceAlreadyExists
+from databricks.sdk.service import sql
 
 
 @pytest.mark.crud
@@ -76,3 +78,46 @@ def test_warehouse_lifecycle_stop_and_delete(workspace_client: WorkspaceClient):
     assert not any(w.id == warehouse_id for w in warehouses_after)
 
     print("✓ Warehouse lifecycle: RUNNING → STOPPED → deleted")
+
+
+@pytest.fixture
+def warehouse_id(workspace_client: WorkspaceClient):
+    created = workspace_client.warehouses.create(name="newer-routes", cluster_size="Small").id
+    yield created
+    workspace_client.warehouses.delete(created)
+
+
+@pytest.mark.crud
+def test_edit_changes_only_the_given_fields(workspace_client, warehouse_id):
+    workspace_client.warehouses.edit(warehouse_id, name="edited", max_num_clusters=3)
+    warehouse = workspace_client.warehouses.get(warehouse_id)
+    assert (warehouse.name, warehouse.max_num_clusters, warehouse.cluster_size) == ("edited", 3, "Small")
+    assert warehouse.health.status is sql.Status.HEALTHY
+    assert warehouse_id in warehouse.jdbc_url
+    with pytest.raises(NotFound):
+        workspace_client.warehouses.edit("no-such-warehouse", name="x")
+
+
+@pytest.mark.crud
+def test_warehouse_settings(workspace_client):
+    pairs = [sql.EndpointConfPair(key="ANSI_MODE", value="true")]
+    workspace_client.warehouses.set_workspace_warehouse_config(
+        sql_configuration_parameters=sql.RepeatedEndpointConfPairs(configuration_pairs=pairs)
+    )
+    found = workspace_client.warehouses.get_workspace_warehouse_config()
+    assert found.sql_configuration_parameters.configuration_pairs == pairs
+
+
+@pytest.mark.crud
+def test_default_warehouse_override(workspace_client, warehouse_id):
+    api = workspace_client.warehouses
+    kind = sql.DefaultWarehouseOverrideType
+    custom = sql.DefaultWarehouseOverride(type=kind.CUSTOM, warehouse_id=warehouse_id)
+    created = api.create_default_warehouse_override(custom, "someone")
+    assert (created.name, created.warehouse_id) == ("default-warehouse-overrides/someone", warehouse_id)
+    assert [o.name for o in api.list_default_warehouse_overrides()] == [created.name]
+    with pytest.raises(ResourceAlreadyExists):
+        api.create_default_warehouse_override(custom, "someone")
+    api.delete_default_warehouse_override(created.name)
+    with pytest.raises(NotFound):
+        api.get_default_warehouse_override(created.name)

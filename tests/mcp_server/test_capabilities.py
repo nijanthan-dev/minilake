@@ -5,6 +5,7 @@ import pytest
 pytestmark = pytest.mark.anyio
 
 
+@pytest.mark.crud
 async def test_server_initializes_and_lists_tools(mcp_session):
     """A real MCP client can handshake and enumerate tools."""
     result = await mcp_session.list_tools()
@@ -29,6 +30,7 @@ async def test_server_initializes_and_lists_tools(mcp_session):
     assert expected <= names, f"missing tools: {expected - names}"
 
 
+@pytest.mark.workflow
 async def test_tool_names_are_unique(mcp_session):
     """Duplicate registrations are dropped silently by the SDK, so assert on the count.
 
@@ -41,6 +43,7 @@ async def test_tool_names_are_unique(mcp_session):
     assert not duplicates, f"duplicate tool names: {duplicates}"
 
 
+@pytest.mark.workflow
 async def test_every_tool_has_a_description(mcp_session):
     """Descriptions are how the model learns minilake's quirks; none may be blank."""
     result = await mcp_session.list_tools()
@@ -48,6 +51,7 @@ async def test_every_tool_has_a_description(mcp_session):
     assert not undocumented, f"tools without a description: {undocumented}"
 
 
+@pytest.mark.crud
 async def test_lists_resources_and_templates(mcp_session):
     """The guidance resources and the parameterised templates are both advertised."""
     static = await mcp_session.list_resources()
@@ -61,6 +65,7 @@ async def test_lists_resources_and_templates(mcp_session):
     assert "minilake://table/{full_name}" in template_uris
 
 
+@pytest.mark.crud
 async def test_lists_prompts(mcp_session):
     """All four prompts are advertised."""
     result = await mcp_session.list_prompts()
@@ -68,6 +73,7 @@ async def test_lists_prompts(mcp_session):
     assert {"explore_data", "run_spark_job", "diagnose_error", "seed_test_fixture"} <= names
 
 
+@pytest.mark.workflow
 async def test_reads_capabilities_resource(mcp_session):
     """The capabilities resource states what is real and what returns NOT_IMPLEMENTED."""
     result = await mcp_session.read_resource("minilake://capabilities")
@@ -79,6 +85,7 @@ async def test_reads_capabilities_resource(mcp_session):
         assert emulated not in not_emulated
 
 
+@pytest.mark.workflow
 async def test_reads_pyspark_guide_resource(mcp_session):
     """The PySpark guide has to carry both ways of addressing a table.
 
@@ -95,6 +102,7 @@ async def test_reads_pyspark_guide_resource(mcp_session):
     assert "spark.table(" in text
 
 
+@pytest.mark.workflow
 async def test_prompt_renders_with_arguments(mcp_session):
     """A prompt returns usable message text with the argument interpolated."""
     result = await mcp_session.get_prompt("explore_data", {"question": "how many orders?"})

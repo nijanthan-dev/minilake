@@ -198,3 +198,11 @@ async def run_refresh(table_name: str) -> Record:
     _MONITORS.get(table_name)
     message = "MiniLake stores a monitor, but does not compute its metrics"
     raise DatabricksError("NOT_IMPLEMENTED", message, status_code=501)
+
+
+@router.get(_MONITOR + "/refreshes/{refresh_id}", summary="Get one refresh of a monitor")
+@router.post(_MONITOR + "/refreshes/{refresh_id}/cancel", summary="Cancel one refresh of a monitor")
+async def get_refresh(table_name: str, refresh_id: str) -> Record:
+    """No refresh can exist, because `run_refresh` starts none."""
+    _MONITORS.get(table_name)
+    raise not_found(f"Refresh '{refresh_id}' of the monitor of '{table_name}' does not exist.")

@@ -46,6 +46,7 @@ def _layout(path, layers, media_type=TAR):
     return config
 
 
+@pytest.mark.crud
 def test_layers_get_smaller_and_keep_their_content(script, tmp_path):
     from compression import zstd
 
@@ -67,6 +68,7 @@ def test_layers_get_smaller_and_keep_their_content(script, tmp_path):
         assert zstd.decompress(packed) == content
 
 
+@pytest.mark.error
 def test_compressed_input_is_an_error(script, tmp_path):
     """Otherwise the release would keep the weaker compression and nobody would see it."""
     _layout(tmp_path, [b"x"], media_type=f"{TAR}+gzip")
@@ -74,6 +76,7 @@ def test_compressed_input_is_an_error(script, tmp_path):
         script.compress_image(tmp_path)
 
 
+@pytest.mark.error
 def test_several_platforms_are_an_error(script, tmp_path):
     _layout(tmp_path, [b"x"])
     index = json.loads((tmp_path / "index.json").read_text())

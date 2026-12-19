@@ -66,7 +66,9 @@ _SERVICE_DISPLAY_NAMES = {
     "sql_statements": "SQL Statements",
     "sql_warehouses": "SQL Warehouses",
     "saved_queries": "Saved Queries",
+    "visualizations": "Visualizations",
     "alerts": "Alerts",
+    "alerts_v2": "Alerts v2",
     "preview_sql": "SQL (legacy preview)",
     "unity_catalog": "Unity Catalog",
     "grants": "UC Grants",
@@ -80,6 +82,7 @@ _SERVICE_DISPLAY_NAMES = {
     "cluster_policies": "Cluster Policies",
     "workspace_settings": "Workspace Settings",
     "dashboards": "Dashboards",
+    "compute_policies": "Compute Policies",
     "policy_compliance": "Policy Compliance",
     "libraries": "Cluster Libraries",
     "command_execution": "Command Execution",
@@ -87,8 +90,11 @@ _SERVICE_DISPLAY_NAMES = {
     "jobs": "Jobs",
     "secrets": "Secrets",
     "permissions": "Permissions",
+    "workspace_identity": "Workspace Identity",
     "workspace_admin": "Workspace Admin",
     "serverless": "Serverless",
+    "ai": "ai_query",
+    "accounts": "Accounts",
 }
 
 

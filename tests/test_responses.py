@@ -3,16 +3,19 @@
 import json
 
 import httpx
+import pytest
 
 from minilake.responses import DatabricksJSONResponse
 
 
+@pytest.mark.error
 def test_only_fields_without_a_value_go():
     body = {"a": None, "b": 0, "c": [{"d": None, "e": ""}], "rows": [["1", None], [None, "x"]], "f": [None, 1], "g": {}}
     sent = json.loads(DatabricksJSONResponse(body).body)
     assert sent == {"b": 0, "c": [{"e": ""}], "rows": [["1", None], [None, "x"]], "f": [None, 1], "g": {}}
 
 
+@pytest.mark.workflow
 def test_no_answer_has_a_null_field(minilake_server):
     def nulls(value, path=""):
         if isinstance(value, dict):

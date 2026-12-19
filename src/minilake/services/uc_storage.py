@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Body
 
 from minilake import external_tables
+from minilake.models.unity_catalog import TemporaryCredentials
 from minilake.services import grants, identity, unity_catalog
 from minilake.services.accounts.store import clean, conflict, invalid, new_id, not_found, now_ms
 from minilake.services.unity_catalog import METASTORE_ID
@@ -250,6 +251,15 @@ async def validate_credential(body: Record = Body(...)) -> Record:
         _credential_type(body, {})
     message = "minilake does not connect to a cloud account, so it did not check this"
     return {"isDir": False, "results": [{"result": "SKIP", "message": message}]}
+
+
+@router.post("/temporary-service-credentials")
+async def generate_temporary_service_credential(body: Record = Body(...)) -> TemporaryCredentials:
+    """There is no cloud account, so the answer has no key. An unknown credential is an error."""
+    record = _credential(body.get("credential_name"))
+    if record["purpose"] != "SERVICE":
+        raise invalid(f"Credential '{record['name']}' is for storage, not for a service.")
+    return TemporaryCredentials()
 
 
 # ----------------------------------------------------------------------- external locations

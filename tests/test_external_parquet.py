@@ -65,6 +65,7 @@ def lake(request, quiet_settings, monkeypatch):
         client.post("/_minilake/reset?full=true")
 
 
+@pytest.mark.workflow
 def test_table_reads_its_files(lake, tmp_path):
     write(tmp_path / "t/part-0.snappy.parquet", "SELECT * FROM range(2) t(a)")
     assert lake.create(tmp_path / "t").status_code == 200
@@ -78,6 +79,7 @@ def test_table_reads_its_files(lake, tmp_path):
     assert lake.rows("SELECT a, b FROM lake.s.t ORDER BY a") == [["0", None], ["1", None], ["7", "new"]]
 
 
+@pytest.mark.workflow
 def test_hidden_files_and_other_folders_are_not_data(lake, tmp_path):
     write(tmp_path / "t/no-extension", "SELECT 1 AS a")
     for other in ("_temporary/0/x.parquet", ".part-1.parquet.tmp", "old/y.parquet"):
@@ -87,6 +89,7 @@ def test_hidden_files_and_other_folders_are_not_data(lake, tmp_path):
     assert lake.rows("SELECT a FROM lake.s.t") == [["1"]]
 
 
+@pytest.mark.workflow
 def test_partitions_are_columns_with_their_declared_types(lake, tmp_path):
     write(tmp_path / "t/year=2024/code=01/f.parquet", "SELECT 1 AS a")
     write(tmp_path / "t/year=2025/code=02/f.parquet", "SELECT 2 AS a")
@@ -99,12 +102,14 @@ def test_partitions_are_columns_with_their_declared_types(lake, tmp_path):
     assert dict(lake.columns()) == {"a": "int", "code": "string", "year": "int"}
 
 
+@pytest.mark.workflow
 def test_folder_names_with_an_equals_sign_above_the_table_are_not_partitions(lake, tmp_path):
     write(tmp_path / "env=dev/t/f.parquet", "SELECT 1 AS a")
     lake.create(tmp_path / "env=dev/t")
     assert lake.rows("SELECT * FROM lake.s.t") == [["1"]]
 
 
+@pytest.mark.workflow
 def test_declared_columns_set_the_order(lake, tmp_path):
     write(tmp_path / "t/1.parquet", "SELECT 'x' AS extra, 1::BIGINT AS N, 'one' AS name")
     lake.create(tmp_path / "t", [("name", "STRING"), ("n", "INT"), ("later", "DATE")])
@@ -118,6 +123,7 @@ def test_declared_columns_set_the_order(lake, tmp_path):
     ]
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "declared, stored, expected",
     [
@@ -138,6 +144,7 @@ def test_declared_type_is_not_the_type_in_the_file(lake, tmp_path, declared, sto
     assert value is not None if expected is None else value == expected
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("name", ["it's", "b[x]", "b*c", "b?d", "sp ace", "r\u00e9sum\u00e9"])
 def test_special_characters_in_the_location(lake, tmp_path, name):
     write(tmp_path / name / "f.parquet", "SELECT 1 AS a")
@@ -145,6 +152,7 @@ def test_special_characters_in_the_location(lake, tmp_path, name):
     assert lake.rows("SELECT a FROM lake.s.t") == [["1"]]
 
 
+@pytest.mark.workflow
 def test_location_can_be_a_file_or_a_file_url(lake, tmp_path):
     write(tmp_path / "my data/one.parquet", "SELECT 1 AS a")
     assert lake.create(tmp_path / "my data/one.parquet", name="one").status_code == 200
@@ -153,6 +161,7 @@ def test_location_can_be_a_file_or_a_file_url(lake, tmp_path):
     assert lake.sql("INSERT INTO lake.s.one VALUES (2)").status_code == 501
 
 
+@pytest.mark.error
 def test_table_without_files_is_empty_with_its_declared_columns(lake, tmp_path):
     lake.create(tmp_path / "new", [("a", "INT"), ("b", "STRUCT<x:STRING>")])
     assert (tmp_path / "new").is_dir()
@@ -163,6 +172,7 @@ def test_table_without_files_is_empty_with_its_declared_columns(lake, tmp_path):
     assert view.status_code == 400 and "no Parquet files" in view.text
 
 
+@pytest.mark.workflow
 def test_view_sees_files_that_arrive_later(lake, tmp_path):
     write(tmp_path / "t/1.parquet", "SELECT 1 AS a")
     lake.create(tmp_path / "t")
@@ -171,6 +181,7 @@ def test_view_sees_files_that_arrive_later(lake, tmp_path):
     assert lake.rows("SELECT a FROM lake.s.v ORDER BY a") == [["1"], ["2"]]
 
 
+@pytest.mark.workflow
 def test_insert_writes_a_parquet_file(lake, tmp_path):
     lake.create(tmp_path / "t", [("a", "INT"), ("b", "STRING")])
     assert lake.rows("INSERT INTO lake.s.t VALUES (1, 'x'), (2, 'y')") == [["2"]]
@@ -186,6 +197,7 @@ def test_insert_writes_a_parquet_file(lake, tmp_path):
     assert [str(t) for t in stored.types] == ["INTEGER", "VARCHAR"] and stored.fetchall() == expected
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     "statement, status, message",
     [
@@ -206,6 +218,7 @@ def test_refused_writes_change_nothing(lake, tmp_path, statement, status, messag
     assert lake.rows("SELECT a FROM lake.s.t") == [["1"]]
 
 
+@pytest.mark.error
 def test_insert_into_partitions_is_refused(lake, tmp_path):
     write(tmp_path / "t/year=2024/f.parquet", "SELECT 1 AS a")
     lake.create(tmp_path / "t")
@@ -213,6 +226,7 @@ def test_insert_into_partitions_is_refused(lake, tmp_path):
     assert reply.status_code == 501 and "partitions (year)" in reply.text
 
 
+@pytest.mark.crud
 @pytest.mark.parametrize("drop", ["sql", "api"])
 def test_drop_keeps_the_files(lake, tmp_path, drop):
     write(tmp_path / "t/1.parquet", "SELECT 1 AS a")
@@ -225,6 +239,7 @@ def test_drop_keeps_the_files(lake, tmp_path, drop):
     assert (tmp_path / "t/1.parquet").exists()
 
 
+@pytest.mark.workflow
 def test_remote_location_is_registered_but_not_read(lake):
     assert lake.create("s3://bucket/folder").status_code == 200
     assert lake.columns() == [("a", "int")]
@@ -232,6 +247,7 @@ def test_remote_location_is_registered_but_not_read(lake):
     assert reply.status_code == 400 and "only from local folders" in reply.text
 
 
+@pytest.mark.error
 def test_other_formats_are_an_error_and_not_an_empty_table(lake, tmp_path):
     reply = lake.create(tmp_path / "c", data_source_format="CSV")
     assert reply.status_code == 501 and "DELTA and PARQUET" in reply.text
@@ -242,6 +258,7 @@ def test_other_formats_are_an_error_and_not_an_empty_table(lake, tmp_path):
     assert lake.create(None, name="n", storage_location=None).status_code == 400
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("inserted", [False, True])
 def test_saved_table_of_an_older_version(quiet_settings, tmp_path, monkeypatch, caplog, inserted):
     """Before 1.12.1, the table was an empty DuckDB table beside its files."""

@@ -146,6 +146,7 @@ def test_query_history_counts_the_returned_rows(workspace_client, run):
     assert next(q for q in history if q.query_id == statement_id).rows_produced == 5
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("include_arrow", [False, True])
 def test_only_the_returned_rows_are_read_and_formatted(monkeypatch, include_arrow):
     @contextlib.asynccontextmanager

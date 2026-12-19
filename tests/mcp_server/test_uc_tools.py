@@ -7,6 +7,7 @@ from minilake.mcp.tools import composite
 pytestmark = pytest.mark.anyio
 
 
+@pytest.mark.crud
 async def test_catalog_schema_table_crud(mcp):
     """The UC hierarchy can be built and inspected entirely through tools."""
     await mcp.call("create_catalog", {"name": "uccat", "comment": "test"})
@@ -42,6 +43,7 @@ async def test_catalog_schema_table_crud(mcp):
     assert gone["table_exists"] is False
 
 
+@pytest.mark.workflow
 async def test_describe_catalog_tree_returns_columns_in_one_call(mcp):
     """The composite walk returns schemas, tables and column types together."""
     await mcp.call(
@@ -64,6 +66,7 @@ async def test_describe_catalog_tree_returns_columns_in_one_call(mcp):
     assert [c["name"] for c in orders["columns"]] == ["id", "total"]
 
 
+@pytest.mark.crud
 async def test_seed_table_creates_hierarchy_and_inserts(mcp):
     """seed_table creates catalog, schema and table, then inserts: one call."""
     result = await mcp.call(
@@ -83,6 +86,7 @@ async def test_seed_table_creates_hierarchy_and_inserts(mcp):
     assert counted["rows"][0][0] == 2
 
 
+@pytest.mark.workflow
 async def test_seed_table_escapes_quotes_in_values(mcp):
     """String values containing quotes must not break the generated INSERT."""
     await mcp.call(
@@ -97,6 +101,7 @@ async def test_seed_table_escapes_quotes_in_values(mcp):
     assert result["rows"][0][0] == "O'Brien"
 
 
+@pytest.mark.error
 async def test_seed_table_rejects_a_malformed_name(mcp):
     """A two-part name gets an actionable message, not a stack trace."""
     message = await mcp.call_expecting_error(
@@ -106,6 +111,7 @@ async def test_seed_table_rejects_a_malformed_name(mcp):
     assert "three-part" in message
 
 
+@pytest.mark.error
 async def test_seed_table_surfaces_a_bad_column_type(mcp):
     """The type error must reach the caller, not be swallowed into a later confusion.
 
@@ -124,6 +130,7 @@ async def test_seed_table_surfaces_a_bad_column_type(mcp):
     assert "does not exist" not in message
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     ("case", "columns", "rows", "recreate", "error_fragment"),
     [
@@ -161,6 +168,7 @@ async def test_seed_table_failed_replacement_preserves_existing_table(
     assert [column["name"] for column in table["columns"]] == ["id"]
 
 
+@pytest.mark.error
 async def test_seed_table_recreate_invalid_target_preserves_sql_created_table(mcp):
     """Reject a UC-invalid target name before recreate drops a SQL-created table."""
     full_name = "seedinvalidname.s.daily-sales"
@@ -192,6 +200,7 @@ async def test_seed_table_recreate_invalid_target_preserves_sql_created_table(mc
     assert result["rows"] == [[41], [42]]
 
 
+@pytest.mark.crud
 async def test_seed_table_recreate_trailing_newline_preserves_sql_created_table(mcp):
     """Reject a trailing newline before recreate can drop a SQL-created table."""
     full_name = "seednewline.s.orders\n"
@@ -223,6 +232,7 @@ async def test_seed_table_recreate_trailing_newline_preserves_sql_created_table(
     assert result["rows"] == [[41], [42]]
 
 
+@pytest.mark.workflow
 async def test_seed_table_accepts_databricks_types(mcp):
     """Databricks type names are what a model will reach for first."""
     result = await mcp.call(
@@ -244,6 +254,7 @@ async def test_seed_table_accepts_databricks_types(mcp):
     assert [c["type_name"] for c in described["columns"]] == ["LONG", "STRING", "DECIMAL", "DATE"]
 
 
+@pytest.mark.workflow
 async def test_describe_table_reports_types(mcp):
     """describe_table now reads columns straight from the UC response."""
     await mcp.call(
@@ -260,6 +271,7 @@ async def test_describe_table_reports_types(mcp):
     assert described["columns"][0]["type_text"] == "int"
 
 
+@pytest.mark.workflow
 async def test_seed_table_quotes_identifiers(mcp):
     """A table whose name collides with a SQL keyword must still work.
 
@@ -277,6 +289,7 @@ async def test_seed_table_quotes_identifiers(mcp):
     assert result["rows_inserted"] == 1
 
 
+@pytest.mark.workflow
 async def test_setup_fixture_returns_a_usable_prefix(mcp):
     """setup_fixture yields a catalog, schema and warehouse ready to use."""
     result = await mcp.call("setup_fixture", {"catalog": "fixcat"})
@@ -291,6 +304,7 @@ async def test_setup_fixture_returns_a_usable_prefix(mcp):
     assert created["state"] == "SUCCEEDED"
 
 
+@pytest.mark.workflow
 async def test_setup_fixture_is_idempotent(mcp):
     """Calling it twice on the same catalog must not fail on 'already exists'."""
     await mcp.call("setup_fixture", {"catalog": "idem"})
@@ -298,6 +312,7 @@ async def test_setup_fixture_is_idempotent(mcp):
     assert again["catalog"] == "idem"
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("suffix", ["#old", "?x=1", "%23old"])
 async def test_table_tools_use_the_exact_name(mcp, suffix):
     """A special character in a name must not cut the URL and reach another table."""
@@ -317,6 +332,7 @@ async def test_table_tools_use_the_exact_name(mcp, suffix):
     assert result["rows"] == [[1]]
 
 
+@pytest.mark.workflow
 async def test_seed_table_keeps_nested_values(mcp):
     """A null inside a list or a dict stays a null, and text stays as it is."""
     texts = ["p", None, "it's", 'say "hi"', "a, b", "C:\\new\\tab", "null", "", "line 1\nline 2"]
@@ -343,6 +359,7 @@ async def test_seed_table_keeps_nested_values(mcp):
     assert result["rows"] == [[True, True, *texts]]
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     ("dialect", "value", "expected"),
     [

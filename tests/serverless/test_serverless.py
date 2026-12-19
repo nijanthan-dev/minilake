@@ -34,10 +34,12 @@ def script_task(**fields):
     return Task(task_key="t", spark_python_task={"python_file": "/a.py"}, **fields)
 
 
+@pytest.mark.error
 def test_task_without_environment_uses_classic_spark():
     assert serverless.environment_for(script_task(), environments(environment_version="6")) is None
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     ("spec", "version"),
     [
@@ -52,6 +54,7 @@ def test_version_of_the_job_environment(spec, version):
     assert found.version == version
 
 
+@pytest.mark.workflow
 def test_older_version_uses_classic_spark(caplog):
     found = serverless.environment_for(
         script_task(environment_key="default"), environments(environment_version="2", dependencies=["x"])
@@ -76,6 +79,7 @@ def notebook_task(**fields):
     return Task(task_key="t", notebook_task={"notebook_path": "/nb"}, **fields)
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
 def test_environment_in_a_notebook(tmp_path, newline):
     path = tmp_path / "nb.py"
@@ -87,12 +91,14 @@ def test_environment_in_a_notebook(tmp_path, newline):
     assert serverless.environment_for(notebook_task(existing_cluster_id="c"), None, path) is None
 
 
+@pytest.mark.error
 def test_notebook_without_an_environment(tmp_path):
     path = tmp_path / "nb.py"
     path.write_text('# Databricks notebook source\n# /// script\n# dependencies = ["six"]\n# ///\nprint(1)\n')
     assert serverless.environment_for(notebook_task(), None, path) is None
 
 
+@pytest.mark.workflow
 def test_notebook_with_broken_environment(tmp_path):
     path = tmp_path / "nb.py"
     path.write_text("# /// script\n# [tool.databricks\n# ///\n")
@@ -100,6 +106,7 @@ def test_notebook_with_broken_environment(tmp_path):
         serverless.environment_for(notebook_task(), None, path)
 
 
+@pytest.mark.crud
 @pytest.mark.parametrize("version", serverless.VERSIONS)
 def test_image_has_a_library_list_for_each_version(version):
     lines = (serverless._IMAGE_SOURCE / f"requirements-{version}.txt").read_text().splitlines()
@@ -109,6 +116,7 @@ def test_image_has_a_library_list_for_each_version(version):
     assert not names & {"databricks-connect", "databricks-agents"}
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     ("wheel", "run", "parameters", "named"),
     [
@@ -129,6 +137,7 @@ def test_parameters_of_a_wheel_task(wheel, run, parameters, named):
 # The API
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     ("task", "message"),
     [
@@ -145,6 +154,7 @@ def test_job_with_a_wrong_environment_is_refused(api, task, message):
         assert message in response.json()["message"]
 
 
+@pytest.mark.error
 @pytest.mark.parametrize("spec", [{"environment_version": "7"}, {"project_environment": "/p"}])
 def test_job_with_an_unsupported_spec_is_refused(api, spec):
     task = {"task_key": "t", "environment_key": "default", "spark_python_task": {"python_file": "/a.py"}}
@@ -152,6 +162,7 @@ def test_job_with_an_unsupported_spec_is_refused(api, spec):
     assert api.post("/api/2.2/jobs/create", json=job).status_code == 400
 
 
+@pytest.mark.workflow
 def test_job_keeps_its_environments(api):
     task = {"task_key": "t", "environment_key": "default", "spark_python_task": {"python_file": "/a.py"}}
     spec = environments(environment_version="6", dependencies=["six"])
@@ -168,6 +179,7 @@ def test_job_keeps_its_environments(api):
     assert api.post("/api/2.2/jobs/update", json=body).status_code == 400
 
 
+@pytest.mark.error
 def test_instance_api_refuses_wrong_requests(api):
     path = "/_minilake/serverless/instances"
     assert "no serverless environment version '3'" in api.post(path, json={"environment_version": "3"}).text
@@ -177,6 +189,7 @@ def test_instance_api_refuses_wrong_requests(api):
     assert api.get(path).json() == {"instances": [], "environment_versions": ["4", "5", "6"]}
 
 
+@pytest.mark.crud
 def test_set_up_gets_one_image_when_the_user_asks(monkeypatch):
     """Nothing downloads before that, and a failed download can be tried again."""
     here, asked, errors = set(), [], ["no network"]
@@ -211,6 +224,7 @@ def test_set_up_gets_one_image_when_the_user_asks(monkeypatch):
     asyncio.run(scenario())
 
 
+@pytest.mark.error
 def test_environments_without_docker(monkeypatch):
     monkeypatch.setattr(serverless, "is_available", lambda: False)
     environments = asyncio.run(instances.list_environments()).environments
@@ -219,6 +233,7 @@ def test_environments_without_docker(monkeypatch):
         asyncio.run(instances.set_up_environment("6"))
 
 
+@pytest.mark.crud
 def test_spark_gets_locations_as_uris(api, tmp_path):
     """Only below the path of the engines. Terraform compares the location with its own."""
     catalog = f"c_{uuid.uuid4().hex[:6]}"
@@ -246,6 +261,7 @@ def test_spark_gets_locations_as_uris(api, tmp_path):
     api.delete(f"/api/2.1/unity-catalog/catalogs/{catalog}", params={"force": "true"})
 
 
+@pytest.mark.error
 def test_tables_api_refuses_other_types(api):
     catalog = f"c_{uuid.uuid4().hex[:6]}"
     api.post("/api/2.1/unity-catalog/catalogs", json={"name": catalog})
@@ -258,6 +274,7 @@ def test_tables_api_refuses_other_types(api):
 # The command
 
 
+@pytest.mark.error
 def test_command_lists_and_reports_errors(minilake_server, capsys):
     def run(*args):
         return serverless_cli.main(["--url", minilake_server, *args]), capsys.readouterr()
@@ -288,6 +305,7 @@ def program(monkeypatch, tmp_path):
     return module
 
 
+@pytest.mark.workflow
 def test_dependency_folder_follows_the_content_of_a_wheel(program, tmp_path):
     wheel = tmp_path / "a-1.0-py3-none-any.whl"
     wheel.write_bytes(b"one")
@@ -299,6 +317,7 @@ def test_dependency_folder_follows_the_content_of_a_wheel(program, tmp_path):
     assert program._dependency_folder(["-r /Workspace/r.txt"]).parent == Path("/tmp")
 
 
+@pytest.mark.workflow
 def test_engine_settings(program, monkeypatch):
     monkeypatch.setenv("MINILAKE_DATA_DIR", "/data")
     monkeypatch.setenv("SPARK_HOME", "/opt/spark")

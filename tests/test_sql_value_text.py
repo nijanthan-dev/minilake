@@ -31,6 +31,7 @@ def run(minilake_server):
         yield run
 
 
+@pytest.mark.workflow
 def test_every_value_is_text(run):
     done = run(f"SELECT {', '.join(VALUES)}")
     expected = [list(VALUES.values())]
@@ -42,11 +43,13 @@ def test_every_value_is_text(run):
     assert run.client.get(linked["result"]["external_links"][0]["external_link"]).json() == expected
 
 
+@pytest.mark.workflow
 def test_nested_values_are_json(run):
     row = run("SELECT {'a': 1, 'b': 'it''s'}, [1, NULL], [{'d': DATE '2026-01-31'}]")["result"]["data_array"][0]
     assert [json.loads(value) for value in row] == [{"a": 1, "b": "it's"}, [1, None], [{"d": "2026-01-31"}]]
 
 
+@pytest.mark.workflow
 def test_the_ui_and_the_mcp_tools_can_ask_for_numbers(run):
     typed = {"X-MiniLake-Values": "typed"}
     done = run("SELECT 42, 1.5::DOUBLE, true, 'x'", headers=typed)
