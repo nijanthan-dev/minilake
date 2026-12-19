@@ -31,12 +31,12 @@ Website of the original project: <https://dmux.github.io/minilake/>
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_ACCOUNT_HOSTS=127.0.0.1 \
   -e MINILAKE_SQL_DIALECT=databricks \
-  ghcr.io/nijanthan-dev/minilake:1.13.0
+  ghcr.io/nijanthan-dev/minilake:1.14.0
 
 curl http://localhost:8000/_minilake/health
 ```
 
-The image needs Docker 23 or later, or Podman. `pip install minilake` installs the original
+The image needs Docker 23 or later, or [Podman](https://github.com/nijanthan-dev/minilake/blob/main/docs/podman.md). `pip install minilake` installs the original
 project, without the account API and without `MINILAKE_SQL_DIALECT`.
 Versions 1.10.0 and later of this fork are the original 1.9.3 plus the changes in the
 [changelog](https://github.com/nijanthan-dev/minilake/blob/main/CHANGELOG.md).
@@ -83,12 +83,12 @@ Without the setting, SQL is DuckDB's dialect, as in the original project.
 
 Start a real serverless environment on your machine, version 4, 5 or 6. It is optional: MiniLake downloads
 a version (about 0.5 GB) only when you first use it, or when you click **Set up** on the **Serverless** page of the
-web UI. MiniLake needs the Docker socket for it, so run it with a name and a volume:
+web UI. MiniLake needs the socket of Docker (or [Podman](https://github.com/nijanthan-dev/minilake/blob/main/docs/podman.md)) for it, so run it with a name and a volume:
 
 ```bash
 docker run -d --name minilake -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.13.0
+  ghcr.io/nijanthan-dev/minilake:1.14.0
 
 docker exec minilake minilake serverless create --version 6
 docker exec -it minilake-serverless-6 python
@@ -195,6 +195,7 @@ cover it.
 - [Configuration](https://github.com/nijanthan-dev/minilake/blob/main/docs/configuration.md): environment variables, persistence, TLS
 - [Databricks SDK](https://github.com/nijanthan-dev/minilake/blob/main/docs/databricks-sdk.md)
 - [Databricks CLI and bundles](https://github.com/nijanthan-dev/minilake/blob/main/docs/databricks-cli.md)
+- [Podman instead of Docker, also with VS Code](https://github.com/nijanthan-dev/minilake/blob/main/docs/podman.md)
 - [VS Code extension](https://github.com/nijanthan-dev/minilake/blob/main/docs/vscode.md)
 - [Terraform](https://github.com/nijanthan-dev/minilake/blob/main/docs/terraform.md)
 - [Spark and Delta Lake](https://github.com/nijanthan-dev/minilake/blob/main/docs/spark-and-delta.md)

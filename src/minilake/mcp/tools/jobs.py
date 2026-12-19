@@ -327,7 +327,7 @@ def _require_docker_executor() -> None:
     mode = os.environ.get("MINILAKE_JOB_EXECUTOR", "docker").strip().lower()
     if mode == "subprocess":
         raise ToolError(
-            "run_python_script needs the Docker job executor: MINILAKE_JOB_EXECUTOR is set "
+            "run_python_script needs the Docker (or Podman) job executor: MINILAKE_JOB_EXECUTOR is set "
             "to 'subprocess', where scripts run inside the minilake container, which has no "
             "pyspark. Mount /var/run/docker.sock and unset MINILAKE_JOB_EXECUTOR to run real "
             "Spark, or use run_sql for pure-SQL work."

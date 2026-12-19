@@ -39,7 +39,11 @@ services:
       - minilake_data:/data
       - ./certs:/etc/minilake:ro
       # Docker socket: lets minilake spawn sibling containers to run job tasks with real Spark.
-      - /var/run/docker.sock:/var/run/docker.sock
+      # For Podman, set DOCKER_SOCK to the path of its socket: see docs/podman.md.
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
+    # On a system with SELinux, a container cannot use the socket without this.
+    security_opt:
+      - label=disable
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/_minilake/health"]
@@ -67,6 +71,8 @@ services:
       JUPYTER_TOKEN: ""
     volumes:
       - minilake_data:/data
+    security_opt:
+      - label=disable
     # The LabApp options stop JupyterLab's own requests to pypi.org and jupyterlab.github.io.
     command: >-
       start-notebook.sh --NotebookApp.token='' --NotebookApp.password=''

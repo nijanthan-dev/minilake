@@ -48,6 +48,8 @@ Python functions (UDFs) run in the engine, so your Python must have the same min
 
 ### VS Code in WSL
 
+With Podman, use `podman` in place of `docker` here, and read [its guide](podman.md) first.
+
 1. In the WSL terminal, check that `docker ps` works. Use Docker in that distribution, or turn on its
    WSL integration in Docker Desktop.
 2. Start MiniLake and create an instance, with the commands above.
@@ -208,7 +210,7 @@ fail in version 4 and work from version 5.
 takes some minutes and needs a network. To prepare a machine that will be offline, pull the image before:
 
 ```bash
-docker pull ghcr.io/nijanthan-dev/minilake:serverless-6-1.13.0
+docker pull ghcr.io/nijanthan-dev/minilake:serverless-6-1.14.0
 ```
 
 Usage data is off in the images for the libraries that send it by default, such as MLflow.

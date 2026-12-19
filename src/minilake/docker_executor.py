@@ -7,6 +7,8 @@ running task code in-process. This gives real process isolation per run and
 a real Spark/PySpark runtime for notebook_task / spark_python_task, which is
 what makes minilake's job emulation realistic rather than a fake state machine.
 
+Podman works in the same way, because it serves the API of Docker on its own socket.
+
 Sibling containers do not share a filesystem with this container by default,
 so the spawned container is given the *same* volume/bind-mount as this one at
 the same destination path (see `_resolve_volume_mount`), which is how it can
@@ -258,6 +260,10 @@ def _resolve_volume_mount() -> dict:
     return {path: {"bind": path, "mode": "rw"} for path in paths}
 
 
+# The default network of rootless Podman: slirp4netns before version 5, pasta since then.
+_NETWORKS_WITHOUT_ADDRESS = ("slirp4netns", "pasta")
+
+
 def _resolve_network() -> Optional[str]:
     """The Docker network to attach the spawned container to, if any.
 
@@ -269,6 +275,10 @@ def _resolve_network() -> Optional[str]:
     Resolution mirrors `_resolve_volume_mount`: an explicit env var first, then
     introspection of our own container. Outside Docker there is no network to join and
     the spawned container keeps Docker's default.
+
+    Rootless Podman gives a container no address if it is on no network that the user made.
+    Then no other container can reach it, so the spawned one shares its network:
+    `container:<id>`. There, minilake is at 127.0.0.1.
     """
     explicit = os.environ.get("MINILAKE_DOCKER_NETWORK")
     if explicit:
@@ -279,7 +289,10 @@ def _resolve_network() -> Optional[str]:
         return None
     try:
         client = _get_client()
-        networks = client.containers.get(container_id).attrs["NetworkSettings"]["Networks"]
+        own = client.containers.get(container_id)
+        networks = own.attrs["NetworkSettings"]["Networks"] or {}
+        if own.attrs.get("HostConfig", {}).get("NetworkMode", "").split(":")[0] in _NETWORKS_WITHOUT_ADDRESS:
+            return f"container:{own.id}"
         # A container on several networks gives no basis to choose; skip rather than
         # guess wrong and produce a confusing partial-connectivity failure.
         if len(networks) == 1:
@@ -288,6 +301,23 @@ def _resolve_network() -> Optional[str]:
     except (DockerException, KeyError) as e:
         logger.warning(f"Could not introspect own container network: {e}")
     return None
+
+
+def security_options() -> List[str]:
+    """The SELinux option for a container that MiniLake starts: the one of MiniLake's own container.
+
+    With SELinux, each container gets a label of its own and cannot use the files of another one.
+    A container without labels (`label=disable`) writes files that only such a container can use.
+    MiniLake outside a container gives a folder of the user, which has the same limit.
+    """
+    container_id = os.environ.get("HOSTNAME")
+    if container_id:
+        try:
+            options = _get_client().containers.get(container_id).attrs["HostConfig"].get("SecurityOpt") or []
+            return [option for option in options if option.startswith("label")]
+        except (DockerException, KeyError) as e:
+            logger.debug(f"Could not introspect own security options: {e}")
+    return ["label=disable"]
 
 
 def _run_container_sync(
@@ -324,6 +354,7 @@ def _run_container_sync(
             # Joins minilake's own network so a task can call back into the API: Spark's
             # Unity Catalog connector needs that to resolve three-part table names.
             network=_resolve_network(),
+            security_opt=security_options(),
             extra_hosts=extra_hosts,
             # No working_dir override: the shared data volume is root-owned and the
             # Spark image runs as a non-root UID whose entrypoint needs a writable
@@ -391,6 +422,8 @@ def _own_container_address(network: Optional[str]) -> Optional[str]:
     A job on the default bridge cannot resolve container names, so the address is used
     rather than a hostname; it is valid on any network and needs no DNS.
     """
+    if (network or "").startswith("container:"):
+        return "127.0.0.1"
     container_id = os.environ.get("HOSTNAME")
     if not container_id:
         return None
@@ -430,6 +463,9 @@ def container_api() -> "tuple[Dict[str, str], Optional[Dict[str, str]]]":
     """Blocking: (variables with the address of MiniLake, extra hosts) for a container."""
     api = _job_api_env(in_container=True)
     if api:
+        if (_resolve_network() or "").startswith("container:"):
+            # Podman does not let the container find its own name there, and Spark stops without it.
+            api["SPARK_LOCAL_IP"] = "127.0.0.1"
         return api, None
     # MiniLake runs without a container. Docker gives its machine this name.
     api = {
@@ -798,7 +834,7 @@ def prewarm_spark_image(image: Optional[str] = None) -> None:
         # level hides INFO, and Spark job tasks really will fail without Docker.
         logger.warning(
             f"Docker is not reachable ({e}); skipping the Spark image pre-pull. "
-            "Spark job tasks need Docker (or set MINILAKE_JOB_EXECUTOR=subprocess). "
+            "Spark job tasks need Docker or Podman (or set MINILAKE_JOB_EXECUTOR=subprocess). "
             "Set MINILAKE_SPARK_PREWARM=0 to silence this."
         )
     except Exception as e:

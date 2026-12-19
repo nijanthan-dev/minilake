@@ -375,6 +375,57 @@ def test_own_container_address_reads_the_job_network(monkeypatch):
     assert docker_executor._own_container_address("missing") is None
 
 
+class _OwnContainer:
+    """A Docker client that knows only the container of minilake, with this network."""
+
+    def __init__(self, mode: str, networks: dict):
+        self.id = "abc123full"
+        self.attrs = {"HostConfig": {"NetworkMode": mode}, "NetworkSettings": {"Networks": networks}}
+        self.containers = self
+
+    def get(self, _id):
+        return self
+
+
+@pytest.mark.crud
+@pytest.mark.parametrize(
+    "mode,networks,network,host",
+    [
+        ("slirp4netns", {}, "container:abc123full", "http://127.0.0.1:9123"),  # rootless Podman 4
+        ("pasta", {"pasta": {"IPAddress": ""}}, "container:abc123full", "http://127.0.0.1:9123"),  # Podman 5
+        ("minilake", {"minilake": {"IPAddress": "10.89.0.2"}}, "minilake", "http://10.89.0.2:9123"),
+        ("bridge", {"podman": {"IPAddress": "10.88.0.2"}}, "podman", "http://10.88.0.2:9123"),  # Podman as root
+        ("bridge", {"bridge": {"IPAddress": "172.17.0.2"}}, "bridge", "http://172.17.0.2:9123"),  # Docker
+    ],
+)
+def test_a_job_reaches_minilake_on_each_kind_of_network(monkeypatch, mode, networks, network, host):
+    monkeypatch.delenv("MINILAKE_JOB_API_URL", raising=False)
+    monkeypatch.delenv("MINILAKE_DOCKER_NETWORK", raising=False)
+    monkeypatch.setenv("HOSTNAME", "abc123")
+    monkeypatch.setattr(docker_executor.settings, "port", 9123)
+    monkeypatch.setattr(docker_executor, "_get_client", lambda: _OwnContainer(mode, networks))
+
+    assert docker_executor._resolve_network() == network
+    api, extra_hosts = docker_executor.container_api()
+    assert api["DATABRICKS_HOST"] == host and extra_hosts is None
+    assert ("SPARK_LOCAL_IP" in api) == network.startswith("container:")
+
+
+@pytest.mark.crud
+def test_a_job_gets_the_selinux_option_of_minilake(monkeypatch):
+    own = _OwnContainer("minilake", {})
+    own.attrs["HostConfig"]["SecurityOpt"] = ["seccomp=unconfined", "label=disable"]
+    monkeypatch.setenv("HOSTNAME", "abc123")
+    monkeypatch.setattr(docker_executor, "_get_client", lambda: own)
+    assert docker_executor.security_options() == ["label=disable"]
+
+    own.attrs["HostConfig"]["SecurityOpt"] = None
+    assert docker_executor.security_options() == []
+
+    monkeypatch.delenv("HOSTNAME")  # Not in a container: the data folder has the label of the user.
+    assert docker_executor.security_options() == ["label=disable"]
+
+
 @pytest.mark.crud
 def test_subprocess_job_gets_api_env_and_the_task_env_wins(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("MINILAKE_JOB_EXECUTOR", "subprocess")

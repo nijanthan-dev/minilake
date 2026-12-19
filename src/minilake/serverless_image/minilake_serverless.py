@@ -10,6 +10,7 @@ MiniLake sets these variables:
     MINILAKE_URL           the address of MiniLake, from this container
     MINILAKE_DATA_DIR      the folder that MiniLake and its containers share
     MINILAKE_DEPENDENCIES  JSON: the lines of a requirements file
+    MINILAKE_ENGINE_PORT   the port of the engine, if 15002 can be in use
 """
 
 import hashlib
@@ -25,7 +26,7 @@ import time
 import uuid
 from pathlib import Path
 
-PORT = 15002
+PORT = int(os.environ.get("MINILAKE_ENGINE_PORT") or 15002)
 READY = "MiniLake serverless engine is ready"
 ENGINE_LOG = Path("/tmp/engine.log")
 START_TIMEOUT_SECONDS = 180
@@ -198,6 +199,7 @@ def main():
     if mode == "engine":
         sys.exit(subprocess.run(engine_command("0.0.0.0"), env=engine_environment()).returncode)
     start_engine()
+    os.environ["SPARK_REMOTE"] = f"sc://localhost:{PORT}"
     command = [sys.executable, *(["-c", _WHEEL_LAUNCHER] if mode == "wheel" else []), *arguments]
     code = subprocess.run(command).returncode
     sys.exit(code if code >= 0 else 128 - code)

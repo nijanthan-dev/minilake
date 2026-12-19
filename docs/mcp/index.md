@@ -25,7 +25,7 @@ MINILAKE_MCP=1 minilake --port 8000
 With Docker the extra is already in the image:
 
 ```bash
-docker run -p 127.0.0.1:8000:8000 -e MINILAKE_MCP=1 ghcr.io/nijanthan-dev/minilake:1.13.0
+docker run -p 127.0.0.1:8000:8000 -e MINILAKE_MCP=1 ghcr.io/nijanthan-dev/minilake:1.14.0
 ```
 
 Confirm it is listening:

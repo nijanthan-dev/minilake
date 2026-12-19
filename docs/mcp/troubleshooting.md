@@ -98,7 +98,7 @@ run_python_script needs the Docker job executor: MINILAKE_JOB_EXECUTOR is set to
 
 Deliberate. In subprocess mode there is no `pyspark` in the minilake image, so the tool
 fails immediately with an actionable message instead of at `import pyspark` several layers
-down. Mount `/var/run/docker.sock` and unset `MINILAKE_JOB_EXECUTOR`.
+down. Mount `/var/run/docker.sock` ([with Podman](../podman.md), the path of its socket) and unset `MINILAKE_JOB_EXECUTOR`.
 
 ## `421 Invalid Host header`
 

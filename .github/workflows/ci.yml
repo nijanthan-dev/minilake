@@ -95,3 +95,21 @@ jobs:
       - name: Collect logs on failure
         if: failure()
         run: docker compose -f docker-compose.test.yml logs
+
+  # Rootless Podman, which is on the machines of GitHub, in place of Docker.
+  podman:
+    runs-on: ubuntu-latest
+    env:
+      MINILAKE_SERVERLESS_IMAGE: localhost/minilake-serverless:{version}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the images with Podman
+        run: |
+          podman build --format docker -t minilake .
+          podman build --format docker --build-arg ENVIRONMENT=6 -t minilake-serverless:6 src/minilake/serverless_image
+
+      - name: Run jobs, serverless compute and an instance
+        run: |
+          systemctl --user start podman.socket
+          ./scripts/verify-podman.sh localhost/minilake

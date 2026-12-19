@@ -55,7 +55,12 @@ def _free_port() -> int:
     return next(port for port in range(ENGINE_PORT, 65536) if port not in used)
 
 
-_NO_DOCKER = "Serverless needs Docker, and MINILAKE_JOB_EXECUTOR=subprocess turns Docker off"
+_NO_PORT = (
+    "An instance needs its own port, and the default network of rootless Podman cannot give it one. "
+    "Run `podman network create minilake`, and start MiniLake again with `--network minilake`"
+)
+
+_NO_DOCKER = "Serverless needs Docker or Podman, and MINILAKE_JOB_EXECUTOR=subprocess turns them off"
 
 
 def _check_version(version: str) -> None:
@@ -88,7 +93,7 @@ async def _environment(version: str) -> Environment:
     try:
         ready = await asyncio.to_thread(serverless.has_image, version)
     except DockerException as e:
-        message = f"MiniLake cannot reach Docker: {e}"
+        message = f"MiniLake cannot reach Docker or Podman: {e}"
         return Environment(environment_version=version, state="UNAVAILABLE", state_message=message)
     if ready:
         return Environment(environment_version=version, state="READY")
@@ -192,6 +197,9 @@ def _start_sync(instance: Instance) -> Optional[str]:
     instance.state_message = "Starting the engine"
     _remove_container(instance.container_name)
     client = docker.from_env()
+    options = serverless.container_options(environment)
+    if (options["network"] or "").startswith("container:"):
+        return _NO_PORT
     try:
         container = client.containers.run(
             image,
@@ -200,7 +208,8 @@ def _start_sync(instance: Instance) -> Optional[str]:
             # Only on this machine: the engine has no password and runs any code.
             ports={f"{ENGINE_PORT}/tcp": ("127.0.0.1", instance.port)},
             detach=True,
-            **serverless.container_options(environment),
+            security_opt=docker_executor.security_options(),
+            **options,
         )
     except DockerException as e:
         _remove_container(instance.container_name)

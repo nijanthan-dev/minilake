@@ -3,6 +3,8 @@
 The official extension works with MiniLake. The tests used version 3.2.0 on macOS. Databricks publishes it under
 its own license, and it is not a part of MiniLake.
 
+With Podman, read [this part](podman.md#vs-code) first.
+
 ## Connect
 
 The extension accepts only `https://` and only the standard port 443. So start MiniLake like this:
@@ -11,7 +13,7 @@ The extension accepts only `https://` and only the standard port 443. So start M
 docker run -d --name minilake -p 127.0.0.1:8000:8000 -p 127.0.0.1:443:8443 \
   -e MINILAKE_TLS=1 \
   -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.13.0
+  ghcr.io/nijanthan-dev/minilake:1.14.0
 ```
 
 1. Copy the certificate of MiniLake: `docker cp minilake:/data/certs/minilake.crt ~/.minilake.crt`

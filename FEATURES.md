@@ -574,6 +574,7 @@ developer, not a server for many users.
 
 **Known limitations:**
 
+- ✅ **Podman**: the same containers run on rootless Podman, with SELinux on, and on its default network, where a container has no address ([guide](docs/podman.md)). `./scripts/verify-podman.sh` checks Spark jobs, notebooks, serverless tasks and an instance, and runs on GitHub
 - ⚠️ First run pulls the Spark image if not already cached (can take a while; subsequent runs are fast: `prewarm_spark_image()` pre-pulls it best-effort at server startup, and `MINILAKE_SPARK_PREWARM=0` skips the attempt on an offline machine). This is the one dependency an image cannot bake in (a Docker image cannot contain another Docker image) so offline use means pulling `apache/spark:3.5.3-scala2.12-java17-python3-ubuntu` once while you still have network
 - ✅ The Delta and Unity Catalog connector jars *are* baked in: the image resolves them at build time with `spark-submit` and copies that Ivy cache onto the shared data volume on first use (`docker_executor._seed_ivy_cache`), so `spark-submit --packages` resolves locally. Only extra coordinates you pass yourself (`libraries` on a task, `packages=[...]` on the MCP tool) still need Maven Central
 - ⚠️ Job/run history survives a restart only when `MINILAKE_PERSIST=1` (see Persistence below): running job containers are not resumed, and a run that was active comes back as failed

@@ -10,6 +10,7 @@ See `serverless_image/` for what is in the image.
 import json
 import logging
 import re
+import socket
 import threading
 import tomllib
 from dataclasses import dataclass, field
@@ -220,6 +221,11 @@ def container_options(environment: Environment) -> Dict[str, Any]:
         "MINILAKE_SERVERLESS_STRICT": str(int(settings.serverless_strict)),
         "MINILAKE_DEPENDENCIES": json.dumps(environment.dependencies),
     }
+    if (options["network"] or "").startswith("container:"):
+        # The engines of parallel tasks share one network, so each one needs its own port.
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            options["environment"]["MINILAKE_ENGINE_PORT"] = str(free.getsockname()[1])
     return options
 
 

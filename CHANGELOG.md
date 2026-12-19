@@ -8,6 +8,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
+## [1.14.0] - 2026-12-20
+
+### Added
+
+- **Podman**: MiniLake runs jobs and serverless compute without Docker. [The guide](docs/podman.md) explains rootless
+  Podman on Linux, the Podman machine on macOS and Windows, Compose, and VS Code.
+- `docker-compose.yml` takes the path of the socket from `DOCKER_SOCK`.
+- `scripts/verify-podman.sh` checks all of this, and runs on GitHub for each change.
+
+### Fixed
+
+- A job on the default network of rootless Podman can call MiniLake. Before, such a call failed.
+- With SELinux, a job can use the data folder. Before, Spark stopped with `Permission denied`.
+
 ## [1.13.0] - 2026-12-20
 
 MiniLake answers 750 of the 1261 endpoints of the Databricks SDK 0.178.0. Version 1.12.4 answered 496.
