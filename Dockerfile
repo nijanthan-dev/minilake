@@ -97,7 +97,7 @@ RUN python -c "import duckdb, os; duckdb.connect(config={'extension_directory': 
 # which is also where the wheel's force-include puts it, so the container and a
 # `pip install minilake` resolve the UI the same way.
 COPY --from=frontend-builder /app/ui/out /opt/minilake/src/minilake/ui_static
-COPY README.md pyproject.toml ./
+COPY LICENSE README.md pyproject.toml ./
 COPY src/ src/
 
 # Install the package itself again, now with its real version, which the server reports.
