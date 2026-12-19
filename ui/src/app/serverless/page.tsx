@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Check, Copy, Download, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -21,7 +21,13 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { errorMessage } from "@/lib/api/client";
-import { createInstance, deleteInstance, listInstances } from "@/lib/api/serverless";
+import {
+  createInstance,
+  deleteInstance,
+  listEnvironments,
+  listInstances,
+  setUpEnvironment,
+} from "@/lib/api/serverless";
 import type { ServerlessInstance } from "@/lib/api/types";
 
 function stateVariant(state: ServerlessInstance["state"]) {
@@ -44,6 +50,12 @@ export default function ServerlessPage() {
     refetchInterval: (current) =>
       (current.state.data?.instances ?? []).some((instance) => instance.state === "PENDING") ? 1000 : false,
   });
+  const environments = useQuery({
+    queryKey: ["serverless-environments"],
+    queryFn: listEnvironments,
+    refetchInterval: (current) =>
+      (current.state.data?.environments ?? []).some((item) => item.state === "SETTING_UP") ? 2000 : false,
+  });
   const instances = query.data?.instances ?? [];
   const versions = query.data?.environment_versions ?? [];
   const selected = version || versions[versions.length - 1] || "";
@@ -62,7 +74,14 @@ export default function ServerlessPage() {
       setName("");
       setDependencies("");
       await queryClient.invalidateQueries({ queryKey: ["serverless"] });
+      await queryClient.invalidateQueries({ queryKey: ["serverless-environments"] });
     },
+    onError,
+  });
+
+  const setUp = useMutation({
+    mutationFn: setUpEnvironment,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["serverless-environments"] }),
     onError,
   });
 
@@ -87,7 +106,10 @@ export default function ServerlessPage() {
   return (
     <WorkspaceShell title="Serverless">
       <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
-        <Button variant="ghost" size="sm" onClick={() => query.refetch()}>
+        <Button variant="ghost" size="sm" onClick={() => {
+            query.refetch();
+            environments.refetch();
+          }}>
           <RefreshCw className="size-3.5" />
           Refresh
         </Button>
@@ -102,6 +124,57 @@ export default function ServerlessPage() {
         An instance is a real Spark engine on this machine, with the Python libraries of one Databricks
         serverless environment. Jobs do not need one: each serverless task starts its own engine.
       </p>
+
+      <section className="shrink-0 border-b px-3 py-3" aria-labelledby="serverless-setup">
+        <h2 id="serverless-setup" className="text-sm font-medium">
+          Environments
+        </h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Serverless is optional. Set up only the versions that you use. Each one is a download of up to 1 GB.
+        </p>
+        {environments.isError ? (
+          <p className="mt-2 text-xs text-destructive">{errorMessage(environments.error)}</p>
+        ) : null}
+        <ul className="mt-2 grid gap-2 sm:grid-cols-3">
+          {(environments.data?.environments ?? []).map((item) => (
+            <li key={item.environment_version} className="rounded-md border p-3">
+              <div className="flex min-h-8 items-center justify-between gap-2">
+                <span className="text-sm">Version {item.environment_version}</span>
+                {item.state === "READY" ? (
+                  <Badge variant="secondary">
+                    <Check className="size-3" />
+                    Ready
+                  </Badge>
+                ) : item.state === "UNAVAILABLE" ? (
+                  <Badge variant="outline">Not available</Badge>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setUp.mutate(item.environment_version)}
+                    disabled={item.state === "SETTING_UP" || setUp.isPending}
+                    aria-label={`Set up version ${item.environment_version}`}
+                  >
+                    {item.state === "SETTING_UP" ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Download className="size-3.5" />
+                    )}
+                    {item.state === "SETTING_UP" ? "Setting up" : item.state === "FAILED" ? "Try again" : "Set up"}
+                  </Button>
+                )}
+              </div>
+              {item.state_message ? (
+                <p
+                  className={`mt-1 text-xs break-words ${item.state === "FAILED" ? "text-destructive" : "text-muted-foreground"}`}
+                >
+                  {item.state_message}
+                </p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      </section>
 
       <div className="min-h-0 flex-1 overflow-auto">
         {query.isLoading ? (
@@ -184,7 +257,7 @@ export default function ServerlessPage() {
           <DialogHeader>
             <DialogTitle>New serverless instance</DialogTitle>
             <DialogDescription>
-              The first instance of a version downloads its image, which takes some minutes.
+              If the version is not set up yet, MiniLake does that first, which takes some minutes.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">

@@ -1,5 +1,6 @@
 """Serverless without Docker: which environment a task gets, and the rules of the API."""
 
+import asyncio
 import json
 import uuid
 from pathlib import Path
@@ -8,8 +9,10 @@ import httpx
 import pytest
 
 from minilake import serverless, serverless_cli
+from minilake.errors import DatabricksError
 from minilake.models.jobs import RunNowRequest, Task
 from minilake.services import jobs
+from minilake.services import serverless as instances
 
 
 @pytest.fixture(autouse=True)
@@ -172,6 +175,45 @@ def test_instance_api_refuses_wrong_requests(api):
     assert api.get(f"{path}/none").status_code == 404
     assert api.delete(f"{path}/none").status_code == 404
     assert api.get(path).json() == {"instances": [], "environment_versions": ["4", "5", "6"]}
+
+
+def test_set_up_gets_one_image_when_the_user_asks(monkeypatch):
+    """Nothing downloads before that, and a failed download can be tried again."""
+    here, asked, errors = set(), [], ["no network"]
+
+    def ensure_image(version):
+        asked.append(version)
+        if errors:
+            raise serverless.ServerlessError(errors.pop())
+        here.add(version)
+
+    monkeypatch.setattr(serverless, "is_available", lambda: True)
+    monkeypatch.setattr(serverless, "has_image", here.__contains__)
+    monkeypatch.setattr(serverless, "ensure_image", ensure_image)
+
+    async def states():
+        return [(e.state, e.state_message) for e in (await instances.list_environments()).environments]
+
+    async def scenario():
+        assert await states() == [("NOT_SET_UP", "")] * 3
+        assert asked == []
+        assert (await instances.set_up_environment("5")).state == "SETTING_UP"
+        await asyncio.gather(*instances._setups.values())
+        assert await states() == [("NOT_SET_UP", ""), ("FAILED", "no network"), ("NOT_SET_UP", "")]
+        await instances.set_up_environment("5")
+        await asyncio.gather(*instances._setups.values())
+        assert await states() == [("NOT_SET_UP", ""), ("READY", ""), ("NOT_SET_UP", "")]
+        assert asked == ["5", "5"]
+
+    asyncio.run(scenario())
+
+
+def test_environments_without_docker(monkeypatch):
+    monkeypatch.setattr(serverless, "is_available", lambda: False)
+    environments = asyncio.run(instances.list_environments()).environments
+    assert [(e.environment_version, e.state) for e in environments] == [(v, "UNAVAILABLE") for v in "456"]
+    with pytest.raises(DatabricksError, match="Serverless needs Docker"):
+        asyncio.run(instances.set_up_environment("6"))
 
 
 def test_spark_gets_locations_as_uris(api, tmp_path):

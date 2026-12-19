@@ -14,7 +14,8 @@ this file records what changed between releases.
 
 - **Serverless compute, environment versions 4, 5 and 6.** `minilake serverless create --version 6`
   starts a real Spark engine on your machine, with the Python libraries of that environment. The web UI
-  has a Serverless page for it. Connect with Spark Connect or `DatabricksSession`.
+  has a Serverless page for it. It is optional: click **Set up** there to download a version, or let the
+  first use do it. Connect with Spark Connect or `DatabricksSession`.
 - **Jobs run in their serverless environment.** Tasks with an `environment_key` use its version and its
   `dependencies`, and so do notebooks that carry an environment in their source. `python_wheel_task`
   runs there too. Before, MiniLake ignored the environment and ran the task with Spark 3.5.

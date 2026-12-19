@@ -55,8 +55,22 @@ class ListInstancesResponse(BaseModel):
     environment_versions: List[str] = Field(default_factory=lambda: list(serverless.VERSIONS))
 
 
+class Environment(BaseModel):
+    """One environment version, and whether its image is on this machine."""
+
+    environment_version: str
+    state: Literal["NOT_SET_UP", "SETTING_UP", "READY", "FAILED", "UNAVAILABLE"]
+    state_message: str = ""
+
+
+class ListEnvironmentsResponse(BaseModel):
+    environments: List[Environment] = Field(default_factory=list)
+
+
 _instances: Dict[str, Instance] = {}
 _starting: Dict[str, asyncio.Task] = {}
+_setups: Dict[str, asyncio.Task] = {}
+_setup_errors: Dict[str, str] = {}
 
 
 def _owner() -> str:
@@ -74,17 +88,66 @@ def _free_port() -> int:
     return next(port for port in range(ENGINE_PORT, 65536) if port not in used)
 
 
-@router.post("/instances", response_model=Instance)
-async def create_instance(req: CreateInstanceRequest) -> Instance:
-    """Start an engine. Returns at once: the state is PENDING until the engine is ready."""
-    version = req.environment_version
+_NO_DOCKER = "Serverless needs Docker, and MINILAKE_JOB_EXECUTOR=subprocess turns Docker off"
+
+
+def _check_version(version: str) -> None:
     if version not in serverless.VERSIONS:
         message = f"There is no serverless environment version '{version}'. Use {', '.join(serverless.VERSIONS)}"
         raise DatabricksError("INVALID_PARAMETER_VALUE", message, 400)
     if not serverless.is_available():
-        raise DatabricksError(
-            "FEATURE_DISABLED", "Serverless needs Docker, and MINILAKE_JOB_EXECUTOR=subprocess turns Docker off", 400
-        )
+        raise DatabricksError("FEATURE_DISABLED", _NO_DOCKER, 400)
+
+
+@router.get("/environments", response_model=ListEnvironmentsResponse)
+async def list_environments() -> ListEnvironmentsResponse:
+    """Show which versions are set up. Nothing downloads until the user asks for a version."""
+    return ListEnvironmentsResponse(environments=await asyncio.gather(*map(_environment, serverless.VERSIONS)))
+
+
+@router.post("/environments/{version}/setup", response_model=Environment)
+async def set_up_environment(version: str) -> Environment:
+    """Get the image of a version. Returns at once: the state is SETTING_UP until it is here."""
+    _check_version(version)
+    if version not in _setups:
+        _setup_errors.pop(version, None)
+        _setups[version] = asyncio.create_task(_set_up(version))
+    return await _environment(version)
+
+
+async def _environment(version: str) -> Environment:
+    if not serverless.is_available():
+        return Environment(environment_version=version, state="UNAVAILABLE", state_message=_NO_DOCKER)
+    try:
+        ready = await asyncio.to_thread(serverless.has_image, version)
+    except DockerException as e:
+        message = f"MiniLake cannot reach Docker: {e}"
+        return Environment(environment_version=version, state="UNAVAILABLE", state_message=message)
+    if ready:
+        return Environment(environment_version=version, state="READY")
+    if version in _setups or serverless.is_getting_image(version):  # a job or an instance can get it too
+        message = "Getting the image. This takes some minutes"
+        return Environment(environment_version=version, state="SETTING_UP", state_message=message)
+    if error := _setup_errors.get(version):
+        return Environment(environment_version=version, state="FAILED", state_message=error)
+    return Environment(environment_version=version, state="NOT_SET_UP")
+
+
+async def _set_up(version: str) -> None:
+    try:
+        await asyncio.to_thread(serverless.ensure_image, version)
+    except Exception as e:
+        _setup_errors[version] = docker_executor.redact_url_credentials(str(e))
+        logger.warning(f"Serverless environment {version} is not set up: {_setup_errors[version]}")
+    finally:
+        _setups.pop(version, None)
+
+
+@router.post("/instances", response_model=Instance)
+async def create_instance(req: CreateInstanceRequest) -> Instance:
+    """Start an engine. Returns at once: the state is PENDING until the engine is ready."""
+    version = req.environment_version
+    _check_version(version)
     name = req.name or f"serverless-{version}"
     if name in _instances:
         raise DatabricksError("RESOURCE_ALREADY_EXISTS", f"The serverless instance '{name}' already exists", 409)

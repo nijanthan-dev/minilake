@@ -224,6 +224,12 @@ export interface JobRunDetail extends JobRun {
   tasks?: RunTask[] | null;
 }
 
+export interface ServerlessEnvironment {
+  environment_version: string;
+  state: "NOT_SET_UP" | "SETTING_UP" | "READY" | "FAILED" | "UNAVAILABLE";
+  state_message: string;
+}
+
 export interface ServerlessInstance {
   name: string;
   environment_version: string;

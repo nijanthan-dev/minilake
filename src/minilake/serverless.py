@@ -155,6 +155,19 @@ def image_name(version: str) -> str:
     return settings.serverless_image.replace("{version}", version)
 
 
+def has_image(version: str) -> bool:
+    """Blocking: True if the image is on this machine."""
+    try:
+        docker.from_env().images.get(image_name(version))
+        return True
+    except ImageNotFound:
+        return False
+
+
+def is_getting_image(version: str) -> bool:
+    return _image_locks[version].locked()
+
+
 def ensure_image(version: str) -> str:
     """The name of the image, after it is on this machine. The first time takes minutes."""
     name = image_name(version)

@@ -16,7 +16,10 @@ docker exec minilake minilake serverless create --version 6
 ```
 
 `minilake` is the name of your MiniLake container. With a `pip` install, leave out `docker exec minilake`.
-The first time, MiniLake downloads the image of that version. After that, an instance starts in seconds.
+
+Serverless is optional, and its images are not part of the MiniLake image. MiniLake downloads a version when
+you first use it, or when you click **Set up** on the **Serverless** page of the web UI. After that, an
+instance starts in seconds.
 
 Open Python in it, with nothing to install:
 
@@ -61,7 +64,9 @@ in VS Code, then choose `minilake-serverless-6`. All libraries are there.
 | `minilake serverless delete serverless-6` | Stop and remove an instance |
 
 The web UI has the same on its **Serverless** page. The endpoints are `GET` and `POST
-/_minilake/serverless/instances`, and `GET` and `DELETE /_minilake/serverless/instances/{name}`.
+/_minilake/serverless/instances`, and `GET` and `DELETE /_minilake/serverless/instances/{name}`. `GET
+/_minilake/serverless/environments` shows which versions are set up, and `POST
+/_minilake/serverless/environments/{version}/setup` gets one.
 
 An instance listens on `127.0.0.1` only. It has no password, and who connects can run any code.
 Instances end when MiniLake stops or resets.

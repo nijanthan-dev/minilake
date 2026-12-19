@@ -81,8 +81,9 @@ Without the setting, SQL is DuckDB's dialect, as in the original project.
 
 ## Serverless compute
 
-Start a real serverless environment on your machine, version 4, 5 or 6. MiniLake needs the Docker
-socket for it, so run it with a name and a volume:
+Start a real serverless environment on your machine, version 4, 5 or 6. It is optional: MiniLake downloads
+a version (up to 1 GB) only when you first use it, or when you click **Set up** on the **Serverless** page of the
+web UI. MiniLake needs the Docker socket for it, so run it with a name and a volume:
 
 ```bash
 docker run -d --name minilake -p 127.0.0.1:8000:8000 \
