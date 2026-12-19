@@ -27,7 +27,7 @@ _OTHER_LANGUAGE_HEADERS = {
 _TEXT_MAGICS = {"md", "md-sandbox"}
 
 _MAGIC_HINTS = {
-    "pip": "Add the package to the `libraries` of the task.",
+    "pip": "Add the package to the `libraries` of the task, or to the `dependencies` of its environment.",
     "sql": 'Use spark.sql("...").',
 }
 
@@ -139,7 +139,11 @@ def _minilake_launch():
         for key, value in {spark_conf!r}.items():
             builder = builder.config(key, value)
         names["spark"] = builder.getOrCreate()
-        names["sc"] = names["spark"].sparkContext
+        names["sc"] = (
+            Unavailable("sc is not available on serverless compute. Use spark, with DataFrames.")
+            if {serverless!r}
+            else names["spark"].sparkContext
+        )
     else:
         names["spark"] = names["sc"] = Unavailable(
             "There is no Spark when MINILAKE_JOB_EXECUTOR=subprocess. Use the docker job executor."
@@ -152,9 +156,13 @@ _minilake_launch()
 
 
 def build_launcher(
-    notebook_path: str, source: str, with_spark: bool, spark_conf: Optional[Dict[str, str]] = None
+    notebook_path: str,
+    source: str,
+    with_spark: bool,
+    spark_conf: Optional[Dict[str, str]] = None,
+    serverless: bool = False,
 ) -> str:
     """Return the script that runs `source` (from `to_python`) as the notebook at `notebook_path`."""
     return _LAUNCHER_TEMPLATE.format(
-        path=notebook_path, source=source, with_spark=with_spark, spark_conf=spark_conf or {}
+        path=notebook_path, source=source, with_spark=with_spark, spark_conf=spark_conf or {}, serverless=serverless
     )

@@ -559,6 +559,7 @@ after each item, run via
 - ✅ `notebook_task`: runs a Databricks Python notebook (source format) via `spark-submit` (or subprocess). A small launcher (`minilake/notebook_source.py`) creates `spark`, `sc` and `display`, then runs all cells from top to bottom as one script. The path can be with or without `.py`. `%md` cells are text and `%python` cells are code; any other magic command, a SQL or Scala notebook, or an `.ipynb` file fails the task with the reason, before a container starts. `dbutils` is not supported. In subprocess mode there is no Spark, so `spark` raises an error that says so
 - ✅ `spark_python_task`: runs the plain Python script in `python_file` as it is, with no `spark` variable
 - ✅ `sql_task.file`, `sql_task.query` and `sql_task.alert`: all execute for real via minilake's own SQL engine (no container needed). A `query` resolves the saved query's text through the Queries API; an `alert` re-runs the watched query and evaluates its condition. Only `sql_task.dashboard` is `SKIPPED` (no Dashboards API)
+- ✅ `environment_key`: the task runs in a [serverless environment](docs/serverless.md), version 4, 5 or 6, with its own engine and the `dependencies` of the environment. `python_wheel_task` runs only there
 - ⚠️ Any other task type (`dbt_task`, `pipeline_task`, `sql_task.dashboard`, ...) is accepted but marked `SKIPPED` at run time, not faked
 - ✅ `POST /api/2.2/jobs/runs/submit`: one-shot runs that carry their tasks inline and belong to no job (the path `databricks bundle run` and most CI code take). Reuses the same DAG scheduler as `run-now`, and honours `idempotency_token` so a repeated submit returns the original run
 
@@ -577,6 +578,22 @@ after each item, run via
 - ⚠️ Job/run history survives a restart only when `MINILAKE_PERSIST=1` (see Persistence below): running job containers are not resumed, and a run that was active comes back as failed
 
 **Status:** ✅ Complete and tested (`tests/test_jobs.py`, `tests/test_docker_executor.py`: real container/subprocess execution, DAG scheduling, secret injection, `sql_task`)
+
+---
+
+### 10b. **Serverless compute** ✅
+
+**Modules:** `minilake/serverless.py`, `minilake/services/serverless.py`, `minilake/serverless_cli.py`, `minilake/serverless_image/`
+**Endpoints:** `GET|POST /_minilake/serverless/instances`, `GET|DELETE /_minilake/serverless/instances/{name}`
+
+- ✅ Environment versions 4, 5 and 6: Python 3.12 and the library versions that Databricks lists, with a Spark Connect engine (open source Spark 4.3, Delta 4.5) in the same image
+- ✅ Local instances from the command line, the web UI or the API, on `127.0.0.1` only
+- ✅ Jobs: `spark_python_task`, `notebook_task` and `python_wheel_task`. Each task has its own container and engine
+- ✅ Table names: a small Java class on top of the Unity Catalog connector gives a managed table normal Delta files, because DuckDB cannot read the `catalogManaged` tables that the connector makes. The engine reads the catalogs of MiniLake every 2 seconds
+- ⚠️ MiniLake serves Spark its catalog API below `/_minilake/serverless/catalog`, because Spark needs locations as `file://` URIs and other clients must get back what they sent
+- 🚫 No `databricks-connect` or `databricks-agents` in the images, because of their licence. `databricks.connect` is a small replacement
+
+**Status:** ✅ Tested with `tests/serverless/`. The live tests run in CI for each version, on amd64 and arm64
 
 ---
 

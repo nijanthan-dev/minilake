@@ -76,6 +76,7 @@ Changes to that service are not saved until a reset.
 | `MINILAKE_DOCKER_VOLUME` | unset | Named volume backing `MINILAKE_DATA_DIR`, shared with spawned job containers. Falls back to introspecting minilake's own mounts |
 | `MINILAKE_DOCKER_NETWORK` | unset | Network to attach job containers to, so a task can call back into the API. Falls back to introspection when minilake is on exactly one network |
 | `MINILAKE_IVY_SEED` | unset (`/opt/ivy-cache` in the image) | Pre-resolved Delta / Unity Catalog jars, copied onto the shared data volume on first job run so `spark-submit --packages` resolves without Maven Central |
+| `MINILAKE_SERVERLESS_IMAGE` | `ghcr.io/nijanthan-dev/minilake:serverless-{version}-<version of MiniLake>` | Image of a [serverless environment](serverless.md). `{version}` becomes 4, 5 or 6 |
 | `MINILAKE_SPARK_PREWARM` | unset | `0` skips the best-effort `docker pull` of the Spark image at startup: worth setting on a machine with no network, where the attempt only costs a timeout. Also silences the "Docker is not reachable" warning on a machine without Docker |
 
 ### TLS
@@ -133,6 +134,8 @@ version that you ask for:
 | **Automatic.** Each start of a `pip` install, until the extension is there. Not in the image | `extensions.duckdb.org`, for the `delta` extension | Set `MINILAKE_DUCKDB_EXTENSION_DIR` |
 | **Automatic.** Each start, if Docker is reachable | The registry of the Spark image (Docker Hub) | `MINILAKE_SPARK_PREWARM=0` |
 | You run a Spark job and the image is not there | The same registry | Pull the image before |
+| You use a serverless environment and its image is not there | `ghcr.io`. If that fails, a build on your machine: Docker Hub, `ghcr.io`, the Ubuntu archive, PyPI and Maven Central | Pull the image before |
+| A serverless environment has `dependencies` | PyPI, or what the lines name | Use wheels in `/Workspace` or `/Volumes` |
 | You run a job with libraries | PyPI or your package index, Maven Central | Do not add libraries |
 | You run SQL that reads a URL or needs a DuckDB extension | That URL. In a `pip` install, also `extensions.duckdb.org` | Do not run it |
 | You run code in a notebook or a job | Whatever the code contacts | Your code decides |

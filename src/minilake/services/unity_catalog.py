@@ -1,5 +1,6 @@
 """Unity Catalog API endpoints."""
 
+import asyncio
 import logging
 import shutil
 import time
@@ -778,9 +779,9 @@ async def delete_schema(full_name: str, force: bool = Query(False)) -> dict[str,
 
 def _delete_catalog_children(name: str) -> None:
     """Remove registered children after deleting their backing catalog."""
-    volume_path = _get_volumes_dir() / name
-    if volume_path.exists():
-        shutil.rmtree(volume_path)
+    for root in (_get_volumes_dir(), settings.data_dir / external_tables.MANAGED_TABLES_DIRNAME):
+        if (root / name).exists():
+            shutil.rmtree(root / name)
 
     for registry in ("schemas", "tables", "external_tables", "volumes", "functions"):
         for full_name in [k for k in _state[registry] if k.startswith(f"{name}.")]:
@@ -792,9 +793,9 @@ def _delete_catalog_children(name: str) -> None:
 def _delete_schema_children(full_name: str) -> None:
     """Remove registered children after deleting their backing schema."""
     cat, schema = full_name.split(".", 1)
-    volume_path = _get_volumes_dir() / cat / schema
-    if volume_path.exists():
-        shutil.rmtree(volume_path)
+    for root in (_get_volumes_dir(), settings.data_dir / external_tables.MANAGED_TABLES_DIRNAME):
+        if (root / cat / schema).exists():
+            shutil.rmtree(root / cat / schema)
 
     prefix = f"{full_name}."
     for registry in ("tables", "external_tables", "volumes", "functions"):
@@ -831,6 +832,16 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
             error_code="ALREADY_EXISTS",
             message=f"Table '{full_name}' already exists",
             status_code=409,
+        )
+
+    if req.table_type not in ("MANAGED", "EXTERNAL"):
+        raise DatabricksError(
+            error_code="NOT_IMPLEMENTED",
+            message=(
+                f"This API cannot create an object of the type '{req.table_type}'. "
+                "Create a view with CREATE VIEW in a SQL statement. In Spark, use a temporary view"
+            ),
+            status_code=501,
         )
 
     now_ms = _now_ms()
@@ -964,6 +975,11 @@ def _adopt_unregistered(catalog_name: str, schema_name: str, table_name: str) ->
 
 async def _table_info(record: dict) -> TableInfo:
     """Build the response for a stored record, with columns from the physical schema."""
+    location = record.get("storage_location")
+    if external_tables.managed_path(location):
+        record = {**record, "table_type": "MANAGED"}
+    if external_tables.for_spark.get() and location and (path := external_tables.local_path(location)):
+        record = {**record, "storage_location": path.as_uri()}
     if external := _state["external_tables"].get(record["full_name"]):
         actual = await _external_columns(external)
     else:
@@ -1013,6 +1029,15 @@ async def get_table(full_name: str) -> TableInfo:
             error_code="NOT_FOUND",
             message=f"Table '{full_name}' not found",
             status_code=404,
+        )
+    if external_tables.for_spark.get() and not record.get("storage_location"):
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE",
+            message=(
+                f"Spark cannot read '{record['full_name']}', because MiniLake SQL made it and keeps it in DuckDB. "
+                "Spark reads the tables that Spark made, and EXTERNAL tables"
+            ),
+            status_code=400,
         )
 
     return await _table_info(record)
@@ -1068,7 +1093,10 @@ async def delete_table(full_name: str) -> dict[str, str]:
         )
 
     # EXTERNAL tables are metadata-only: dropping the registration must not touch
-    # the files, which may be shared or rebuilt.
+    # the files, which may be shared or rebuilt. A managed table of Spark owns its folder.
+    external = _state["external_tables"].get(full_name)
+    if external and (folder := external_tables.managed_path(external["storage_location"])):
+        await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
     native = None if full_name in _state["external_tables"] else await _native_table(full_name)
     if native is not None:
         # Delete from DuckDB (native catalog.schema.table addressing)
@@ -1602,6 +1630,10 @@ async def reset() -> None:
                 await pool.detach_catalog(catalog_name)
             except Exception as e:
                 logger.warning(f"Failed to detach catalog {catalog_name} on reset: {e}")
+    for catalog_name in _state["catalogs"]:
+        await asyncio.to_thread(
+            shutil.rmtree, settings.data_dir / external_tables.MANAGED_TABLES_DIRNAME / catalog_name, ignore_errors=True
+        )
 
     _state = {
         "catalogs": {},

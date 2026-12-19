@@ -64,6 +64,28 @@ class SparkPythonTask(BaseModel):
     parameters: Optional[List[str]] = None
 
 
+class PythonWheelTask(BaseModel):
+    """Calls an entry point of a Python wheel. The wheel comes with the environment of the task."""
+
+    package_name: str
+    entry_point: str
+    parameters: Optional[List[str]] = None
+    named_parameters: Optional[Dict[str, str]] = None
+
+
+class JobEnvironment(BaseModel):
+    """A serverless environment that tasks share. A task names it in `environment_key`.
+
+    The spec stays a plain dict: `serverless.py` reads it, and unknown fields come back unchanged.
+    """
+
+    environment_key: str
+    spec: Optional[Dict[str, Any]] = None
+
+    class Config:
+        extra = "allow"
+
+
 class SqlTaskFile(BaseModel):
     """A .sql file stored in the workspace, referenced by a sql_task."""
 
@@ -159,14 +181,16 @@ class Library(BaseModel):
 
 
 class Task(BaseModel):
-    """A single task in a job. notebook_task/spark_python_task/sql_task(file)
-    execute for real; other task types are accepted but SKIPPED at run time
-    (see FEATURES.md)."""
+    """A single task in a job. notebook_task/spark_python_task/sql_task(file), and
+    python_wheel_task with an environment, execute for real; other task types are
+    accepted but SKIPPED at run time (see FEATURES.md)."""
 
     task_key: str
     notebook_task: Optional[NotebookTask] = None
     spark_python_task: Optional[SparkPythonTask] = None
     sql_task: Optional[SqlTask] = None
+    python_wheel_task: Optional[PythonWheelTask] = None
+    environment_key: Optional[str] = None
     libraries: Optional[List[Library]] = None
     depends_on: Optional[List[TaskDependency]] = None
     run_if: Optional[RunIf] = RunIf.ALL_SUCCESS
@@ -198,7 +222,7 @@ _TASK_TYPE_FIELDS = (
     "pipeline_task",
     "dbt_task",
 )
-_SINGLE_TASK_FIELDS = (*_TASK_TYPE_FIELDS, "new_cluster", "existing_cluster_id", "libraries")
+_SINGLE_TASK_FIELDS = (*_TASK_TYPE_FIELDS, "new_cluster", "existing_cluster_id", "libraries", "environment_key")
 
 
 def single_task_to_tasks(data: Any) -> Any:
@@ -215,6 +239,7 @@ class JobSettings(BaseModel):
     name: Optional[str] = "Untitled"
     tasks: Optional[List[Task]] = None
     job_clusters: Optional[List[JobCluster]] = None
+    environments: Optional[List[JobEnvironment]] = None
     tags: Optional[Dict[str, str]] = None
     max_concurrent_runs: Optional[int] = None
     timeout_seconds: Optional[int] = None
@@ -276,6 +301,7 @@ class RunNowRequest(BaseModel):
     job_id: int
     notebook_params: Optional[Dict[str, str]] = None
     python_params: Optional[List[str]] = None
+    python_named_params: Optional[Dict[str, str]] = None
     sql_params: Optional[Dict[str, str]] = None
     job_parameters: Optional[Dict[str, str]] = None
     idempotency_token: Optional[str] = Field(default=None, max_length=64)
@@ -299,6 +325,7 @@ class SubmitRunRequest(BaseModel):
 
     tasks: Optional[List[Task]] = None
     job_clusters: Optional[List[JobCluster]] = None
+    environments: Optional[List[JobEnvironment]] = None
     run_name: Optional[str] = None
     idempotency_token: Optional[str] = None
     timeout_seconds: Optional[int] = None
@@ -326,6 +353,7 @@ class RunTaskInfo(BaseModel):
     notebook_task: Optional[NotebookTask] = None
     spark_python_task: Optional[SparkPythonTask] = None
     sql_task: Optional[SqlTask] = None
+    python_wheel_task: Optional[PythonWheelTask] = None
     start_time: Optional[int] = None
     end_time: Optional[int] = None
 

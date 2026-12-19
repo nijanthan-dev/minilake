@@ -13,6 +13,9 @@ An EXTERNAL table can also have the format PARQUET. SQL then reads the Parquet f
 `storage_location`, with partition folders such as `day=01` as columns, and `INSERT` adds a file.
 `UPDATE` and `DELETE` need a Delta table, as in Databricks. Other formats are an error.
 
+[Serverless Spark](serverless.md#tables) adds a third kind: a table that Spark creates without a location is
+`MANAGED` and has Delta files, so both Spark and SQL can use it.
+
 MANAGED is the fast path for test data. EXTERNAL is how you get real Delta semantics and
 anything Spark should see.
 
@@ -73,6 +76,8 @@ as `INTEGER` over a log that says `long` and you get back `LONG`: the declaratio
 because the physical type is what a query will actually return.
 
 ## Running Spark
+
+This section is about classic Spark. For tasks with an `environment_key`, see [Serverless compute](serverless.md).
 
 Jobs run `spark-submit` in a sibling container from `apache/spark:3.5.3-scala2.12-java17-python3-ubuntu`.
 Through the MCP server, `run_python_script` does the whole cycle in one call; through the

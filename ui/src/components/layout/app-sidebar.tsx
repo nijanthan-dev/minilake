@@ -13,6 +13,7 @@ import {
   Settings,
   Star,
   Warehouse,
+  Zap,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -53,6 +54,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/warehouses", label: "Warehouses", icon: Warehouse },
       { href: "/jobs", label: "Jobs", icon: PlayCircle },
+      { href: "/serverless", label: "Serverless", icon: Zap },
       { href: "/clusters", label: "Clusters", icon: Server },
     ],
   },

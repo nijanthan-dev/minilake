@@ -1,6 +1,6 @@
 name: Fork image
 
-# Publishes a container image of this fork to GHCR, and nothing else: no PyPI upload and
+# Publishes the container images of this fork to GHCR, and nothing else: no PyPI upload and
 # no GitHub Release. Set the version in pyproject.toml, run `uv lock`, and push the tag
 # `vX.Y.Z`. release.yml runs only in the original project.
 on:
@@ -55,41 +55,62 @@ jobs:
           outputs: type=oci,dest=image,tar=false,compression=uncompressed,force-compression=true
           cache-from: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.arch }}
           cache-to: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.arch }},mode=max,image-manifest=true,oci-mediatypes=true,compression=zstd,force-compression=true
-      # The zstd library makes the download about 18% smaller than the encoder of BuildKit does.
-      # Docker 23 or later, Podman and containerd read it. A layer that did not change gets the
-      # same digest again, so an update downloads only the new layers.
-      - name: Compress the layers
-        id: compress
-        run: |
-          digest=$(python scripts/compress_image.py image)
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      # This build adds nothing. It pushes the layers from the folder as they are.
-      - id: build
-        name: Push
-        env:
-          DIGEST: ${{ steps.compress.outputs.digest }}
-        run: |
-          echo 'FROM image' | docker buildx build \
-            --platform linux/${{ matrix.arch }} \
-            --build-context "image=oci-layout://$PWD/image@$DIGEST" \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true" \
-            --metadata-file metadata.json -
-          digest=$(jq -er '."containerimage.digest"' metadata.json)
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - name: Save the digest
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: mkdir digests && touch "digests/${DIGEST#sha256:}"
-      - uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/push-platform
         with:
-          name: digest-${{ matrix.arch }}
-          path: digests/*
-          if-no-files-found: error
+          image: ${{ env.IMAGE }}
+          platform: linux/${{ matrix.arch }}
+          artifact: digest-main-${{ matrix.arch }}
 
-  # The tag exists only after the tests and both builds pass.
+  # One image for each serverless environment. The tests run against the image that is pushed.
+  serverless:
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        environment: ["4", "5", "6"]
+        platform:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.platform.runner }}
+    env:
+      ENVIRONMENT: ${{ matrix.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build
+        run: |
+          docker buildx build --load --provenance=false --build-arg "ENVIRONMENT=$ENVIRONMENT" \
+            -t "minilake-serverless:$ENVIRONMENT" src/minilake/serverless_image
+      - name: Run the live tests
+        env:
+          MINILAKE_TEST_SERVERLESS: ${{ matrix.environment }}
+        run: >-
+          docker compose -f docker-compose.test.yml run --build test-runner
+          pytest tests/serverless/test_serverless_live.py -v --tb=short
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      # Every layer comes from the cache of the build above.
+      - name: Write the image to a folder
+        run: |
+          docker buildx build --provenance=false --build-arg "ENVIRONMENT=$ENVIRONMENT" \
+            --output type=oci,dest=image,tar=false,compression=uncompressed,force-compression=true \
+            src/minilake/serverless_image
+      - uses: ./.github/actions/push-platform
+        with:
+          image: ${{ env.IMAGE }}
+          platform: linux/${{ matrix.platform.arch }}
+          artifact: digest-serverless-${{ matrix.environment }}-${{ matrix.platform.arch }}
+
+  # The tags exist only after all tests and all builds pass.
   publish:
-    needs: [test, build]
+    needs: [test, build, serverless]
     permissions:
       packages: write
     runs-on: ubuntu-latest
@@ -98,15 +119,22 @@ jobs:
         with:
           path: digests
           pattern: digest-*
-          merge-multiple: true
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # The main image is last, because it downloads the others.
       - name: Tag both platforms as one image
-        working-directory: digests
         run: |
-          docker buildx imagetools create -t "$IMAGE:${GITHUB_REF_NAME#v}" $(printf "$IMAGE@sha256:%s " *)
-          docker buildx imagetools inspect "$IMAGE:${GITHUB_REF_NAME#v}"
+          version=${GITHUB_REF_NAME#v}
+          tag() {
+            docker buildx imagetools create -t "$IMAGE:$2" \
+              $(basename -a digests/digest-"$1"-*/* | xargs printf "$IMAGE@sha256:%s ")
+            docker buildx imagetools inspect "$IMAGE:$2"
+          }
+          for environment in 4 5 6; do
+            tag "serverless-$environment" "serverless-$environment-$version"
+          done
+          tag main "$version"

@@ -22,6 +22,8 @@ services:
       MINILAKE_PORT: 8000
       MINILAKE_DOCKER_VOLUME: minilake_test_data
       MINILAKE_SPARK_IMAGE: apache/spark:3.5.3-scala2.12-java17-python3-ubuntu
+      # Built by hand, only for tests/serverless/test_serverless_live.py.
+      MINILAKE_SERVERLESS_IMAGE: "minilake-serverless:{version}"
       MINILAKE_CLUSTER_START_DELAY: "0.3"
       MINILAKE_CLUSTER_TERMINATE_DELAY: "0.2"
       # MCP server on /mcp, for tests/mcp_server/. The allowed-hosts default (empty)
@@ -52,7 +54,10 @@ services:
     environment:
       MINILAKE_DATA_DIR: /data
       PYTHONUNBUFFERED: 1
+      # 4, 5 or 6 turns on the live serverless tests, which look into the containers.
+      MINILAKE_TEST_SERVERLESS: ${MINILAKE_TEST_SERVERLESS:-}
     volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
       - .:/opt/minilake
       - minilake_test_data:/data
       - test_reports:/opt/minilake/htmlcov

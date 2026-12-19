@@ -68,3 +68,30 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose -f docker-compose.test.yml down -v
+
+  # Real serverless containers, on both processor types: an instance, and jobs.
+  serverless:
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ["4", "5", "6"]
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    env:
+      MINILAKE_TEST_SERVERLESS: ${{ matrix.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image of the environment
+        run: >-
+          docker build --build-arg "ENVIRONMENT=$MINILAKE_TEST_SERVERLESS"
+          -t "minilake-serverless:$MINILAKE_TEST_SERVERLESS" src/minilake/serverless_image
+
+      - name: Run the live tests
+        run: >-
+          docker compose -f docker-compose.test.yml run --build test-runner
+          pytest tests/serverless/test_serverless_live.py -v --tb=short
+
+      - name: Collect logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.test.yml logs

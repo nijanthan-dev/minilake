@@ -150,5 +150,6 @@ a clean workspace without restarting the container.
 ## Where to next
 
 - [Configuration](configuration.md): persistence, TLS, restricting which services load
+- [Serverless compute](serverless.md): a real serverless environment on your machine
 - [Spark & Delta Lake](spark-and-delta.md): real Delta files and real Spark jobs
 - [MCP overview](mcp/index.md): hand the whole thing to an LLM agent

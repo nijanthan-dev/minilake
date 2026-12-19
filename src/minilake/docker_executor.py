@@ -292,6 +292,7 @@ def _run_container_sync(
     timeout_seconds: Optional[int],
     env: Optional[Dict[str, str]] = None,
     handle: Optional[StopHandle] = None,
+    extra_hosts: Optional[Dict[str, str]] = None,
 ) -> ExecutionResult:
     """Blocking: spawn a container, wait for it, collect logs, remove it."""
     handle = handle or StopHandle()
@@ -313,6 +314,7 @@ def _run_container_sync(
             # Joins minilake's own network so a task can call back into the API: Spark's
             # Unity Catalog connector needs that to resolve three-part table names.
             network=_resolve_network(),
+            extra_hosts=extra_hosts,
             # No working_dir override: the shared data volume is root-owned and the
             # Spark image runs as a non-root UID whose entrypoint needs a writable
             # cwd (e.g. to write java_opts.txt). Let the image use its own default
@@ -591,12 +593,9 @@ async def run_notebook_task(
         with_spark=_executor_mode() != "subprocess",
         spark_conf=DELTA_SPARK_CONF if has_delta else None,
     )
-    launcher_path = settings.data_dir / _NOTEBOOK_RUNS_DIRNAME / f"{uuid.uuid4().hex}.py"
-    ensure_writable_dir(launcher_path.parent)
-    launcher_path.write_text(launcher, encoding="utf-8")
-    try:
+    with notebook_launcher(launcher) as launcher_path:
         return await run_python_task(
-            script_path=str(launcher_path),
+            script_path=launcher_path,
             args=args,
             timeout_seconds=timeout_seconds,
             env=env,
@@ -605,8 +604,18 @@ async def run_notebook_task(
             pypi_index_urls=pypi_index_urls,
             handle=handle,
         )
+
+
+@contextlib.contextmanager
+def notebook_launcher(source: str) -> Iterator[str]:
+    """Keep a launcher script on the shared data volume while its notebook runs."""
+    path = settings.data_dir / _NOTEBOOK_RUNS_DIRNAME / f"{uuid.uuid4().hex}.py"
+    ensure_writable_dir(path.parent)
+    path.write_text(source, encoding="utf-8")
+    try:
+        yield str(path)
     finally:
-        launcher_path.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
 
 
 def _prepare_ivy_cache() -> str:

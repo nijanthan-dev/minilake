@@ -31,8 +31,14 @@ _UVICORN_HTTP_PROTOCOL = "h11"
 
 def main() -> int:
     """Main CLI entrypoint."""
+    if sys.argv[1:2] == ["serverless"]:
+        from minilake import serverless_cli
+
+        return serverless_cli.main(sys.argv[2:])
+
     parser = argparse.ArgumentParser(
         description="minilake: a local Databricks API emulator",
+        epilog="`minilake serverless --help` shows the commands for local serverless compute.",
     )
     parser.add_argument(
         "--port",

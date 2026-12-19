@@ -10,6 +10,18 @@ this file records what changed between releases.
 
 ## [1.12.1] - 2026-12-19
 
+### Added
+
+- **Serverless compute, environment versions 4, 5 and 6.** `minilake serverless create --version 6`
+  starts a real Spark engine on your machine, with the Python libraries of that environment. The web UI
+  has a Serverless page for it. Connect with Spark Connect or `DatabricksSession`.
+- **Jobs run in their serverless environment.** Tasks with an `environment_key` use its version and its
+  `dependencies`, and so do notebooks that carry an environment in their source. `python_wheel_task`
+  runs there too. Before, MiniLake ignored the environment and ran the task with Spark 3.5.
+- **Managed tables from Spark.** In serverless, `saveAsTable`, `CREATE TABLE AS`, `MERGE` and the like work with
+  `catalog.schema.table` names, and MiniLake SQL reads the result. See [Serverless compute](docs/serverless.md).
+- The MCP tool `create_job` takes `environments`.
+
 ### Fixed
 
 - **EXTERNAL Parquet tables show the rows of their files.** Before, MiniLake made an empty table and
@@ -25,6 +37,9 @@ this file records what changed between releases.
   Before, it became an empty table. Without a format, an EXTERNAL table is a Delta table.
 - `UPDATE` and `DELETE` on an EXTERNAL Parquet table are an error, as in Databricks. An `INSERT` into a
   table with partitions is not supported: write those files with Spark.
+- A job with an `environment_key` that the job does not define, or with an `environment_key` and
+  `libraries` on one task, is a `400` error, as in Databricks.
+- The tables API refuses types such as `VIEW` with a `501`. Before, it made an empty table.
 - An export as `DBC` or `R_MARKDOWN` is a `501` error, and an unknown format is a `400`.
 - If an EXTERNAL Parquet table in your saved state already has rows from an `INSERT`, it keeps them and
   does not read its files. The server log names the table.

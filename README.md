@@ -23,7 +23,7 @@ Website: <https://dmux.github.io/minilake/>
 > This is a fork of [dmux/minilake](https://github.com/dmux/minilake). It adds the
 > [Databricks account API](#account-level-resources): workspaces, credentials, metastores,
 > account users and everything else that `AccountClient` calls. It can also
-> [read Databricks SQL](#databricks-sql).
+> [read Databricks SQL](#databricks-sql) and run [serverless compute](#serverless-compute) locally.
 
 ## Run it
 
@@ -79,6 +79,31 @@ translation, about 85% did. A statement with no safe translation fails with an e
 Without the setting, SQL is DuckDB's dialect, as in the original project.
 [Details and limits](https://github.com/nijanthan-dev/minilake/blob/main/docs/configuration.md#sql-dialect).
 
+## Serverless compute
+
+Start a real serverless environment on your machine, version 4, 5 or 6. MiniLake needs the Docker
+socket for it, so run it with a name and a volume:
+
+```bash
+docker run -d --name minilake -p 127.0.0.1:8000:8000 \
+  -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
+  ghcr.io/nijanthan-dev/minilake:1.12.1
+
+docker exec minilake minilake serverless create --version 6
+docker exec -it minilake-serverless-6 python
+```
+
+```python
+from databricks.connect import DatabricksSession
+
+spark = DatabricksSession.builder.serverless().getOrCreate()
+spark.sql("SELECT 1").show()
+```
+
+Jobs with an `environment_key` run in the same images. The engine is open source Spark, so features that
+only Databricks has are not there.
+[More about serverless](https://github.com/nijanthan-dev/minilake/blob/main/docs/serverless.md).
+
 ## Account-level resources
 
 With `MINILAKE_ACCOUNT_HOSTS=127.0.0.1`, one server is a workspace at `http://localhost:8000`
@@ -118,7 +143,7 @@ MiniLake can still make these connections, and none of them is telemetry:
 
 - **Automatic downloads:** the Spark image at startup, if MiniLake can reach Docker
   (`MINILAKE_SPARK_PREWARM=0` stops it). Outside the image, also DuckDB's `delta` extension.
-- **Connections that you ask for:** the libraries of a job, a URL in your SQL, and anything that
+- **Connections that you ask for:** the images and libraries of serverless compute, the libraries of a job, a URL in your SQL, and anything that
   your own notebook or job code contacts.
 
 How this was checked: a trace of the image's network calls during startup, the web UI, a SQL query,
@@ -134,6 +159,7 @@ cover it.
 - [Databricks SDK](https://github.com/nijanthan-dev/minilake/blob/main/docs/databricks-sdk.md)
 - [Terraform and Asset Bundles](https://github.com/nijanthan-dev/minilake/blob/main/docs/terraform.md)
 - [Spark and Delta Lake](https://github.com/nijanthan-dev/minilake/blob/main/docs/spark-and-delta.md)
+- [Serverless compute](https://github.com/nijanthan-dev/minilake/blob/main/docs/serverless.md)
 - [Web UI](https://github.com/nijanthan-dev/minilake/blob/main/docs/ui.md)
 - [MCP server](https://github.com/nijanthan-dev/minilake/blob/main/docs/mcp/index.md): optional, `MINILAKE_MCP=1`, for LLM agents
 - [Testing and development](https://github.com/nijanthan-dev/minilake/blob/main/docs/testing.md)
@@ -159,12 +185,13 @@ These are deliberate. MiniLake targets one developer running it locally.
   time travel, table history, identity columns, `GRANT`, and some functions fail with an error.
   A decimal division can return more digits. Without the setting, the dialect is DuckDB's: most
   Spark-only syntax fails, and `arr[0]`, `ORDER BY` with NULLs, and `split` give other results.
-- **Clusters are a state machine.** There is no Spark on them; Spark runs through Jobs.
+- **Clusters are a state machine.** There is no Spark on them; Spark runs through Jobs and serverless
+  instances.
 - **A notebook job has no `dbutils`, and only `%md` and `%python` magic commands.** Other cells,
   such as `%sql`, `%run` and `%pip`, fail the task with a message. The task parameters are in
   `sys.argv`, as `name=value`.
-- **MANAGED tables are DuckDB tables with no files**, so Spark cannot see them. Use EXTERNAL
-  Delta tables when Spark has to read the data.
+- **MANAGED tables that SQL creates are DuckDB tables with no files**, so Spark cannot see them. Use
+  EXTERNAL Delta tables, or create the table in serverless Spark.
 - **Single process.** DuckDB is single-writer, so concurrent load serializes on a lock.
 - **Not implemented, returns 501:** Repos, DLT, Model Registry, Vector Search, Lakeview and
   Genie, Delta Sharing, and non-Python notebook languages.

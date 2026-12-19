@@ -22,7 +22,9 @@ from minilake.config import settings
 from minilake.docker_executor import prewarm_spark_image, stop_all
 from minilake.duckdb_pool import DuckDBPool
 from minilake.errors import install_exception_handlers
+from minilake.external_tables import for_spark
 from minilake.persistence import load_state, save_state
+from minilake.serverless import is_available as serverless_is_available
 from minilake.services import get_enabled_routers, get_service_module, get_state_functions
 from minilake.services.workspace import ensure_user_home
 
@@ -75,6 +77,7 @@ _SERVICE_DISPLAY_NAMES = {
     "secrets": "Secrets",
     "permissions": "Permissions",
     "workspace_admin": "Workspace Admin",
+    "serverless": "Serverless",
 }
 
 
@@ -180,6 +183,10 @@ async def lifespan(app: FastAPI):
         # execution so the first real job run doesn't pay the cold-start cost.
         asyncio.create_task(asyncio.to_thread(prewarm_spark_image))
 
+        serverless_service = get_service_module("serverless")
+        if serverless_service and serverless_is_available():
+            asyncio.create_task(asyncio.to_thread(serverless_service.remove_leftovers))
+
         # Same treatment for JupyterLab: it takes a few seconds to bind its port, and
         # nothing else in startup depends on it, so waiting here would only delay the
         # API. The proxy answers 503 until it is ready.
@@ -196,6 +203,8 @@ async def lifespan(app: FastAPI):
                 get_funcs = {name: funcs["get_state"] for name, funcs in state_functions.items()}
                 await save_state(settings.resolved_snapshot_path, get_funcs)
             await stop_all()
+            if serverless_service:
+                await serverless_service.reset()
             await notebook_server.stop()
             if _duckdb_pool:
                 await _duckdb_pool.close_all()
@@ -240,6 +249,30 @@ class JobsApiVersionAliasMiddleware:
             if new_path != path:
                 scope = dict(scope, path=new_path, raw_path=new_path.encode())
         await self.app(scope, receive, send)
+
+
+class SparkCatalogMiddleware:
+    """Serve the Unity Catalog API a second time, below a path that only serverless engines use.
+
+    Spark needs each table location as a URI. Other clients get back the location that they sent,
+    because Terraform compares the two. The path tells the two kinds of client apart.
+    """
+
+    PREFIX = "/_minilake/serverless/catalog/"
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith(self.PREFIX):
+            await self.app(scope, receive, send)
+            return
+        path = scope["path"][len(self.PREFIX) - 1 :]
+        token = for_spark.set(True)
+        try:
+            await self.app(dict(scope, path=path, raw_path=path.encode()), receive, send)
+        finally:
+            for_spark.reset(token)
 
 
 class PrivateNetworkAccessMiddleware:
@@ -308,6 +341,7 @@ def create_app() -> FastAPI:
 
     # Older Databricks SDKs/CLIs call the Jobs API under /api/2.0 and /api/2.1.
     app.add_middleware(JobsApiVersionAliasMiddleware)
+    app.add_middleware(SparkCatalogMiddleware)
 
     # Include admin router unconditionally
     app.include_router(admin_router)

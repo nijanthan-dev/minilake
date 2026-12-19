@@ -29,9 +29,10 @@ RUN apt-get update && apt-get install -y \
 # Databricks CLI, for scripts/cli_coverage.py. Pinned like the Spark/Delta packages above:
 # the coverage numbers in docs/CLI_COVERAGE.md are only comparable across runs if the CLI
 # that produced them is the same one.
+ARG TARGETARCH
 ARG DATABRICKS_CLI_VERSION=1.16.1
 RUN curl -fsSL -o /tmp/databricks.zip \
-        "https://github.com/databricks/cli/releases/download/v${DATABRICKS_CLI_VERSION}/databricks_cli_${DATABRICKS_CLI_VERSION}_linux_amd64.zip" && \
+        "https://github.com/databricks/cli/releases/download/v${DATABRICKS_CLI_VERSION}/databricks_cli_${DATABRICKS_CLI_VERSION}_linux_${TARGETARCH}.zip" && \
     python -c "import zipfile; zipfile.ZipFile('/tmp/databricks.zip').extract('databricks', '/usr/local/bin')" && \
     chmod 755 /usr/local/bin/databricks && \
     rm /tmp/databricks.zip && \
@@ -53,7 +54,7 @@ ARG DATABRICKS_PROVIDER_VERSION=1.132.0
 # set only for the warm-up below, which is what populates the mirror.
 ENV MINILAKE_TF_PROVIDER_MIRROR=/opt/tf-providers
 RUN curl -fsSL -o /tmp/terraform.zip \
-        "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip" && \
+        "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${TARGETARCH}.zip" && \
     python -c "import zipfile; zipfile.ZipFile('/tmp/terraform.zip').extract('terraform', '/usr/local/bin')" && \
     chmod 755 /usr/local/bin/terraform && \
     rm /tmp/terraform.zip && \

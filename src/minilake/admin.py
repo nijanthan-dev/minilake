@@ -73,7 +73,7 @@ async def ready() -> ReadyResponse:
 # Deliberately excluded: `certs` (TLS material, configuration rather than state) and
 # `.ivy2-cache` (a Spark jar cache that costs a network round trip to rebuild and
 # holds no user data).
-_WIPED_ON_FULL_RESET = ("catalogs", "volumes", "warehouses", "workspace", "dbfs", "scratch")
+_WIPED_ON_FULL_RESET = ("catalogs", "volumes", "managed-tables", "warehouses", "workspace", "dbfs", "scratch")
 
 
 def _wipe_data_dirs() -> list[str]:

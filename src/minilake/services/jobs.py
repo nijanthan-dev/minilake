@@ -3,8 +3,9 @@
 notebook_task and spark_python_task are executed for real: the referenced
 workspace file is run inside a fresh container spawned from a real Spark image
 (see `minilake.docker_executor`), as a Databricks notebook or as a plain Python
-script. Other task types are accepted but marked SKIPPED at run time
-(documented limitation).
+script. A task with a serverless environment runs in an image of that environment
+instead (see `minilake.serverless`), and there python_wheel_task runs too. Other task
+types are accepted but marked SKIPPED at run time (documented limitation).
 """
 
 import asyncio
@@ -18,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Query, Request
 
-from minilake import docker_executor
+from minilake import docker_executor, notebook_source, serverless
 from minilake.errors import DatabricksError
 from minilake.models.jobs import (
     CancelRunRequest,
@@ -117,6 +118,15 @@ def _with_run_parameters(task: Task, job_defaults: Dict[str, str], params: RunNo
         values = {**(task.sql_task.parameters or {}), **job_defaults, **job_params, **(params.sql_params or {})}
         sql_task = task.sql_task.model_copy(update={"parameters": values})
         return task.model_copy(update={"sql_task": sql_task}), []
+    if task.python_wheel_task is not None:
+        wheel = task.python_wheel_task
+        named = {**(wheel.named_parameters or {}), **job_defaults, **job_params, **(params.python_named_params or {})}
+        if wheel.parameters is not None and not params.python_named_params:
+            named = {}  # a plain list has no names, as in a Python task
+        sent = {"named_parameters": named}
+        if params.python_params is not None:
+            sent = {"parameters": params.python_params, "named_parameters": None}
+        return task.model_copy(update={"python_wheel_task": wheel.model_copy(update=sent)}), []
     if task.spark_python_task is not None and params.python_params is not None:
         python_task = task.spark_python_task.model_copy(update={"parameters": params.python_params})
         task = task.model_copy(update={"spark_python_task": python_task})
@@ -157,14 +167,19 @@ def _task_graph_error(tasks: List[Task]) -> Optional[str]:
     return None
 
 
-def _validate_task_graph(tasks: List[Task]) -> None:
+def _validate_tasks(tasks: List[Task], environments: Optional[List[Dict[str, Any]]]) -> None:
     error = _task_graph_error(tasks)
+    try:
+        for task in tasks:
+            serverless.check_task(task, environments)
+    except serverless.ServerlessError as e:
+        error = error or str(e)
     if error:
         raise DatabricksError(error_code="INVALID_PARAMETER_VALUE", message=error, status_code=400)
 
 
 # The arrays that `jobs/update` merges, with the field that identifies an entry.
-_ARRAY_KEYS = {"tasks": "task_key", "job_clusters": "job_cluster_key"}
+_ARRAY_KEYS = {"tasks": "task_key", "job_clusters": "job_cluster_key", "environments": "environment_key"}
 
 
 def _merge_by_key(existing: List[dict], sent: List[dict], key: str) -> List[dict]:
@@ -209,7 +224,7 @@ def _tasks_from_settings(settings: Dict[str, Any]) -> List[Task]:
 @router.post("/create", response_model=CreateJobResponse)
 async def create_job(req: CreateJobRequest) -> CreateJobResponse:
     """Create a new job."""
-    _validate_task_graph(req.tasks or [])
+    _validate_tasks(req.tasks or [], [e.model_dump() for e in req.environments or []])
     job_id = _next_job_id()
     now_ms = int(time.time() * 1000)
     _state["jobs"][job_id] = {
@@ -284,7 +299,7 @@ async def update_job(req: UpdateJobRequest) -> dict:
             new_settings[array] = [entry for entry in entries if entry.get(_ARRAY_KEYS[array]) != name]
         else:
             new_settings.pop(field, None)
-    _validate_task_graph(_tasks_from_settings(new_settings))
+    _validate_tasks(_tasks_from_settings(new_settings), new_settings.get("environments"))
     job["settings"] = new_settings
     return {}
 
@@ -299,7 +314,7 @@ async def reset_job(req: ResetJobRequest) -> dict:
             status_code=404,
         )
     new_settings = req.new_settings.model_dump(exclude_none=True)
-    _validate_task_graph(_tasks_from_settings(new_settings))
+    _validate_tasks(_tasks_from_settings(new_settings), new_settings.get("environments"))
     _state["jobs"][req.job_id]["settings"] = new_settings
     return {}
 
@@ -577,15 +592,33 @@ def _find_notebook(notebook_path: str) -> Optional[Path]:
     return None
 
 
-async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
+async def _execute_task(
+    task: Task, argv: List[str], environments: Optional[List[Dict[str, Any]]] = None
+) -> RunTaskInfo:
     """Execute a single task for real. Returns its terminal RunTaskInfo."""
     now_ms = int(time.time() * 1000)
     task_run_id = _next_run_id()
 
+    def ended(result_state: RunResultState, message: Optional[str]) -> RunTaskInfo:
+        return RunTaskInfo(
+            task_key=task.task_key,
+            run_id=task_run_id,
+            notebook_task=task.notebook_task,
+            spark_python_task=task.spark_python_task,
+            python_wheel_task=task.python_wheel_task,
+            state=RunState(life_cycle_state="TERMINATED", result_state=result_state, state_message=message),
+            start_time=now_ms,
+            end_time=int(time.time() * 1000),
+        )
+
+    def failed(message: str) -> RunTaskInfo:
+        _store_output(task_run_id, None, message)
+        return ended(RunResultState.FAILED, message)
+
+    script_path = None
     if task.notebook_task is not None:
         script_ref = task.notebook_task.notebook_path
-        static_args = list((task.notebook_task.base_parameters or {}).items())
-        static_args = [f"{k}={v}" for k, v in static_args]
+        static_args = [f"{k}={v}" for k, v in (task.notebook_task.base_parameters or {}).items()]
     elif task.spark_python_task is not None:
         script_ref = task.spark_python_task.python_file
         static_args = list(task.spark_python_task.parameters or [])
@@ -595,8 +628,27 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
         # Runs directly against minilake's own SQL engine, no container needed.
         return await _execute_sql_task(task, task_run_id, now_ms)
     else:
-        # Unsupported task type (sql_task.dashboard, dbt_task, pipeline_task,
-        # ...): SKIPPED, not faked.
+        script_ref = None
+        static_args = []
+
+    if script_ref is not None:
+        try:
+            script_path = (
+                _find_notebook(script_ref) if task.notebook_task else workspace.resolve_workspace_path(script_ref)
+            )
+        except DatabricksError:
+            script_path = None
+        if script_path is None or not script_path.exists():
+            return failed(f"Workspace file '{script_ref}' not found")
+
+    try:
+        environment = serverless.environment_for(task, environments, script_path if task.notebook_task else None)
+    except serverless.ServerlessError as e:
+        return failed(str(e))
+
+    if script_path is None and (task.python_wheel_task is None or environment is None):
+        # Unsupported task type (sql_task.dashboard, dbt_task, pipeline_task, a wheel
+        # without an environment, ...): SKIPPED, not faked.
         logger.info(f"Task '{task.task_key}' has no executable task type: skipping")
         return RunTaskInfo(
             task_key=task.task_key,
@@ -607,99 +659,66 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
         )
 
     try:
-        script_path = _find_notebook(script_ref) if task.notebook_task else workspace.resolve_workspace_path(script_ref)
-    except DatabricksError:
-        script_path = None
-
-    if script_path is None or not script_path.exists():
-        _store_output(task_run_id, None, f"Workspace file '{script_ref}' not found")
-        return RunTaskInfo(
-            task_key=task.task_key,
-            run_id=task_run_id,
-            notebook_task=task.notebook_task,
-            spark_python_task=task.spark_python_task,
-            state=RunState(
-                life_cycle_state="TERMINATED",
-                result_state=RunResultState.FAILED,
-                state_message=f"Workspace file '{script_ref}' not found",
-            ),
-            start_time=now_ms,
-            end_time=int(time.time() * 1000),
-        )
-
-    try:
         env_vars = task.new_cluster.spark_env_vars if task.new_cluster else None
         resolved_env = _resolve_secret_env_vars(env_vars)
     except DatabricksError as e:
-        _store_output(task_run_id, None, e.message)
-        return RunTaskInfo(
-            task_key=task.task_key,
-            run_id=task_run_id,
-            notebook_task=task.notebook_task,
-            spark_python_task=task.spark_python_task,
-            state=RunState(life_cycle_state="TERMINATED", result_state=RunResultState.FAILED, state_message=e.message),
-            start_time=now_ms,
-            end_time=int(time.time() * 1000),
-        )
+        return failed(e.message)
 
     logger.info(f"Running task '{task.task_key}' (run {task_run_id})")
-    pypi_packages, pypi_index_urls = _pypi_libraries(task)
     run = _current_run.get() or {}
-    run_task = docker_executor.run_notebook_task if task.notebook_task else docker_executor.run_python_task
+    common = {
+        "timeout_seconds": task.timeout_seconds or None,  # 0 means no limit, as on Databricks
+        "env": resolved_env,
+        "handle": _stop_handles.get(run.get("run_id")),
+    }
     try:
-        result = await run_task(
-            str(script_path),
-            args=static_args + argv,
-            timeout_seconds=task.timeout_seconds or None,  # 0 means no limit, as on Databricks
-            env=resolved_env,
-            packages=_maven_packages(task),
-            pypi_packages=pypi_packages,
-            pypi_index_urls=pypi_index_urls,
-            handle=_stop_handles.get(run.get("run_id")),
-        )
+        if environment is not None:
+            result = await _run_serverless(task, environment, script_path, static_args + argv, common)
+        else:
+            pypi_packages, pypi_index_urls = _pypi_libraries(task)
+            run_task = docker_executor.run_notebook_task if task.notebook_task else docker_executor.run_python_task
+            result = await run_task(
+                str(script_path),
+                args=static_args + argv,
+                packages=_maven_packages(task),
+                pypi_packages=pypi_packages,
+                pypi_index_urls=pypi_index_urls,
+                **common,
+            )
     except (docker_executor.InvalidLibraryError, UnsupportedNotebookError) as e:
-        _store_output(task_run_id, None, str(e))
-        return RunTaskInfo(
-            task_key=task.task_key,
-            run_id=task_run_id,
-            notebook_task=task.notebook_task,
-            spark_python_task=task.spark_python_task,
-            state=RunState(life_cycle_state="TERMINATED", result_state=RunResultState.FAILED, state_message=str(e)),
-            start_time=now_ms,
-            end_time=int(time.time() * 1000),
-        )
-    end_ms = int(time.time() * 1000)
+        return failed(str(e))
 
     _store_output(task_run_id, result.logs, result.error)
-
     if result.timed_out:
-        result_state = RunResultState.TIMEDOUT
-        message = "Task execution timed out"
-    elif result.stopped:
-        result_state, message = _stopped_result(run)
-    elif result.error:
-        result_state = RunResultState.FAILED
-        message = result.error
-    elif result.exit_code == 0:
-        result_state = RunResultState.SUCCESS
-        message = None
-    else:
-        result_state = RunResultState.FAILED
-        message = f"Task exited with code {result.exit_code}"
+        return ended(RunResultState.TIMEDOUT, "Task execution timed out")
+    if result.stopped:
+        return ended(*_stopped_result(run))
+    if result.error:
+        return ended(RunResultState.FAILED, result.error)
+    if result.exit_code == 0:
+        return ended(RunResultState.SUCCESS, None)
+    return ended(RunResultState.FAILED, f"Task exited with code {result.exit_code}")
 
-    return RunTaskInfo(
-        task_key=task.task_key,
-        run_id=task_run_id,
-        notebook_task=task.notebook_task,
-        spark_python_task=task.spark_python_task,
-        state=RunState(
-            life_cycle_state="TERMINATED",
-            result_state=result_state,
-            state_message=message,
-        ),
-        start_time=now_ms,
-        end_time=end_ms,
-    )
+
+async def _run_serverless(
+    task: Task,
+    environment: serverless.Environment,
+    script_path: Optional[Path],
+    args: List[str],
+    common: Dict[str, Any],
+) -> docker_executor.ExecutionResult:
+    """Run a notebook, a Python file or a wheel in its serverless environment."""
+    if task.python_wheel_task is not None:
+        wheel = task.python_wheel_task
+        named = [f"--{name}={value}" for name, value in (wheel.named_parameters or {}).items()]
+        command = ["wheel", wheel.package_name, wheel.entry_point, *(wheel.parameters or []), *named]
+        return await serverless.run_task(environment, command, **common)
+    if task.notebook_task is None:
+        return await serverless.run_task(environment, ["script", str(script_path), *args], **common)
+    source = notebook_source.to_python(script_path.read_bytes())
+    launcher = notebook_source.build_launcher(str(script_path), source, with_spark=True, serverless=True)
+    with docker_executor.notebook_launcher(launcher) as launcher_path:
+        return await serverless.run_task(environment, ["script", launcher_path, *args], **common)
 
 
 def _stopped_result(run: Dict[str, Any]) -> Tuple[RunResultState, str]:
@@ -782,7 +801,9 @@ async def _execute_run_tasks(run_id: int, argv: List[str], params: Optional[RunN
         task_source = (job["settings"].get("tasks") if job else []) or []
     tasks = [Task(**t) for t in task_source]
     # A submitted run carries these fields itself, like its tasks.
-    settings = job["settings"] if job else {k: run.get(f"_{k}") for k in ("job_clusters", "timeout_seconds")}
+    settings = (
+        job["settings"] if job else {k: run.get(f"_{k}") for k in ("job_clusters", "environments", "timeout_seconds")}
+    )
     graph_error = _task_graph_error(tasks)
     if graph_error:
         end_ms = int(time.time() * 1000)
@@ -833,7 +854,7 @@ async def _execute_run_tasks(run_id: int, argv: List[str], params: Optional[RunN
             if shared_cluster and task.new_cluster is None:
                 task = task.model_copy(update={"new_cluster": NewClusterSpec(**shared_cluster)})
             task, run_argv = _with_run_parameters(task, job_defaults, params or RunNowRequest(job_id=0))
-            results[task_key] = await _execute_task(task, argv + run_argv)
+            results[task_key] = await _execute_task(task, argv + run_argv, settings.get("environments"))
 
     timeout_seconds = settings.get("timeout_seconds")
     timer = asyncio.get_running_loop().call_later(timeout_seconds, time_out) if timeout_seconds else None
@@ -930,7 +951,8 @@ async def run_now(req: RunNowRequest) -> RunNowResponse:
             status_code=404,
         )
 
-    _validate_task_graph(_tasks_from_settings(_state["jobs"][req.job_id]["settings"]))
+    settings = _state["jobs"][req.job_id]["settings"]
+    _validate_tasks(_tasks_from_settings(settings), settings.get("environments"))
 
     run_id = _next_run_id()
     now_ms = int(time.time() * 1000)
@@ -976,7 +998,8 @@ async def submit_run(req: SubmitRunRequest) -> SubmitRunResponse:
             logger.info(f"Submit with idempotency_token '{token}' reused run {existing}")
             return SubmitRunResponse(run_id=existing)
 
-    _validate_task_graph(req.tasks)
+    environments = [e.model_dump(exclude_none=True) for e in req.environments or []]
+    _validate_tasks(req.tasks, environments)
 
     run_id = _next_run_id()
     now_ms = int(time.time() * 1000)
@@ -991,6 +1014,7 @@ async def submit_run(req: SubmitRunRequest) -> SubmitRunResponse:
         "_cancel_requested": False,
         "_tasks": [t.model_dump(exclude_none=True) for t in req.tasks],
         "_job_clusters": [c.model_dump(exclude_none=True) for c in req.job_clusters or []],
+        "_environments": environments,
         "_timeout_seconds": req.timeout_seconds,
     }
     if token:

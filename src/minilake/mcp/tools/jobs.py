@@ -30,7 +30,9 @@ _SCRATCH_DIR = "/Shared/mcp-scripts"
 
 def register(mcp: Any, client: MinilakeClient) -> None:
     @mcp.tool()
-    async def create_job(name: str, tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    async def create_job(
+        name: str, tasks: list[dict[str, Any]], environments: Optional[list[dict[str, Any]]] = None
+    ) -> dict[str, Any]:
         """Create a job definition.
 
         Supported task types execute for real: `notebook_task`, `spark_python_task` (both
@@ -38,13 +40,21 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         `alert`). Other types (`dbt_task`, `pipeline_task`) are reported SKIPPED, not faked.
         `depends_on` and `run_if` are honoured: independent branches run in parallel.
 
+        A task with an `environment_key` runs on local serverless compute instead, and then
+        `python_wheel_task` runs too. Its libraries go in the environment, not in the task.
+
         For the common "just run this PySpark code" case, use run_python_script instead.
 
         Args:
             tasks: Task dicts, e.g.
                 `[{"task_key": "t1", "spark_python_task": {"python_file": "/Shared/x.py"}}]`
+            environments: Serverless environments, version 4, 5 or 6, e.g.
+                `[{"environment_key": "default", "spec": {"environment_version": "6", "dependencies": []}}]`
         """
-        return await client.post(f"{_PREFIX}/create", json={"name": name, "tasks": tasks})
+        job = {"name": name, "tasks": tasks}
+        if environments:
+            job["environments"] = environments
+        return await client.post(f"{_PREFIX}/create", json=job)
 
     @mcp.tool()
     async def list_jobs() -> dict[str, Any]:

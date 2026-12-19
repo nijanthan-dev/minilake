@@ -13,14 +13,21 @@ files belong to it. The rules here are those of Spark:
 import os
 import re
 import uuid
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import unquote
 
-from minilake.config import ensure_writable_dir, is_in_data_dir
+from minilake.config import ensure_writable_dir, is_in_data_dir, settings
 from minilake.errors import DatabricksError
 
 SUPPORTED_FORMATS = ("DELTA", "PARQUET")
+
+# Tables that serverless Spark creates without a LOCATION: <catalog>/<schema>/<table>-<id>.
+MANAGED_TABLES_DIRNAME = "managed-tables"
+
+# True while the server answers a serverless Spark engine (see app.SparkCatalogMiddleware).
+for_spark: ContextVar[bool] = ContextVar("for_spark", default=False)
 
 
 def sql_string(value: Any) -> str:
@@ -40,6 +47,19 @@ def local_path(storage_location: str) -> Optional[Path]:
     if scheme[1].lower() != "file":
         return None
     return Path("/" + unquote(storage_location[len(scheme[0]) :]).lstrip("/"))
+
+
+def managed_path(storage_location: Optional[str]) -> Optional[Path]:
+    """The folder of a table that Spark made without a LOCATION, or None for another table.
+
+    MiniLake chose that folder, so it belongs to the table: it goes when the table goes.
+    """
+    path = local_path(storage_location) if storage_location else None
+    if path is None:
+        return None
+    root = (settings.data_dir / MANAGED_TABLES_DIRNAME).resolve()
+    path = path.resolve()
+    return path if path.is_relative_to(root) and len(path.relative_to(root).parts) == 3 else None
 
 
 def is_parquet(table: Dict[str, Any]) -> bool:

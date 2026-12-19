@@ -1,4 +1,5 @@
 import os
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -10,6 +11,13 @@ def _bind_host_alias() -> str:
     """MINILAKE_HOST as a bind address. The embedded notebooks get a URL in it, which is not one."""
     value = os.getenv("MINILAKE_HOST", "")
     return "" if "://" in value else value
+
+
+def _package_version() -> str:
+    try:
+        return version("minilake")
+    except PackageNotFoundError:  # a bare checkout
+        return "dev"
 
 
 class Settings(BaseSettings):
@@ -125,6 +133,9 @@ class Settings(BaseSettings):
     # PySpark script routinely produces >150k characters, which alone can blow an agent's
     # context. The full logs stay available through get_run_output.
     mcp_max_log_chars: int = int(os.getenv("MINILAKE_MCP_MAX_LOG_CHARS") or "8000")
+
+    # Image of a serverless environment. `{version}` becomes 4, 5 or 6.
+    serverless_image: str = f"ghcr.io/nijanthan-dev/minilake:serverless-{{version}}-{_package_version()}"
 
     # Embedded JupyterLab, served through minilake's own origin at `notebook_path`.
     # On by default, but only reachable through this proxy: the Jupyter process itself

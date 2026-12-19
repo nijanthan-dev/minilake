@@ -224,6 +224,18 @@ export interface JobRunDetail extends JobRun {
   tasks?: RunTask[] | null;
 }
 
+export interface ServerlessInstance {
+  name: string;
+  environment_version: string;
+  dependencies: string[];
+  state: "PENDING" | "RUNNING" | "FAILED";
+  state_message: string;
+  port: number;
+  url: string;
+  container_name: string;
+  created_at: number;
+}
+
 export interface Cluster {
   cluster_id: string;
   cluster_name?: string | null;
