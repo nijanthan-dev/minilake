@@ -95,8 +95,8 @@ not delete it. To create the same user again, set `force = true` on `databricks_
 > cluster policies and IP access lists. A plan that applies cleanly against minilake
 > says the *shape* of your config is right, not that its access control is.
 
-> The Databricks CLI and provider prefer an `https://` host. minilake can serve TLS itself.
-> See [Configuration → Native HTTPS](configuration.md#native-https).
+> The Databricks CLI and provider accept the `http://` address of minilake. HTTPS is optional:
+> see [Configuration → Native HTTPS](configuration.md#native-https).
 
 ## Databricks Asset Bundles
 

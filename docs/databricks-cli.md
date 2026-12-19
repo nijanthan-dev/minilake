@@ -9,14 +9,30 @@ export DATABRICKS_TOKEN=dev
 databricks current-user me
 ```
 
-These two variables apply only to that terminal, and the CLI uses them before a profile. To use a
-profile instead, add one to `~/.databrickscfg` and write `--profile minilake` in each command:
+These two variables apply only to that terminal, and the CLI uses them before a profile. In a new terminal
+without them, the CLI uses your `DEFAULT` profile again, which can be a real workspace.
+
+For a permanent setup, add this to `~/.databrickscfg`:
 
 ```ini
 [minilake]
 host  = http://localhost:8000
 token = dev
 ```
+
+Then add `--profile minilake` to each command:
+
+```bash
+databricks current-user me --profile minilake
+```
+
+### HTTP or HTTPS
+
+Use `http://` for MiniLake on your own computer. It is the default, and the CLI accepts it. A real Databricks
+workspace always uses `https://`.
+
+MiniLake can also serve HTTPS, with `MINILAKE_TLS=1`: see [Native HTTPS](configuration.md#native-https). The
+[VS Code extension](vscode.md) needs it, because it accepts only `https://`.
 
 The CLI is not a part of MiniLake. Databricks publishes it under its own license, which you accept when
 you install it. The tests of MiniLake use version 1.28.0.

@@ -201,8 +201,9 @@ See [Spark & Delta Lake](spark-and-delta.md#reading-by-name-with-unity-catalog).
 
 ## Native HTTPS
 
-The Databricks CLI expects an `https://` host. Rather than putting caddy or nginx in front,
-minilake can serve TLS itself:
+HTTPS is optional. The Databricks CLI accepts the default `http://` address, but some tools, such as the
+[VS Code extension](vscode.md), accept only `https://`. minilake can serve TLS itself, without caddy or
+nginx in front:
 
 ```bash
 docker run -p 127.0.0.1:8000:8000 -p 127.0.0.1:8443:8443 \
@@ -228,7 +229,7 @@ automatically as it nears expiry.
 Then point your profile at it:
 
 ```ini
-[DEFAULT]
+[minilake]
 host  = https://localhost:8443
 token = dev
 ```
