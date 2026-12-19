@@ -389,8 +389,12 @@ def test_dbfs_paths(python):
         from pyspark.dbutils import DBUtils
         print(spark.read.load("dbfs:/tmp/live").count(), DBUtils(spark).fs.ls("dbfs:/tmp/live/_delta_log")[0].name[:5])
         DBUtils(spark).fs.rm("dbfs:/tmp/live", True)
+        spark.range(1).coalesce(1).write.mode("overwrite").json("dbfs:/tmp/json")
+        file = next(f for f in DBUtils(spark).fs.ls("dbfs:/tmp/json") if f.name.endswith(".json"))
+        DBUtils(spark).fs.put(file.path, '{"id": 7}', True)
+        print(spark.read.json("dbfs:/tmp/json").first()[0])
     """)
-    assert out == "5 00000"
+    assert out.splitlines() == ["5 00000", "Wrote 9 bytes.", "7"]
 
 
 def test_ai_query_is_off_without_a_server(python):

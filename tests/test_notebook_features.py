@@ -75,6 +75,22 @@ def test_file_commands_use_the_same_files_as_the_apis(lake):
     assert (lake.data_dir / "volumes/c/s/v/in/a.txt").read_text() == "hello"
 
 
+def test_file_commands_hide_and_remove_the_checksums_of_spark(lake):
+    folder = lake.data_dir / "volumes/c/s/v"
+    folder.mkdir(parents=True)
+    for name in ("a", "b", "c"):
+        (folder / name).write_text("old")
+        (folder / f".{name}.crc").write_text("checksum")
+    out = lake.output(
+        "v = '/Volumes/c/s/v'\nprint([f.name for f in dbutils.fs.ls(v)])",
+        "dbutils.fs.cp(v, 'dbfs:/copy', True);",
+        "dbutils.fs.put(v + '/a', 'new', True);\ndbutils.fs.cp('dbfs:/copy/a', v + '/b');\ndbutils.fs.rm(v + '/c');",
+    )
+    assert out[0] == "['a', 'b', 'c']"
+    assert sorted(path.name for path in folder.iterdir()) == ["a", "b"]
+    assert sorted(path.name for path in (lake.data_dir / "dbfs/copy").iterdir()) == ["a", "b", "c"]
+
+
 def test_file_commands_stay_in_the_data_folder(lake):
     (lake.data_dir.parent / "outside.txt").write_text("not for you")
     result = lake.run("print(dbutils.fs.head('dbfs:/../../outside.txt'))")
@@ -105,6 +121,10 @@ def test_exit_gives_the_result_and_skips_the_rest(lake):
     result = lake.run("dbutils.notebook.exit('done')", "print('not here')")
     assert result.exit_code == 0 and "not here" not in result.logs
     assert result.notebook_output["result"] == "done"
+
+
+def test_value_of_the_last_line_is_shown_unless_it_ends_with_a_semicolon(lake):
+    assert lake.output("x = []\nx.append(1)\nx", "x.append(2);", "len(x);", "len(x)") == ["[1]", "2"]
 
 
 def test_error_names_the_line_of_the_notebook(lake):

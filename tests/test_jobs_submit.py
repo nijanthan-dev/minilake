@@ -200,7 +200,7 @@ def test_run_executor_exception_marks_run_failed_with_diagnostics(monkeypatch):
     release_sibling = asyncio.Event()
     sibling_finished = asyncio.Event()
 
-    async def fail_executor(task, argv, environments):
+    async def fail_executor(task, argv, environments, *_):
         if task.task_key == "unexpected":
             await sibling_started.wait()
             raise RuntimeError("executor exploded")

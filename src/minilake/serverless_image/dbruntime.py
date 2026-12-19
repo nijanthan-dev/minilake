@@ -400,7 +400,9 @@ class _Fs(_Utility):
         name = f"{prefix}:{posixpath.normpath('/' + rest.lstrip('/')).rstrip('/')}"
         if local.is_file():
             return [_file_info(local, name)]
-        return [_file_info(child, f"{name}/{child.name}") for child in sorted(local.iterdir())]
+        return [
+            _file_info(child, f"{name}/{child.name}") for child in sorted(local.iterdir()) if not _is_checksum(child)
+        ]
 
     def head(self, file: str, max_bytes: int = 65536, maxBytes: Optional[int] = None) -> str:
         """Returns up to the first 'max_bytes' bytes of a file as text in UTF-8."""
@@ -418,6 +420,7 @@ class _Fs(_Utility):
             raise ExecutionError("o.put", "org.apache.hadoop.fs.FileAlreadyExistsException", f"{file} already exists")
         local.parent.mkdir(parents=True, exist_ok=True)
         content = contents.encode()
+        _remove_checksum(local)
         local.write_bytes(content)
         print(f"Wrote {len(content)} bytes.")
         return True
@@ -448,11 +451,14 @@ class _Fs(_Utility):
             if local in (target, *target.parents):
                 raise ExecutionError(call, "java.io.IOException", f"Cannot copy {source} into itself")
             for child in sorted(local.rglob("*")):
+                if _is_checksum(child):
+                    continue
                 copy = target / child.relative_to(local)
                 if child.is_dir():
                     copy.mkdir(parents=True, exist_ok=True)
                 else:
                     copy.parent.mkdir(parents=True, exist_ok=True)
+                    _remove_checksum(copy)
                     shutil.copyfile(str(child), str(copy))
             target.mkdir(parents=True, exist_ok=True)
             return local
@@ -461,6 +467,7 @@ class _Fs(_Utility):
         if target == local:
             raise ExecutionError(call, "java.io.IOException", f"{source} and {destination} are the same file")
         target.parent.mkdir(parents=True, exist_ok=True)
+        _remove_checksum(target)
         shutil.copyfile(str(local), str(target))
         return local
 
@@ -506,7 +513,20 @@ def _delete(local: Path) -> None:
     if local.is_dir():
         shutil.rmtree(str(local))
     else:
+        _remove_checksum(local)
         local.unlink()
+
+
+# Spark writes `.<name>.crc` next to a local file. Databricks has no such files. An old one makes
+# Spark refuse the file, so it must go when the content changes.
+def _is_checksum(local: Path) -> bool:
+    return local.name.startswith(".") and local.name.endswith(".crc")
+
+
+def _remove_checksum(local: Path) -> None:
+    checksum = local.with_name(f".{local.name}.crc")
+    if checksum.exists():
+        checksum.unlink()
 
 
 class _Secrets(_Utility):
@@ -961,9 +981,9 @@ class Runtime:
         # `from __future__ import ...` in one cell counts for the cells after it.
         self._flags |= code.co_flags & _FUTURE_FLAGS
         exec(code, names)
-        if last is not None and not step.text.rstrip().endswith(";"):
+        if last is not None:
             value = eval(compile(ast.Expression(last.value), step.file, "eval", self._flags, True), names)
-            if value is not None:
+            if value is not None and not step.text.rstrip().endswith(";"):
                 print(repr(value))
 
     def _run_sql(self, step: Step, names: Dict[str, Any]) -> None:
