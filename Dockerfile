@@ -50,6 +50,23 @@ RUN for jar in /opt/ivy/jars/*.jar; do \
     done && \
     test -z "$(find /opt/ivy/jars -type f)"
 
+# A jar is a zip file, and compressed data does not compress again. Store the same classes
+# without zip compression, so that the compression of the image layer works on them: that
+# halves the download of this layer. On disk the jars take about 130 MB more.
+COPY <<'PY' /tmp/store_jars.py
+import os, pathlib, zipfile
+
+for jar in pathlib.Path("/opt/ivy/cache").rglob("*.jar"):
+    stored = f"{jar}.stored"
+    with zipfile.ZipFile(jar) as source, zipfile.ZipFile(stored, "w") as target:
+        for entry in source.infolist():
+            data = source.read(entry)
+            entry.compress_type = zipfile.ZIP_STORED
+            target.writestr(entry, data)
+    os.replace(stored, jar)
+PY
+RUN python3 /tmp/store_jars.py
+
 FROM python:3.14-slim AS no-jars
 RUN mkdir -p /opt/ivy
 
@@ -60,6 +77,9 @@ FROM ${SPARK_JARS} AS jars
 FROM python:3.14-slim AS dependencies
 COPY pyproject.toml /
 RUN sed -i 's/^version = .*/version = "0"/' /pyproject.toml
+
+FROM python:3.14-slim AS binutils
+RUN apt-get update && apt-get install -y --no-install-recommends binutils
 
 FROM python:3.14-slim
 
@@ -90,11 +110,17 @@ ENV MINILAKE_IVY_SEED=/opt/ivy-cache
 COPY --from=dependencies /pyproject.toml ./
 ARG EXTRAS
 #
-# uv does the work of pip in about a third of the time. It is mounted for this step only,
-# so it is not in the image.
+# uv does the work of pip in about a third of the time. `strip` removes the symbol tables of
+# the native libraries, about 55 MB that only a debugger reads. The attach_linux_* files of
+# debugpy are for several processors, and strip knows only one. Both tools are mounted for
+# this step only, so they are not in the image.
 RUN --mount=from=ghcr.io/astral-sh/uv:0.13.10,source=/uv,target=/usr/local/bin/uv \
+    --mount=from=binutils,source=/usr,target=/binutils \
     mkdir -p src/minilake && touch src/minilake/__init__.py README.md && \
-    uv pip install --system --no-cache --compile-bytecode --only-binary :all: -e ".[${EXTRAS}]"
+    uv pip install --system --no-cache --compile-bytecode --only-binary :all: -e ".[${EXTRAS}]" && \
+    LD_LIBRARY_PATH="$(echo /binutils/lib/*-linux-gnu)" \
+        find /usr/local/lib/python3.14/site-packages -type f \( -name '*.so' -o -name '*.so.*' \) \
+        ! -name 'attach_linux_*' -exec /binutils/bin/strip --strip-unneeded {} +
 
 # Pre-install DuckDB's `delta` extension. Without this the server downloads it from
 # extensions.duckdb.org on every first boot, into a $HOME path that is not a volume, so it
@@ -114,7 +140,9 @@ COPY LICENSE README.md pyproject.toml ./
 COPY src/ src/
 
 # Install the package itself again, now with its real version, which the server reports.
-RUN pip install --no-cache-dir --no-deps -e .
+# pip would also leave 7 MB of its own compiled files in this layer.
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.10,source=/uv,target=/usr/local/bin/uv \
+    uv pip install --system --no-cache --no-deps -e .
 
 # Create data directory
 RUN mkdir -p /data

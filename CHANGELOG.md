@@ -21,12 +21,16 @@ this file records what changed between releases.
   `UPDATE` and `DELETE`. The Docker image does not have this extra: it adds about 57 MB to the download.
   To get it, build with `--build-arg EXTRAS=mcp,notebook,delta-writer`.
 - **Smaller images, if you build your own.** `docker build --build-arg EXTRAS= --build-arg
-  SPARK_JARS=no-jars .` leaves out MCP, JupyterLab and the Spark jars: a 194 MB download, not 334 MB.
+  SPARK_JARS=no-jars .` leaves out MCP, JupyterLab and the Spark jars: a 170 MB download, not 293 MB.
   The default is still the full image.
 - `scripts/benchmark.py` compares the speed of two source trees on your own machine.
 
 ### Changed
 
+- **The image is about 30% smaller to download:** 194 MB, not 283 MB, on ARM, and 200 MB on Intel. No
+  package or feature is gone. The release compresses the layers better, the Spark jars are stored in a
+  form that compresses well, and the native libraries have no symbol tables. On disk the image takes
+  about 70 MB more, and the jars take about 130 MB more in a new data folder.
 - The SQL editor sends your query as you wrote it, with a row limit beside it. Results keep columns
   that have the same name, and a notice says when there are more rows. The download menu can also run
   the query again and save all rows.
