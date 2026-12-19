@@ -1,6 +1,7 @@
 """Serverless without Docker: which environment a task gets, and the rules of the API."""
 
 import asyncio
+import threading
 import uuid
 from pathlib import Path
 
@@ -179,9 +180,11 @@ def test_instance_api_refuses_wrong_requests(api):
 def test_set_up_gets_one_image_when_the_user_asks(monkeypatch):
     """Nothing downloads before that, and a failed download can be tried again."""
     here, asked, errors = set(), [], ["no network"]
+    go = threading.Event()  # the fake download waits, so that the test can see it work
 
     def ensure_image(version):
         asked.append(version)
+        assert go.wait(30)
         if errors:
             raise serverless.ServerlessError(errors.pop())
         here.add(version)
@@ -197,6 +200,7 @@ def test_set_up_gets_one_image_when_the_user_asks(monkeypatch):
         assert await states() == [("NOT_SET_UP", "")] * 3
         assert asked == []
         assert (await instances.set_up_environment("5")).state == "SETTING_UP"
+        go.set()
         await asyncio.gather(*instances._setups.values())
         assert await states() == [("NOT_SET_UP", ""), ("FAILED", "no network"), ("NOT_SET_UP", "")]
         await instances.set_up_environment("5")
