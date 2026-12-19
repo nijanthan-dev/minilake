@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import ValidationError
 
 from minilake import external_tables
@@ -24,12 +24,8 @@ from minilake.models.unity_catalog import (
     CreateTableRequest,
     CreateVolumeRequest,
     FunctionInfo,
-    ListCatalogsResponse,
     ListFunctionsResponse,
     ListMetastoresResponse,
-    ListSchemasResponse,
-    ListTablesResponse,
-    ListVolumesResponse,
     MetastoreAssignment,
     MetastoreInfo,
     SchemaInfo,
@@ -42,11 +38,17 @@ from minilake.models.unity_catalog import (
     UpdateVolumeRequest,
     VolumeInfo,
 )
+from minilake.services.paging import Page
 from minilake.uc_types import column_type_json, normalize_column_type, validate_identifier
 
 logger = logging.getLogger(__name__)
 
+Record = Dict[str, Any]
+
 router = APIRouter(prefix="/api/2.1/unity-catalog", tags=["unity_catalog"])
+# The SDK asks version 2.0 for temporary credentials. Spark asks 2.1.
+router_v2 = APIRouter(prefix="/api/2.0/unity-catalog", tags=["unity_catalog"])
+routers = [router, router_v2]
 
 # In-memory state for catalogs, schemas, tables and volumes.
 #
@@ -144,6 +146,52 @@ def _get_volumes_dir() -> Path:
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def _securable_id(kind: str, record: Dict[str, Any]) -> str:
+    """An ID that stays the same for an object, also for one that has no record of its own."""
+    return record.get(f"{kind}_id") or str(uuid.uuid5(uuid.NAMESPACE_URL, f"{kind}:{record['full_name']}"))
+
+
+def _volume_id(record: Dict[str, Any]) -> str:
+    return _securable_id("volume", record)
+
+
+def _shown(record: Dict[str, Any], **fields: Any) -> Dict[str, Any]:
+    """A record with the fields that each object of Unity Catalog has."""
+    owner = record.get("owner")
+    known = {"metastore_id": METASTORE_ID, "browse_only": False, "created_by": owner, "updated_by": owner}
+    return known | fields | {key: value for key, value in record.items() if value is not None}
+
+
+def _catalog_info(record: Dict[str, Any]) -> CatalogInfo:
+    kind = "FOREIGN_CATALOG" if record.get("connection_name") else "MANAGED_CATALOG"
+    if record.get("share_name"):
+        kind = "DELTASHARING_CATALOG"
+    fields = {"full_name": record["name"], "securable_type": "CATALOG", "catalog_type": kind}
+    fields |= {"isolation_mode": "OPEN", "enable_predictive_optimization": "INHERIT"}
+    return CatalogInfo(**_shown(record, **fields))
+
+
+def _schema_info(record: Dict[str, Any]) -> SchemaInfo:
+    fields = {"schema_id": _securable_id("schema", record), "enable_predictive_optimization": "INHERIT"}
+    catalog = _state["catalogs"].get(record["catalog_name"])
+    if catalog:
+        fields["catalog_type"] = _catalog_info(catalog).catalog_type
+    return SchemaInfo(**_shown(record, **fields))
+
+
+def _volume_info(record: Dict[str, Any]) -> VolumeInfo:
+    path = _get_volumes_dir() / record["catalog_name"] / record["schema_name"] / record["name"]
+    return VolumeInfo(**_shown(record, volume_id=_volume_id(record), storage_location=path.as_uri()))
+
+
+def _updated(record: Dict[str, Any], req: Any) -> None:
+    """Change the fields that the request has."""
+    from minilake.services import identity
+
+    record.update(req.model_dump(exclude_none=True, exclude={"new_name"}))
+    record.update(updated_at=_now_ms(), updated_by=identity.USER_NAME)
 
 
 def _split_three_part(full_name: str, kind: str) -> tuple[str, str, str]:
@@ -511,8 +559,7 @@ async def create_catalog(req: CreateCatalogRequest) -> CatalogInfo:
 
     now_ms = int(time.time() * 1000)
     catalog = {
-        "name": req.name,
-        "comment": req.comment,
+        **req.model_dump(exclude_none=True),
         "properties": req.properties or {},
         "owner": "minilake-user",
         "created_at": now_ms,
@@ -523,14 +570,13 @@ async def create_catalog(req: CreateCatalogRequest) -> CatalogInfo:
     # Real Databricks catalogs auto-create a "default" schema.
     await create_schema(CreateSchemaRequest(name="default", catalog_name=req.name))
 
-    return CatalogInfo(**{k: v for k, v in catalog.items() if v is not None})
+    return _catalog_info(catalog)
 
 
-@router.get("/catalogs", response_model=ListCatalogsResponse)
-async def list_catalogs() -> ListCatalogsResponse:
+@router.get("/catalogs", response_model=None)
+async def list_catalogs(page: Page = Depends()) -> Record:
     """List all catalogs."""
-    catalogs = [CatalogInfo(**c) for c in _state["catalogs"].values()]
-    return ListCatalogsResponse(catalogs=catalogs)
+    return page.of("catalogs", map(_catalog_info, _state["catalogs"].values()))
 
 
 @router.get("/catalogs/{name}", response_model=CatalogInfo)
@@ -539,7 +585,7 @@ async def get_catalog(name: str) -> CatalogInfo:
     name = _stored_name("catalogs", name)
     if name not in _state["catalogs"]:
         raise DatabricksError("NOT_FOUND", f"Catalog '{name}' not found")
-    return CatalogInfo(**_state["catalogs"][name])
+    return _catalog_info(_state["catalogs"][name])
 
 
 @router.patch("/catalogs/{name}", response_model=CatalogInfo)
@@ -550,17 +596,9 @@ async def update_catalog(name: str, req: UpdateCatalogRequest) -> CatalogInfo:
         raise DatabricksError("NOT_FOUND", f"Catalog '{name}' not found")
 
     _reject_rename("catalog", name, req.new_name)
-    now_ms = int(time.time() * 1000)
     catalog = _state["catalogs"][name]
-    if req.comment is not None:
-        catalog["comment"] = req.comment
-    if req.properties is not None:
-        catalog["properties"] = req.properties
-    if req.owner is not None:
-        catalog["owner"] = req.owner
-    catalog["updated_at"] = now_ms
-
-    return CatalogInfo(**catalog)
+    _updated(catalog, req)
+    return _catalog_info(catalog)
 
 
 @router.delete("/catalogs/{name}")
@@ -627,10 +665,10 @@ async def create_schema(req: CreateSchemaRequest) -> SchemaInfo:
 
     now_ms = int(time.time() * 1000)
     schema = {
-        "name": req.name,
+        **req.model_dump(exclude_none=True),
         "catalog_name": catalog_name,
         "full_name": full_name,
-        "comment": req.comment,
+        "schema_id": str(uuid.uuid4()),
         "properties": req.properties or {},
         "owner": "minilake-user",
         "created_at": now_ms,
@@ -638,17 +676,16 @@ async def create_schema(req: CreateSchemaRequest) -> SchemaInfo:
     }
     _state["schemas"][full_name] = schema
 
-    return SchemaInfo(**{k: v for k, v in schema.items() if v is not None})
+    return _schema_info(schema)
 
 
-@router.get("/schemas", response_model=ListSchemasResponse)
-async def list_schemas(
-    catalog_name: str = Query(..., alias="catalog_name"),
-) -> ListSchemasResponse:
+@router.get("/schemas", response_model=None)
+async def list_schemas(catalog_name: str = Query(...), page: Page = Depends()) -> Record:
     """List schemas in a catalog."""
     catalog_name = _stored_name("catalogs", catalog_name)
-    schemas = [SchemaInfo(**s) for s in _state["schemas"].values() if s["catalog_name"] == catalog_name]
-    return ListSchemasResponse(schemas=schemas)
+    return page.of(
+        "schemas", [_schema_info(s) for s in _state["schemas"].values() if s["catalog_name"] == catalog_name]
+    )
 
 
 @router.get("/schemas/{full_name}", response_model=SchemaInfo)
@@ -657,7 +694,7 @@ async def get_schema(full_name: str) -> SchemaInfo:
     full_name = _stored_name("schemas", full_name)
     if full_name not in _state["schemas"]:
         raise DatabricksError("NOT_FOUND", f"Schema '{full_name}' not found")
-    return SchemaInfo(**_state["schemas"][full_name])
+    return _schema_info(_state["schemas"][full_name])
 
 
 @router.patch("/schemas/{full_name}", response_model=SchemaInfo)
@@ -669,16 +706,8 @@ async def update_schema(full_name: str, req: UpdateSchemaRequest) -> SchemaInfo:
 
     schema = _state["schemas"][full_name]
     _reject_rename("schema", schema["name"], req.new_name)
-    now_ms = int(time.time() * 1000)
-    if req.comment is not None:
-        schema["comment"] = req.comment
-    if req.properties is not None:
-        schema["properties"] = req.properties
-    if req.owner is not None:
-        schema["owner"] = req.owner
-    schema["updated_at"] = now_ms
-
-    return SchemaInfo(**schema)
+    _updated(schema, req)
+    return _schema_info(schema)
 
 
 @router.delete("/schemas/{full_name}")
@@ -860,7 +889,7 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
     }
     _state["tables"][full_name] = table
 
-    return TableInfo(**table)
+    return TableInfo(**_shown(table))
 
 
 # Spark keeps the catalog and the schema that were current at CREATE VIEW in these properties.
@@ -982,19 +1011,22 @@ async def _table_info(record: dict) -> TableInfo:
     if external_tables.for_spark.get() and location and (path := external_tables.local_path(location)):
         record = {**record, "storage_location": path.as_uri()}
     if record.get("made_by_spark"):
-        return TableInfo(**record)  # the columns have the types of Spark
+        return TableInfo(**_shown(record))  # the columns have the types of Spark
     if external := _state["external_tables"].get(record["full_name"]):
         actual = await _external_columns(external)
     else:
         actual = await _duckdb_columns(record["catalog_name"], record["schema_name"], record["name"])
-    return TableInfo(**{**record, "columns": _describe_columns(record.get("columns") or [], actual)})
+    return TableInfo(**_shown({**record, "columns": _describe_columns(record.get("columns") or [], actual)}))
 
 
-@router.get("/tables", response_model=ListTablesResponse)
+@router.get("/tables", response_model=None)
 async def list_tables(
-    catalog_name: str = Query(..., alias="catalog_name"),
-    schema_name: str = Query(..., alias="schema_name"),
-) -> ListTablesResponse:
+    catalog_name: str = Query(...),
+    schema_name: str = Query(...),
+    omit_columns: bool = False,
+    omit_properties: bool = False,
+    page: Page = Depends(),
+) -> Record:
     """List tables in a schema."""
     catalog_name, schema_name = _stored_schema(catalog_name, schema_name)
     records = {
@@ -1018,8 +1050,11 @@ async def list_tables(
     except Exception as e:
         logger.warning(f"Failed to list tables from DuckDB: {e}")
 
-    tables = [await _table_info(record) for record in records.values()]
-    return ListTablesResponse(tables=tables)
+    answer = page.of("tables", records.values())
+    omitted = {"columns": omit_columns, "properties": omit_properties}
+    hidden = {field: None for field, omit in omitted.items() if omit}
+    answer["tables"] = [(await _table_info(record)).model_copy(update=hidden) for record in answer["tables"]]
+    return answer
 
 
 @router.get("/tables/{full_name}", response_model=TableInfo)
@@ -1049,14 +1084,7 @@ async def update_table(full_name: str, req: UpdateTableRequest) -> TableInfo:
 
     # The record of a table made with raw SQL is not in the registry yet.
     _state["tables"][record["full_name"]] = record
-    if req.comment is not None:
-        record["comment"] = req.comment
-    if req.properties is not None:
-        record["properties"] = req.properties
-    if req.owner is not None:
-        record["owner"] = req.owner
-    record["updated_at"] = _now_ms()
-
+    _updated(record, req)
     return await _table_info(record)
 
 
@@ -1130,6 +1158,7 @@ async def _credential_request_body(request: Request) -> dict:
     return body if isinstance(body, dict) else {}
 
 
+@router_v2.post("/temporary-table-credentials", response_model=TemporaryCredentials)
 @router.post("/temporary-table-credentials", response_model=TemporaryCredentials)
 async def generate_temporary_table_credentials(request: Request) -> TemporaryCredentials:
     """Vend access to a registered table."""
@@ -1142,6 +1171,16 @@ async def generate_temporary_table_credentials(request: Request) -> TemporaryCre
     return TemporaryCredentials()
 
 
+@router_v2.post("/temporary-volume-credentials", response_model=TemporaryCredentials)
+async def generate_temporary_volume_credentials(request: Request) -> TemporaryCredentials:
+    """Vend access to a registered volume."""
+    volume_id = (await _credential_request_body(request)).get("volume_id")
+    if volume_id and not any(_volume_id(v) == volume_id for v in _state["volumes"].values()):
+        raise DatabricksError("NOT_FOUND", f"Volume with id '{volume_id}' not found")
+    return TemporaryCredentials()
+
+
+@router_v2.post("/temporary-path-credentials", response_model=TemporaryCredentials)
 @router.post("/temporary-path-credentials", response_model=TemporaryCredentials)
 async def generate_temporary_path_credentials(request: Request) -> TemporaryCredentials:
     """Vend access to a path a table is about to be created at."""
@@ -1181,6 +1220,7 @@ async def create_volume(req: CreateVolumeRequest) -> VolumeInfo:
         "catalog_name": catalog_name,
         "schema_name": schema_name,
         "full_name": full_name,
+        "volume_id": str(uuid.uuid4()),
         "volume_type": req.volume_type,
         # A record. The files are always in the data folder of minilake.
         "storage_location": req.storage_location,
@@ -1192,18 +1232,15 @@ async def create_volume(req: CreateVolumeRequest) -> VolumeInfo:
     }
     _state["volumes"][full_name] = volume
 
-    return VolumeInfo(**volume)
+    return _volume_info(volume)
 
 
-@router.get("/volumes", response_model=ListVolumesResponse)
-async def list_volumes(
-    catalog_name: str = Query(..., alias="catalog_name"),
-    schema_name: str = Query(..., alias="schema_name"),
-) -> ListVolumesResponse:
+@router.get("/volumes", response_model=None)
+async def list_volumes(catalog_name: str = Query(...), schema_name: str = Query(...), page: Page = Depends()) -> Record:
     """List volumes in a schema."""
     catalog_name, schema_name = _stored_schema(catalog_name, schema_name)
     if catalog_name not in _state["catalogs"] or f"{catalog_name}.{schema_name}" not in _state["schemas"]:
-        return ListVolumesResponse(volumes=[])
+        return page.of("volumes", [])
 
     records = {
         full_name: record
@@ -1220,7 +1257,7 @@ async def list_volumes(
                 full_name = f"{catalog_name}.{schema_name}.{vol_path.name}"
                 records.setdefault(full_name, _adopt_unregistered_volume(full_name))
 
-    return ListVolumesResponse(volumes=[VolumeInfo(**r) for r in records.values()])
+    return page.of("volumes", map(_volume_info, records.values()))
 
 
 def _adopt_unregistered_volume(full_name: str) -> dict:
@@ -1256,7 +1293,7 @@ async def get_volume(full_name: str) -> VolumeInfo:
             raise DatabricksError("NOT_FOUND", f"Volume '{full_name}' not found")
         record = _adopt_unregistered_volume(full_name)
 
-    return VolumeInfo(**record)
+    return _volume_info(record)
 
 
 @router.patch("/volumes/{full_name}", response_model=VolumeInfo)
@@ -1271,16 +1308,29 @@ async def update_volume(full_name: str, req: UpdateVolumeRequest) -> VolumeInfo:
     if record is None:
         raise DatabricksError("NOT_FOUND", f"Volume '{full_name}' not found")
 
-    _reject_rename("volume", name, req.new_name)
-    if req.comment is not None:
-        record["comment"] = req.comment
-    if req.properties is not None:
-        record["properties"] = req.properties
-    if req.owner is not None:
-        record["owner"] = req.owner
-    record["updated_at"] = _now_ms()
+    if req.new_name and req.new_name != name:
+        record = _rename_volume(record, req.new_name)
+    _updated(record, req)
+    return _volume_info(record)
 
-    return VolumeInfo(**record)
+
+def _rename_volume(record: Dict[str, Any], new_name: str) -> Dict[str, Any]:
+    """Give a volume another name. Its files and its grants go with it."""
+    from minilake.services import grants
+
+    validate_identifier(new_name, "volume")
+    old_name = record["full_name"]
+    full_name = f"{record['catalog_name']}.{record['schema_name']}.{new_name}"
+    folder = _get_volumes_dir() / record["catalog_name"] / record["schema_name"]
+    same = new_name.lower() == record["name"].lower()
+    if not same and (_stored_name("volumes", full_name) in _state["volumes"] or (folder / new_name).exists()):
+        raise DatabricksError("ALREADY_EXISTS", f"Volume '{full_name}' already exists")
+    (folder / record["name"]).rename(folder / new_name)
+    del _state["volumes"][old_name]
+    _state["volumes"][full_name] = record
+    record.update(name=new_name, full_name=full_name)
+    grants.rename_grants("VOLUME", old_name, full_name)
+    return record
 
 
 @router.delete("/volumes/{full_name}")

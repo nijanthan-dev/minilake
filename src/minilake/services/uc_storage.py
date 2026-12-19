@@ -76,9 +76,7 @@ def _rename(store: str, record: Record, new_name: Optional[str], label: str, sec
     if new_name.lower() != record["name"].lower():
         _claim_name(store, new_name, label)
     del _state[store][record["name"].lower()]
-    old_key, new_key = (securable, record["name"]), (securable, new_name)
-    if old_key in grants._state["grants"]:
-        grants._state["grants"][new_key] = grants._state["grants"].pop(old_key)
+    grants.rename_grants(securable, record["name"], new_name)
     return record | {"name": new_name}
 
 

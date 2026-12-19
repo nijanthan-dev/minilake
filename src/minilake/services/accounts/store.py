@@ -41,10 +41,14 @@ WORKSPACES = Kind("workspaces", "workspace_id", "Workspace")
 METASTORES = Kind("metastores", "metastore_id", "Metastore")
 NETWORK_POLICIES = Kind("network_policies", "network_policy_id", "Network policy")
 DEFAULT_NETWORK_POLICY = "default-policy"
+# The account that the workspace says it is in. No client can choose this ID for an account.
+WORKSPACE_ACCOUNT = "00000000-0000-0000-0000-0000000000a1"
 
 
 def account(account_id: str) -> Account:
     """The state of one account. An account exists as soon as a client names it."""
+    if account_id == WORKSPACE_ACCOUNT:
+        return workspace_directory()
     accounts = _state["accounts"]
     if account_id not in accounts:
         accounts[account_id] = _opened(account_id, {})
@@ -97,13 +101,18 @@ def _built_in_workspace(account_id: str) -> Record:
     }
 
 
-def workspace_secrets() -> Account:
-    """The principals of the workspace and their secrets, in the form of an account.
+def workspace_directory() -> Account:
+    """The principals of the workspace, their secrets and their access, in the form of an account.
 
-    The workspace host has the routes for secrets too, without an account ID.
+    The workspace host has the routes for these too, without an account ID.
     """
-    stored = _state.setdefault("workspace", {}).setdefault("service_principal_secrets", {})
-    return {"scim": scim._state.copy(), "service_principal_secrets": stored}
+    stored = _state.setdefault("workspace", {})
+    return {
+        "scim": scim._state.copy(),
+        "service_principal_secrets": stored.setdefault("service_principal_secrets", {}),
+        "workspace_access": stored.setdefault("workspace_access", {}),
+        "workspaces": {str(WORKSPACE_ID): {"workspace_id": WORKSPACE_ID}},
+    }
 
 
 # ------------------------------------------------------------------------- IDs and times

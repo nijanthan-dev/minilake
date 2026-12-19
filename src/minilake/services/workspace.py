@@ -10,6 +10,7 @@ import base64
 import logging
 import shutil
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -31,11 +32,14 @@ from minilake.models.workspace import (
     ObjectType,
 )
 from minilake.services.identity import USER_NAME
+from minilake.services.paging import Page
 from minilake.services.volume_paths import path_errors
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/2.0", tags=["workspace"])
+router_v3 = APIRouter(prefix="/api/3.0/workspace", tags=["workspace"])
+routers = [router, router_v3]
 
 # Metadata not derivable from the filesystem alone (language, object_id, timestamps).
 _state: Dict[str, Any] = {
@@ -389,6 +393,33 @@ async def list_objects(path: str = Query(...)) -> ListWorkspaceResponse:
                 )
             )
     return ListWorkspaceResponse(objects=objects)
+
+
+def _rfc3339(millis: Optional[int]) -> Optional[str]:
+    return millis and datetime.fromtimestamp(millis / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+@router_v3.get("/list", response_model=None)
+async def list_objects_v3(parent: str = Query(...), page: Page = Depends()) -> Dict[str, Any]:
+    """List one page of a workspace directory. The paths start with /Workspace when `parent` does."""
+    if not _resolve(_normalize(parent)).is_dir() and _resolve(_normalize(parent)).exists():
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"'{parent}' is not a directory")
+    prefix = (
+        "/Workspace" if parent.startswith("/Workspace/") and not _normalize(parent).startswith("/Workspace") else ""
+    )
+    page.size = min(page.size or 100, 1000)
+    found = []
+    for entry in (await list_objects(parent)).objects:
+        shown = {
+            "path": prefix + entry.path,
+            "object_type": entry.object_type.value,
+            "object_id": entry.object_id,
+            "create_time": _rfc3339(entry.created_at),
+            "update_time": _rfc3339(entry.modified_at),
+            "directory_info": {"is_git_folder": False} if entry.object_type is ObjectType.DIRECTORY else None,
+        }
+        found.append({key: value for key, value in shown.items() if value is not None})
+    return page.of("objects", found)
 
 
 @router.post("/workspace/mkdirs")

@@ -38,7 +38,7 @@ from minilake.services.accounts.store import (
     not_found,
     now_iso,
     put_record,
-    workspace_secrets,
+    workspace_directory,
 )
 
 router = APIRouter()
@@ -203,7 +203,7 @@ _DEFAULT_LIFETIME = 730 * 24 * 3600
 def _scope(request: Request) -> Account:
     """The account that the path names, or the workspace for a path without an account ID."""
     account_id = request.path_params.get("account_id")
-    return account(account_id) if account_id else workspace_secrets()
+    return account(account_id) if account_id else workspace_directory()
 
 
 def _secrets_of(acct: Account, service_principal_id: str) -> List[Record]:

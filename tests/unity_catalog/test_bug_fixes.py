@@ -296,8 +296,7 @@ def test_rejected_grant_request_changes_nothing(api, prefix):
 
 @pytest.mark.crud
 def test_owner_is_stored_and_rename_is_rejected(api, names, prefix):
-    api("POST", f"{UC}/volumes", json={**names, "name": "v"})
-    for path in (f"catalogs/{names['catalog_name']}", f"schemas/{prefix}", f"volumes/{prefix}.v"):
+    for path in (f"catalogs/{names['catalog_name']}", f"schemas/{prefix}"):
         name = path.rpartition("/")[2].rpartition(".")[2]
         renamed = api("PATCH", f"{UC}/{path}", json={"new_name": "other", "owner": "eve"})
         assert (renamed.status_code, renamed.json()["error_code"]) == (501, "NOT_IMPLEMENTED")

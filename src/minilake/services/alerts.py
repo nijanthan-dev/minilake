@@ -134,6 +134,20 @@ _COMPARATORS = {
 }
 
 
+def is_triggered(op: str, observed: Any, threshold: Any) -> bool:
+    """Compare the value of the query with the threshold."""
+    if op == "IS_NULL":
+        return observed is None
+    if op == "IS_NOT_NULL":
+        return observed is not None
+    comparator = _COMPARATORS.get(op)
+    if comparator is None:
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Unsupported alert condition operator '{op}'")
+    if observed is None or threshold is None:
+        return False
+    return comparator(*_coerce_for_compare(observed, threshold))
+
+
 async def evaluate_alert(alert_id: str, warehouse_id: str) -> AlertEvaluation:
     """Run an alert's query for real and evaluate its condition over the first row.
 
@@ -190,20 +204,7 @@ async def evaluate_alert(alert_id: str, warehouse_id: str) -> AlertEvaluation:
 
     observed = first_row[column_name]
     threshold = _threshold_value(condition)
-
-    if op == "IS_NULL":
-        triggered = observed is None
-    elif op == "IS_NOT_NULL":
-        triggered = observed is not None
-    else:
-        comparator = _COMPARATORS.get(op)
-        if comparator is None:
-            raise DatabricksError("INVALID_PARAMETER_VALUE", f"Unsupported alert condition operator '{op}'")
-        if observed is None or threshold is None:
-            triggered = False
-        else:
-            left, right = _coerce_for_compare(observed, threshold)
-            triggered = comparator(left, right)
+    triggered = is_triggered(op, observed, threshold)
 
     state = STATE_TRIGGERED if triggered else STATE_OK
     return _record_state(

@@ -32,8 +32,10 @@ from fastapi import Query as QueryParam
 from pydantic import ValidationError
 
 from minilake.errors import DatabricksError
+from minilake.models.permissions import SetPermissionsRequest
 from minilake.services import alerts as alerts_service
 from minilake.services import identity
+from minilake.services import permissions as permissions_service
 from minilake.services import saved_queries as queries_service
 
 logger = logging.getLogger(__name__)
@@ -459,6 +461,65 @@ async def delete_visualization(visualization_id: str) -> dict:
         raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Visualization '{visualization_id}' not found")
     del _state["visualizations"][visualization_id]
     return {}
+
+
+# ------------------------------------------------------------------- permissions
+#
+# The same access lists as `/api/2.0/permissions`, which also has these four kinds of object.
+
+_PERMISSION_KINDS = {"alerts": "alerts", "dashboards": "dashboards", "data_sources": "warehouses", "queries": "queries"}
+
+
+def _permission_kind(object_type: str, object_id: str) -> str:
+    from minilake.services import sql_warehouses
+
+    if object_type == "alerts":
+        alerts_service.get_alert_or_404(object_id)
+    elif object_type == "queries":
+        queries_service._get_or_404(object_id)
+    elif object_type == "dashboards":
+        _dashboard_or_404(object_id)
+    elif object_type == "data_sources":
+        sql_warehouses._warehouse(object_id)
+    else:
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Unknown object type '{object_type}'")
+    return _PERMISSION_KINDS[object_type]
+
+
+def _permissions_to_legacy(object_type: str, object_id: str) -> Dict[str, Any]:
+    acl = permissions_service._get_acl(_PERMISSION_KINDS[object_type], object_id).access_control_list
+    entries = [
+        {"user_name": e.user_name, "group_name": e.group_name, "permission_level": p.permission_level}
+        for e in acl
+        for p in e.all_permissions
+    ]
+    return {"object_type": object_type, "object_id": f"{object_type}/{object_id}", "access_control_list": entries}
+
+
+@router.get("/permissions/{object_type}/{object_id}", response_model=None)
+async def get_permissions_legacy(object_type: str, object_id: str) -> Dict[str, Any]:
+    """Get the access list of an object."""
+    _permission_kind(object_type, object_id)
+    return _permissions_to_legacy(object_type, object_id)
+
+
+@router.post("/permissions/{object_type}/{object_id}", response_model=None)
+async def set_permissions_legacy(object_type: str, object_id: str, req: SetPermissionsRequest) -> Dict[str, Any]:
+    """Replace the access list of an object."""
+    await permissions_service.set_permissions(_permission_kind(object_type, object_id), object_id, req)
+    return _permissions_to_legacy(object_type, object_id)
+
+
+@router.post("/permissions/{object_type}/{object_id}/transfer")
+async def transfer_ownership_legacy(object_type: str, object_id: str, body: Dict[str, Any]) -> Dict[str, str]:
+    """Give an object to another user."""
+    _permission_kind(object_type, object_id)
+    stores = {"alerts": alerts_service._state["alerts"], "queries": queries_service._state["queries"]}
+    if not body.get("new_owner"):
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "new_owner is required")
+    if object_type in stores:
+        stores[object_type][object_id]["owner_user_name"] = body["new_owner"]
+    return {"message": "Success"}
 
 
 # ------------------------------------------------------------------ data sources

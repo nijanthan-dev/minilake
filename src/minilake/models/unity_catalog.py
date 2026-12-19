@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from minilake.errors import DatabricksError
 
@@ -117,20 +117,30 @@ class VolumeInfo(BaseModel):
 
 
 class CreateCatalogRequest(BaseModel):
-    """Request to create a catalog."""
+    """Request to create a catalog. The fields from `storage_root` on are records."""
 
     name: str
     comment: Optional[str] = None
     properties: Optional[Dict[str, str]] = None
+    storage_root: Optional[str] = None
+    options: Optional[Dict[str, str]] = None
+    connection_name: Optional[str] = None
+    provider_name: Optional[str] = None
+    share_name: Optional[str] = None
+    custom_max_retention_hours: Optional[int] = None
+    managed_encryption_settings: Optional[Dict[str, Any]] = None
 
 
 class CreateSchemaRequest(BaseModel):
-    """Request to create a schema."""
+    """Request to create a schema. The fields from `storage_root` on are records."""
 
     name: str
     catalog_name: str
     comment: Optional[str] = None
     properties: Optional[Dict[str, str]] = None
+    storage_root: Optional[str] = None
+    custom_max_retention_hours: Optional[int] = None
+    secret_storage: Optional[Dict[str, Any]] = None
 
 
 class UpdateSchemaRequest(BaseModel):
@@ -139,6 +149,9 @@ class UpdateSchemaRequest(BaseModel):
     comment: Optional[str] = None
     properties: Optional[Dict[str, str]] = None
     owner: Optional[str] = None
+    custom_max_retention_hours: Optional[int] = None
+    enable_predictive_optimization: Optional[str] = None
+    secret_storage: Optional[Dict[str, Any]] = None
     new_name: Optional[str] = None
 
 
@@ -148,6 +161,11 @@ class UpdateCatalogRequest(BaseModel):
     comment: Optional[str] = None
     properties: Optional[Dict[str, str]] = None
     owner: Optional[str] = None
+    options: Optional[Dict[str, str]] = None
+    isolation_mode: Optional[str] = None
+    custom_max_retention_hours: Optional[int] = None
+    enable_predictive_optimization: Optional[str] = None
+    managed_encryption_settings: Optional[Dict[str, Any]] = None
     new_name: Optional[str] = None
 
 
@@ -210,30 +228,6 @@ class TemporaryCredentials(BaseModel):
     azure_user_delegation_sas: Optional[Dict[str, str]] = None
     gcp_oauth_token: Optional[Dict[str, str]] = None
     expiration_time: Optional[int] = None
-
-
-class ListCatalogsResponse(BaseModel):
-    """Response to list catalogs."""
-
-    catalogs: List[CatalogInfo] = Field(default_factory=list)
-
-
-class ListSchemasResponse(BaseModel):
-    """Response to list schemas."""
-
-    schemas: List[SchemaInfo] = Field(default_factory=list)
-
-
-class ListTablesResponse(BaseModel):
-    """Response to list tables."""
-
-    tables: List[TableInfo] = Field(default_factory=list)
-
-
-class ListVolumesResponse(BaseModel):
-    """Response to list volumes."""
-
-    volumes: List[VolumeInfo] = Field(default_factory=list)
 
 
 class MetastoreAssignment(BaseModel):

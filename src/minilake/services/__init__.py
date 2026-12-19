@@ -1,7 +1,8 @@
 """Service modules for minilake API groups.
 
 Each service module exposes:
-- router: FastAPI APIRouter with the endpoints
+- router: FastAPI APIRouter with the endpoints. `routers` is a list of them, for a service whose
+  paths have more than one prefix.
 - _state: its data, a dict. A service without data leaves it out.
 - get_state() -> dict, restore_state(data: dict) -> None, reset() -> None: for the snapshot and
   for /_minilake/reset. A service defines one only when the standard function is not enough.
@@ -30,7 +31,9 @@ SERVICE_REGISTRY = {
     "sql_statements": "minilake.services.sql_statements",
     "sql_warehouses": "minilake.services.sql_warehouses",
     "saved_queries": "minilake.services.saved_queries",
+    "visualizations": "minilake.services.visualizations",
     "alerts": "minilake.services.alerts",
+    "alerts_v2": "minilake.services.alerts_v2",
     "preview_sql": "minilake.services.preview_sql",
     "unity_catalog": "minilake.services.unity_catalog",
     "grants": "minilake.services.grants",
@@ -42,6 +45,7 @@ SERVICE_REGISTRY = {
     "jobs": "minilake.services.jobs",
     "secrets": "minilake.services.secrets",
     "permissions": "minilake.services.permissions",
+    "workspace_identity": "minilake.services.workspace_identity",
     "workspace_admin": "minilake.services.workspace_admin",
     "serverless": "minilake.services.serverless",
     "ai": "minilake.services.ai",
@@ -70,7 +74,10 @@ def _add_state_functions(module: Any) -> None:
         getattr(module, "_state", {}).update(data)
 
     async def reset() -> None:
-        module._state = copy.deepcopy(fresh)
+        # The dict stays the same object, because other objects can hold it.
+        state = getattr(module, "_state", {})
+        state.clear()
+        state.update(copy.deepcopy(fresh))
 
     for function in (get_state, restore_state, reset):
         if not hasattr(module, function.__name__):
@@ -107,8 +114,9 @@ def get_enabled_routers() -> list[tuple[str, APIRouter]]:
     routers = []
     for service_name in SERVICE_REGISTRY.keys():
         module = get_service_module(service_name)
-        if module and hasattr(module, "router"):
-            routers.append((service_name, module.router))
+        if module:
+            found = getattr(module, "routers", None) or [module.router]
+            routers.extend((service_name, router) for router in found)
     return routers
 
 

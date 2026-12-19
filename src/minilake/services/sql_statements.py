@@ -1,6 +1,8 @@
 """SQL Statement Execution API endpoints."""
 
+import asyncio
 import base64
+import contextlib
 import csv
 import io
 import json
@@ -9,17 +11,16 @@ import math
 import re
 import time
 import uuid
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from minilake import delta_writer, external_tables
 from minilake.app import get_duckdb_pool
 from minilake.config import is_in_data_dir, settings
-from minilake.errors import DatabricksError
+from minilake.errors import DatabricksError, invalid_fields_error
 from minilake.external_tables import sql_string as _sql_string
 from minilake.models.sql import (
     ChunkInfo,
@@ -116,14 +117,16 @@ def _record_failure(
     started_ms: int,
     error_code: Optional[str],
     message: Optional[str],
+    state: StatementState = StatementState.FAILED,
 ) -> None:
-    """Record a statement that raised, so it shows up in query history as FAILED."""
+    """Record a statement without a result, so that query history shows it too."""
     _record_statement(
         {
             "id": statement_id,
             "sql": req.statement,
             "warehouse_id": req.warehouse_id,
-            "status": StatementState.FAILED.value,
+            "query_tags": req.query_tags,
+            "status": state.value,
             "result": None,
             "raw_columns": [],
             "raw_column_types": [],
@@ -135,7 +138,7 @@ def _record_failure(
             "error_message": message,
             "created_at": started_ms,
             "started_at": started_ms,
-            "ended_at": int(time.time() * 1000),
+            "ended_at": int(time.time() * 1000) if state is StatementState.FAILED else None,
         }
     )
 
@@ -1215,7 +1218,7 @@ async def _execute_delta_write(
     return [], []
 
 
-@asynccontextmanager
+@contextlib.asynccontextmanager
 async def _uc_session(catalog: Optional[str], schema_name: Optional[str]) -> AsyncIterator[Any]:
     """The shared Unity Catalog connection, locked, with the default namespace of one statement.
 
@@ -1384,6 +1387,58 @@ async def _translate_insert(sql: str, catalog: Optional[str], schema_name: Optio
         except ValueError as e:
             raise DatabricksError("INVALID_REQUEST", str(e))
     return statements[-1] if statements else sql
+
+
+_PARAMETER_TYPE_RE = re.compile(r"[A-Za-z_]+(\s*\(\s*\d+\s*(,\s*\d+\s*)?\))?")
+
+
+def _parameter_literal(parameter: Dict[str, Any]) -> str:
+    """The SQL of one parameter value: a literal, with a cast when the parameter has a type."""
+    value, type_name = parameter.get("value"), parameter.get("type") or "STRING"
+    if not _PARAMETER_TYPE_RE.fullmatch(type_name.strip()):
+        raise DatabricksError("INVALID_PARAMETER_VALUE", f"Parameter '{parameter['name']}' has type '{type_name}'")
+    if value is None:
+        return f"CAST(NULL AS {type_name})"
+    text = str(value)
+    if settings.sql_dialect == "databricks":
+        text = text.replace("\\", "\\\\").replace("'", "\\'")
+    else:
+        text = text.replace("'", "''")
+    return f"'{text}'" if type_name.upper() == "STRING" else f"CAST('{text}' AS {type_name})"
+
+
+def bind_parameters(sql: str, parameters: List[Dict[str, Any]]) -> str:
+    """Put values in place of the `:name` markers, as literals and never as SQL text.
+
+    `IDENTIFIER(:name)` becomes the quoted name. `column:field` and `value::type` are not markers.
+    """
+    if not parameters:
+        return sql
+    values = {p["name"]: p for p in parameters}
+    tokens = _sql_token_spans(sql)
+    parts, done = [], 0
+    for index, (token, start, _end, _kind) in enumerate(tokens[:-1]):
+        _name, name_start, name_end, kind = tokens[index + 1]
+        before = sql[start - 1] if start else " "
+        if token != ":" or kind != "word" or name_start != start + 1 or sql[name_start].isdigit():
+            continue
+        if before in ":)]'\"`" or _is_duckdb_identifier_char(before):
+            continue
+        name = sql[name_start:name_end]
+        if name not in values:
+            raise DatabricksError(
+                "INVALID_PARAMETER_VALUE", f"[UNBOUND_SQL_PARAMETER] The parameter '{name}' has no value"
+            )
+        around = [t[0] for t in (*tokens[max(0, index - 2) : index], *tokens[index + 2 : index + 3])]
+        if around == ["IDENTIFIER", "(", ")"]:
+            start, name_end = tokens[index - 2][1], tokens[index + 2][2]
+            names = str(values[name].get("value") or "").replace("`", "").split(".")
+            literal = ".".join(f"`{part}`" for part in names)
+        else:
+            literal = _parameter_literal(values[name])
+        parts += [sql[done:start], literal]
+        done = name_end
+    return "".join([*parts, sql[done:]])
 
 
 _CREATE_VIEW_RE = re.compile(r"\s*CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\b", re.IGNORECASE)
@@ -1647,15 +1702,22 @@ def _column_infos(columns: List[str], column_types: Optional[List[Optional[str]]
     ]
 
 
+def _chunks(rows: List[List[Any]], disposition: str) -> List[List[List[Any]]]:
+    """The rows of each chunk. An INLINE answer has every row, so it is one chunk."""
+    size = _CHUNK_SIZE if disposition == "EXTERNAL_LINKS" else len(rows)
+    return [rows[i : i + size] for i in range(0, len(rows), size or 1)] or [[]]
+
+
 def _build_manifest(
     columns: List[str],
     rows: List[List[Any]],
     fmt: str,
     column_types: Optional[List[Optional[str]]] = None,
     truncated: bool = False,
+    disposition: str = "INLINE",
 ) -> ResultManifest:
     """Describe a result set's schema and chunking, the way the real API does."""
-    chunks = [rows[i : i + _CHUNK_SIZE] for i in range(0, len(rows), _CHUNK_SIZE)] or [[]]
+    chunks = _chunks(rows, disposition)
     infos = _column_infos(columns, column_types)
     return ResultManifest(
         format=fmt,
@@ -1680,41 +1742,58 @@ def _build_result_data(
     arrow_chunks: Optional[List[str]] = None,
     truncated: bool = False,
 ) -> ResultData:
-    """Build the ResultData for a statement's first chunk, real INLINE data or
-    real self-hosted EXTERNAL_LINKS depending on `disposition`."""
+    """The first chunk of a statement: its rows, or with EXTERNAL_LINKS a link to them."""
+    chunks = _chunks(rows, disposition)
+    fields: Dict[str, Any] = {"data_array": rows}
     if disposition == "EXTERNAL_LINKS":
-        chunks = [rows[i : i + _CHUNK_SIZE] for i in range(0, len(rows), _CHUNK_SIZE)] or [[]]
-        num_chunks = len(chunks)
-        chunk_rows = chunks[0]
         if fmt == "ARROW_STREAM" and arrow_chunks:
             content = base64.b64decode(arrow_chunks[0])
         else:
-            content, _ = _serialize_chunk(columns, chunk_rows, fmt)
-        base = str(request.base_url).rstrip("/")
-        link = ExternalLink(
-            chunk_index=0,
-            row_offset=0,
-            row_count=len(chunk_rows),
-            byte_count=len(content),
-            external_link=f"{base}/api/2.0/sql/statements/{statement_id}/result/chunks/0/data",
-            next_chunk_index=1 if num_chunks > 1 else None,
-            next_chunk_internal_link=(
-                f"/api/2.0/sql/statements/{statement_id}/result/chunks/1" if num_chunks > 1 else None
-            ),
-        )
-        return ResultData(
-            columns=_column_infos(columns, column_types),
-            external_links=[link],
-            row_count=len(rows),
-            truncated=truncated,
-        )
-
+            content, _ = _serialize_chunk(columns, chunks[0], fmt)
+        fields = {"external_links": [_external_link(request, statement_id, chunks, 0, len(content))]}
     return ResultData(
         columns=_column_infos(columns, column_types),
-        data_array=rows,
+        chunk_index=0,
+        row_offset=0,
         row_count=len(rows),
         truncated=truncated,
+        **fields,
     )
+
+
+def _external_link(request: Request, statement_id: str, chunks: List[Any], index: int, size: int) -> ExternalLink:
+    """The link to one chunk, and the number of the next one."""
+    path = f"/api/2.0/sql/statements/{statement_id}/result/chunks"
+    following = index + 1 if index + 1 < len(chunks) else None
+    return ExternalLink(
+        chunk_index=index,
+        row_offset=index * _CHUNK_SIZE,
+        row_count=len(chunks[index]),
+        byte_count=size,
+        external_link=f"{str(request.base_url).rstrip('/')}{path}/{index}/data",
+        next_chunk_index=following,
+        next_chunk_internal_link=f"{path}/{following}" if following else None,
+    )
+
+
+def _within_bytes(rows: List[List[Any]], arrow_table: Optional[Any], limit: int) -> tuple[List[List[Any]], Any, bool]:
+    """Cut a result at `byte_limit`. The size of a row is the size of its JSON text."""
+    if arrow_table is not None:
+        size = arrow_table.nbytes
+        if size <= limit:
+            return rows, arrow_table, False
+        count = arrow_table.num_rows * limit // size
+        return rows[:count], arrow_table.slice(0, count), True
+    used = 0
+    for index, row in enumerate(_as_text_rows(rows)):
+        used += len(json.dumps(row).encode("utf-8"))
+        if used > limit:
+            return rows[:index], None, True
+    return rows, None, False
+
+
+# Statements that a client started with `wait_timeout: "0s"`. A task needs a reference until it ends.
+_running: Dict[str, "asyncio.Task[Any]"] = {}
 
 
 @router.post("/statements", response_model=ExecuteStatementResponse)
@@ -1739,28 +1818,51 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> R
         raise DatabricksError(
             "INVALID_REQUEST", f"Format '{fmt}' requires disposition=EXTERNAL_LINKS (INLINE only supports JSON_ARRAY)"
         )
+    wait = re.fullmatch(r"(\d+)s", req.wait_timeout or "10s")
+    if wait is None or not (wait[1] == "0" or 5 <= int(wait[1]) <= 50):
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "wait_timeout is 0s, or a value from 5s to 50s")
 
-    # Generate statement ID
     statement_id = str(uuid.uuid4())
+    if int(wait[1]) > 0:
+        return _reply(await _run_statement(statement_id, req, request, disposition, fmt))
 
+    # The client asks for the answer before the work. It reads the state of the statement later.
+    _record_failure(statement_id, req, disposition, fmt, int(time.time() * 1000), None, None, StatementState.PENDING)
+    _running[statement_id] = asyncio.create_task(_run_in_background(statement_id, req, request, disposition, fmt))
+    _running[statement_id].add_done_callback(lambda _task: _running.pop(statement_id, None))
+    return _reply(
+        ExecuteStatementResponse(statement_id=statement_id, status=StatementStatus(state=StatementState.PENDING))
+    )
+
+
+async def _run_in_background(statement_id: str, *args: Any) -> None:
+    with contextlib.suppress(DatabricksError):  # it is in the record of the statement
+        await _run_statement(statement_id, *args)
+
+
+async def _run_statement(
+    statement_id: str, req: ExecuteStatementRequest, request: Request, disposition: str, fmt: str
+) -> ExecuteStatementResponse:
+    """Run a statement to its end, and keep its result for the later requests."""
     now_ms = int(time.time() * 1000)
-
-    # Execute SQL synchronously (MVP approach: no background jobs)
     try:
         columns, column_types, rows, arrow_table, truncated = await _execute_sql_real_typed(
             req.warehouse_id,
-            req.statement,
+            bind_parameters(req.statement, [p.model_dump() for p in req.parameters or []]),
             req.catalog,
             req.schema_name,
             include_arrow=fmt == "ARROW_STREAM",
             row_limit=req.row_limit,
         )
+        if req.byte_limit is not None:
+            rows, arrow_table, cut = _within_bytes(rows, arrow_table, req.byte_limit)
+            truncated = truncated or cut
 
         arrow_chunks = _serialize_arrow_chunks(arrow_table) if arrow_table is not None else []
         result_data = _build_result_data(
             request, statement_id, columns, rows, disposition, fmt, column_types, arrow_chunks, truncated
         )
-        manifest = _build_manifest(columns, rows, fmt, column_types, truncated)
+        manifest = _build_manifest(columns, rows, fmt, column_types, truncated, disposition)
 
         # Store the raw rows/columns too (not just the first chunk's rendering)
         # so later /result/chunks/{n} and /result/chunks/{n}/data requests can
@@ -1770,6 +1872,7 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> R
                 "id": statement_id,
                 "sql": req.statement,
                 "warehouse_id": req.warehouse_id,
+                "query_tags": req.query_tags,
                 "status": StatementState.SUCCEEDED.value,
                 "result": result_data.model_dump(),
                 "manifest": manifest.model_dump(by_alias=True),
@@ -1789,7 +1892,7 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> R
 
         logger.info(f"Statement {statement_id} executed successfully")
 
-        answer = ExecuteStatementResponse(
+        return ExecuteStatementResponse(
             statement_id=statement_id,
             status=StatementStatus(state=StatementState.SUCCEEDED),
             manifest=manifest,
@@ -1798,7 +1901,6 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> R
             started_at=now_ms,
             ended_at=int(time.time() * 1000),
         )
-        return _reply(answer)
 
     # A failed statement is still a statement that ran: record it before re-raising,
     # or query history would only ever show the queries that worked, which is the
@@ -1813,13 +1915,26 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> R
         raise DatabricksError("INTERNAL_ERROR", message)
 
 
+def _statement_or_404(statement_id: str) -> Dict[str, Any]:
+    stmt = _state["statements"].get(statement_id)
+    if stmt is None:
+        raise DatabricksError("NOT_FOUND", f"Statement '{statement_id}' not found")
+    return stmt
+
+
+def _stored_chunk(statement_id: str, chunk_index: int) -> tuple[Dict[str, Any], List[Any]]:
+    """The record of a statement and the rows of all its chunks, one of which is `chunk_index`."""
+    stmt = _statement_or_404(statement_id)
+    chunks = _chunks(stmt.get("raw_rows", []), stmt.get("disposition", "INLINE"))
+    if not 0 <= chunk_index < len(chunks):
+        raise DatabricksError("NOT_FOUND", f"Chunk {chunk_index} not found for statement '{statement_id}'")
+    return stmt, chunks
+
+
 @router.get("/statements/{statement_id}", response_model=GetStatementResponse)
 async def get_statement(statement_id: str, request: Request) -> Response:
     """Get statement status and result."""
-    if statement_id not in _state["statements"]:
-        raise DatabricksError("NOT_FOUND", f"Statement '{statement_id}' not found")
-
-    stmt = _state["statements"][statement_id]
+    stmt = _statement_or_404(statement_id)
 
     # Reconstruct result data if present
     result = None
@@ -1827,6 +1942,8 @@ async def get_statement(statement_id: str, request: Request) -> Response:
         result_dict = stmt["result"]
         result = ResultData(
             columns=[ColumnInfo(**col) for col in result_dict.get("columns", [])],
+            chunk_index=0,
+            row_offset=0,
             data_array=result_dict.get("data_array"),
             external_links=(
                 [ExternalLink(**link) for link in result_dict["external_links"]]
@@ -1845,6 +1962,7 @@ async def get_statement(statement_id: str, request: Request) -> Response:
         stmt.get("format", "JSON_ARRAY"),
         stmt.get("raw_column_types"),
         stmt.get("truncated", False),
+        stmt.get("disposition", "INLINE"),
     )
 
     error = stmt.get("error_message")
@@ -1854,7 +1972,7 @@ async def get_statement(statement_id: str, request: Request) -> Response:
             state=StatementState(stmt.get("status", "SUCCEEDED")),
             error=ServiceError(error_code=stmt.get("error_code"), message=error) if error else None,
         ),
-        manifest=manifest,
+        manifest=manifest if result else None,
         result=_for_client(result, request),
         created_at=stmt.get("created_at"),
         started_at=stmt.get("started_at"),
@@ -1866,48 +1984,21 @@ async def get_statement(statement_id: str, request: Request) -> Response:
 @router.get("/statements/{statement_id}/result/chunks/{chunk_index}", response_model=ResultData)
 async def get_result_chunk(statement_id: str, chunk_index: int, request: Request) -> Response:
     """Get metadata (or, for INLINE, the actual data) for a specific result chunk."""
-    if statement_id not in _state["statements"]:
-        raise DatabricksError("NOT_FOUND", f"Statement '{statement_id}' not found")
+    stmt, chunks = _stored_chunk(statement_id, chunk_index)
+    columns, rows = stmt.get("raw_columns", []), chunks[chunk_index]
+    fields = {
+        "chunk_index": chunk_index,
+        "row_offset": chunk_index * _CHUNK_SIZE,
+        "row_count": len(rows),
+        "truncated": stmt.get("truncated", False),
+    }
+    if stmt.get("disposition") == "EXTERNAL_LINKS":
+        content, _ = _serialize_stored_chunk(stmt, columns, rows, stmt.get("format", "JSON_ARRAY"), chunk_index)
+        link = _external_link(request, statement_id, chunks, chunk_index, len(content))
+        return _reply(ResultData(external_links=[link], **fields))
 
-    stmt = _state["statements"][statement_id]
-    columns = stmt.get("raw_columns", [])
-    rows = stmt.get("raw_rows", [])
-    disposition = stmt.get("disposition", "INLINE")
-    fmt = stmt.get("format", "JSON_ARRAY")
-
-    chunks = [rows[i : i + _CHUNK_SIZE] for i in range(0, len(rows), _CHUNK_SIZE)] or [[]]
-    if chunk_index < 0 or chunk_index >= len(chunks):
-        raise DatabricksError("NOT_FOUND", f"Chunk {chunk_index} not found for statement '{statement_id}'")
-
-    chunk_rows = chunks[chunk_index]
-
-    if disposition == "EXTERNAL_LINKS":
-        content, _ = _serialize_stored_chunk(stmt, columns, chunk_rows, fmt, chunk_index)
-        base = str(request.base_url).rstrip("/")
-        link = ExternalLink(
-            chunk_index=chunk_index,
-            row_offset=chunk_index * _CHUNK_SIZE,
-            row_count=len(chunk_rows),
-            byte_count=len(content),
-            external_link=f"{base}/api/2.0/sql/statements/{statement_id}/result/chunks/{chunk_index}/data",
-            next_chunk_index=chunk_index + 1 if chunk_index + 1 < len(chunks) else None,
-            next_chunk_internal_link=(
-                f"/api/2.0/sql/statements/{statement_id}/result/chunks/{chunk_index + 1}"
-                if chunk_index + 1 < len(chunks)
-                else None
-            ),
-        )
-        return _reply(
-            ResultData(external_links=[link], row_count=len(chunk_rows), truncated=stmt.get("truncated", False))
-        )
-
-    result = ResultData(
-        columns=_column_infos(columns, stmt.get("raw_column_types")),
-        data_array=chunk_rows,
-        row_count=len(chunk_rows),
-        truncated=stmt.get("truncated", False),
-    )
-    return _reply(_for_client(result, request) or result)
+    infos = _column_infos(columns, stmt.get("raw_column_types"))
+    return _reply(_for_client(ResultData(columns=infos, data_array=rows, **fields), request))
 
 
 @router.get("/statements/{statement_id}/result/chunks/{chunk_index}/data")
@@ -1915,33 +2006,63 @@ async def get_result_chunk_data(statement_id: str, chunk_index: int) -> Response
     """Serve a chunk's real content: the destination an EXTERNAL_LINKS
     `external_link` URL points to (real Databricks points these at cloud
     storage; minilake points them at itself, same two-step client flow)."""
-    if statement_id not in _state["statements"]:
-        raise DatabricksError("NOT_FOUND", f"Statement '{statement_id}' not found")
-
-    stmt = _state["statements"][statement_id]
-    columns = stmt.get("raw_columns", [])
-    rows = stmt.get("raw_rows", [])
-    fmt = stmt.get("format", "JSON_ARRAY")
-
-    chunks = [rows[i : i + _CHUNK_SIZE] for i in range(0, len(rows), _CHUNK_SIZE)] or [[]]
-    if chunk_index < 0 or chunk_index >= len(chunks):
-        raise DatabricksError("NOT_FOUND", f"Chunk {chunk_index} not found for statement '{statement_id}'")
-
-    content, content_type = _serialize_stored_chunk(stmt, columns, chunks[chunk_index], fmt, chunk_index)
+    stmt, chunks = _stored_chunk(statement_id, chunk_index)
+    content, content_type = _serialize_stored_chunk(
+        stmt, stmt.get("raw_columns", []), chunks[chunk_index], stmt.get("format", "JSON_ARRAY"), chunk_index
+    )
     return Response(content=content, media_type=content_type)
 
 
 @router.post("/statements/{statement_id}/cancel")
 async def cancel_statement(statement_id: str) -> dict[str, str]:
-    """Cancel a statement (noop for synchronous execution)."""
-    if statement_id not in _state["statements"]:
-        raise DatabricksError("NOT_FOUND", f"Statement '{statement_id}' not found")
-
+    """Cancel a statement. One that has ended keeps its result."""
+    stmt = _statement_or_404(statement_id)
+    if task := _running.get(statement_id):
+        task.cancel()
     logger.info(f"Canceling statement {statement_id}")
-    stmt = _state["statements"][statement_id]
     stmt["status"] = StatementState.CANCELED.value
     stmt["ended_at"] = int(time.time() * 1000)
-    return {"message": f"Statement '{statement_id}' canceled"}
+    return {}
+
+
+# Version 2 of the API names the warehouse in the path. The rest is the same.
+_V2 = "/warehouses/{warehouse_id}/statements"
+
+
+@router.post(_V2, response_model=ExecuteStatementResponse)
+async def execute_statement_v2(warehouse_id: str, body: Dict[str, Any], request: Request) -> Response:
+    """Execute a SQL statement on the warehouse of the path."""
+    try:
+        req = ExecuteStatementRequest(**(body | {"warehouse_id": warehouse_id}))
+    except ValidationError as e:
+        raise invalid_fields_error(e) from e
+    return await execute_statement(req, request)
+
+
+def _on_warehouse(warehouse_id: str, statement_id: str) -> None:
+    if _statement_or_404(statement_id).get("warehouse_id") != warehouse_id:
+        raise DatabricksError("NOT_FOUND", f"Statement '{statement_id}' not found on warehouse '{warehouse_id}'")
+
+
+@router.get(_V2 + "/{statement_id}", response_model=GetStatementResponse)
+async def get_statement_v2(warehouse_id: str, statement_id: str, request: Request) -> Response:
+    """Get statement status and result."""
+    _on_warehouse(warehouse_id, statement_id)
+    return await get_statement(statement_id, request)
+
+
+@router.get(_V2 + "/{statement_id}/result/chunks/{chunk_index}", response_model=ResultData)
+async def get_result_chunk_v2(warehouse_id: str, statement_id: str, chunk_index: int, request: Request) -> Response:
+    """Get one chunk of the result."""
+    _on_warehouse(warehouse_id, statement_id)
+    return await get_result_chunk(statement_id, chunk_index, request)
+
+
+@router.post(_V2 + "/{statement_id}/cancel")
+async def cancel_statement_v2(warehouse_id: str, statement_id: str) -> dict[str, str]:
+    """Cancel a statement."""
+    _on_warehouse(warehouse_id, statement_id)
+    return await cancel_statement(statement_id)
 
 
 # ============================================================================
@@ -2000,13 +2121,12 @@ def _query_info(stmt: Dict[str, Any], include_metrics: bool) -> QueryInfo:
         query_start_time_ms=started,
         query_end_time_ms=ended,
         execution_end_time_ms=ended,
-        # Execution is synchronous, so a statement is terminal by the time it is
-        # recorded: there is no non-final state a client could poll for.
-        is_final=True,
+        is_final=ended is not None,
         user_name=identity.USER_NAME,
         executed_as_user_name=identity.USER_NAME,
         error_message=stmt.get("error_message"),
         metrics=metrics,
+        query_tags=stmt.get("query_tags"),
     )
 
 

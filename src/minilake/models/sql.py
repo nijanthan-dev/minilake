@@ -1,7 +1,7 @@
 """SQL Statement Execution and Warehouse models."""
 
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -75,13 +75,15 @@ class CreateWarehouseRequest(BaseModel):
         extra = "allow"
 
 
-class ListWarehousesResponse(BaseModel):
-    """Response to list warehouses."""
-
-    warehouses: List[GetWarehouseResponse] = Field(default_factory=list)
-
-
 # SQL Statement Execution models
+class StatementParameter(BaseModel):
+    """The value of a `:name` marker. Without a type it is a STRING, and without a value NULL."""
+
+    name: str
+    value: Optional[str] = None
+    type: Optional[str] = None
+
+
 class ExecuteStatementRequest(BaseModel):
     """Request to execute a SQL statement."""
 
@@ -99,6 +101,12 @@ class ExecuteStatementRequest(BaseModel):
     # Caps the result, not the work of the statement. The documentation of the real API does
     # not say what 0 means: here it returns the schema and no rows.
     row_limit: Optional[int] = Field(None, ge=0, le=2**63 - 1)
+    byte_limit: Optional[int] = Field(None, ge=0, le=2**63 - 1)
+    parameters: Optional[List[StatementParameter]] = None
+    query_tags: Optional[List[Dict[str, Any]]] = None
+    # "0s" answers before the statement runs. A statement never runs longer than another wait.
+    wait_timeout: Optional[str] = None
+    on_wait_timeout: Optional[Literal["CONTINUE", "CANCEL"]] = None
 
 
 class StatementState(str, Enum):
@@ -171,6 +179,8 @@ class ResultData(BaseModel):
     """
 
     columns: Optional[List[ColumnInfo]] = None
+    chunk_index: Optional[int] = None
+    row_offset: Optional[int] = None
     data_array: Optional[List[List[Any]]] = None
     external_links: Optional[List[ExternalLink]] = None
     row_count: Optional[int] = None
@@ -307,6 +317,7 @@ class QueryInfo(BaseModel):
     executed_as_user_name: Optional[str] = None
     error_message: Optional[str] = None
     metrics: Optional[QueryMetrics] = None
+    query_tags: Optional[List[Dict[str, Any]]] = None
 
     class Config:
         extra = "allow"

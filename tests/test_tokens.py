@@ -8,7 +8,7 @@ that actually removes the record.
 
 import pytest
 from databricks.sdk import WorkspaceClient
-from databricks.sdk.errors import DatabricksError
+from databricks.sdk.errors import DatabricksError, NotFound
 
 
 @pytest.mark.crud
@@ -51,9 +51,8 @@ def test_list_and_delete_token(workspace_client: WorkspaceClient):
 
 @pytest.mark.error
 def test_delete_unknown_token_is_404(workspace_client: WorkspaceClient):
-    with pytest.raises(DatabricksError) as exc:
+    with pytest.raises(NotFound, match="no-such-token"):
         workspace_client.tokens.delete(token_id="no-such-token")
-    assert "not found" in str(exc.value).lower()
 
 
 @pytest.mark.error

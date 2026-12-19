@@ -135,6 +135,12 @@ def delete_grants_for_parent(parent_name: str, parent_type: str) -> None:
             del _state["grants"][key]
 
 
+def rename_grants(securable_type: str, name: str, new_name: str) -> None:
+    """Keep the grants of an object that gets another name."""
+    if (key := (securable_type, name)) in _state["grants"]:
+        _state["grants"][(securable_type, new_name)] = _state["grants"].pop(key)
+
+
 @router.get("/permissions/{securable_type}/{full_name}", response_model=GetPermissionsResponse)
 async def get_permissions(
     securable_type: str,
