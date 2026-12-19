@@ -239,6 +239,19 @@ async def validate_storage_credential(body: Record = Body(...)) -> Record:
     }
 
 
+@router.post("/validate-credentials")
+async def validate_credential(body: Record = Body(...)) -> Record:
+    """The newer route, for both kinds of credential. It answers SKIP for the same reason."""
+    if name := body.get("credential_name"):
+        _credential(name)
+    elif name := body.get("external_location_name"):
+        _find("external_locations", name, "External location")
+    else:
+        _credential_type(body, {})
+    message = "minilake does not connect to a cloud account, so it did not check this"
+    return {"isDir": False, "results": [{"result": "SKIP", "message": message}]}
+
+
 # ----------------------------------------------------------------------- external locations
 
 

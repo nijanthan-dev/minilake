@@ -25,8 +25,6 @@ from minilake.models.unity_catalog import (
     CreateVolumeRequest,
     FunctionInfo,
     ListFunctionsResponse,
-    ListMetastoresResponse,
-    MetastoreAssignment,
     MetastoreInfo,
     SchemaInfo,
     TableInfo,
@@ -100,41 +98,6 @@ def _metastore_info() -> MetastoreInfo:
         created_by=identity.USER_NAME,
         updated_by=identity.USER_NAME,
     )
-
-
-@router.get("/current-metastore-assignment", response_model=MetastoreAssignment)
-async def current_metastore_assignment() -> MetastoreAssignment:
-    """Get the metastore assigned to this workspace.
-
-    Small, but load-bearing: several clients (and the CLI's `metastores current`) call
-    this during setup, and before it existed they hit the 501 catch-all and gave up
-    before touching a catalog that works perfectly well.
-    """
-    return MetastoreAssignment(
-        metastore_id=METASTORE_ID,
-        workspace_id=WORKSPACE_ID,
-        default_catalog_name=DEFAULT_CATALOG_NAME,
-    )
-
-
-@router.get("/metastore_summary", response_model=MetastoreInfo)
-async def metastore_summary() -> MetastoreInfo:
-    """Get a summary of the workspace's metastore."""
-    return _metastore_info()
-
-
-@router.get("/metastores", response_model=ListMetastoresResponse)
-async def list_metastores() -> ListMetastoresResponse:
-    """List metastores. There is exactly one here, always."""
-    return ListMetastoresResponse(metastores=[_metastore_info()])
-
-
-@router.get("/metastores/{metastore_id}", response_model=MetastoreInfo)
-async def get_metastore(metastore_id: str) -> MetastoreInfo:
-    """Get a metastore by ID."""
-    if metastore_id != METASTORE_ID:
-        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Metastore '{metastore_id}' not found")
-    return _metastore_info()
 
 
 def _get_volumes_dir() -> Path:
@@ -235,6 +198,15 @@ def _reject_rename(kind: str, name: str, new_name: Optional[str]) -> None:
         raise DatabricksError(
             "NOT_IMPLEMENTED", f"Cannot rename {kind} '{name}' to '{new_name}': rename is not implemented in minilake"
         )
+
+
+def _forget(full_name: str, securable_type: str) -> None:
+    """Remove what other services keep about an object that was deleted, and about the objects in it."""
+    from minilake.services import uc_governance, uc_models, uc_tables
+
+    _delete_grants(full_name, securable_type)
+    for service in (uc_governance, uc_models, uc_tables):
+        service.forget(full_name)
 
 
 def _delete_grants(full_name: str, securable_type: str) -> None:
@@ -400,7 +372,7 @@ def _is_in_duckdb(record: dict) -> bool:
 def _forget_table(full_name: str) -> None:
     _state["tables"].pop(full_name, None)
     _state["external_tables"].pop(full_name, None)
-    _delete_grants(full_name, "TABLE")
+    _forget(full_name, "TABLE")
 
 
 async def _table_record(full_name: str) -> Optional[dict]:
@@ -756,7 +728,7 @@ def _delete_catalog_children(name: str) -> None:
         for full_name in [k for k in _state[registry] if k.startswith(f"{name}.")]:
             del _state[registry][full_name]
 
-    _delete_grants(name, "CATALOG")
+    _forget(name, "CATALOG")
 
 
 def _delete_schema_children(full_name: str) -> None:
@@ -771,7 +743,7 @@ def _delete_schema_children(full_name: str) -> None:
         for table_name in [k for k in _state[registry] if k.startswith(prefix)]:
             del _state[registry][table_name]
 
-    _delete_grants(full_name, "SCHEMA")
+    _forget(full_name, "SCHEMA")
 
 
 # ============================================================================
@@ -1348,7 +1320,7 @@ async def delete_volume(full_name: str) -> dict[str, str]:
 
     if vol_path.exists():
         shutil.rmtree(vol_path)
-    _delete_grants(full_name, "VOLUME")
+    _forget(full_name, "VOLUME")
 
     return {"message": f"Volume '{full_name}' deleted"}
 
@@ -1474,15 +1446,6 @@ async def create_function(req: CreateFunctionRequest) -> FunctionInfo:
     return info
 
 
-@router.get("/models")
-async def list_registered_models() -> Dict[str, List[Any]]:
-    """Always empty: minilake has no registered models.
-
-    The Terraform provider asks for them before it deletes a schema with `force_destroy`.
-    """
-    return {"registered_models": []}
-
-
 @router.get("/functions", response_model=ListFunctionsResponse)
 async def list_functions(
     catalog_name: str = Query(...),
@@ -1532,7 +1495,7 @@ async def delete_function(full_name: str) -> dict:
     full_name = function["full_name"]
     await _drop_duckdb_macro(function)
     del _state["functions"][full_name]
-    _delete_grants(full_name, "FUNCTION")
+    _forget(full_name, "FUNCTION")
     logger.info(f"Deleted function: {full_name}")
     return {}
 

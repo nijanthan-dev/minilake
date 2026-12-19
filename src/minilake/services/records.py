@@ -7,6 +7,8 @@ that the server adds, and one name in one store.
 
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
+from fastapi import APIRouter, Body, Depends
+
 from minilake.services import identity
 from minilake.services.accounts.store import (
     Record,
@@ -103,7 +105,71 @@ def stamped_iso(record: Record, created: bool = False) -> Record:
     return record | ({"create_time": now} if created else {}) | {"update_time": now}
 
 
+def add_routes(
+    router: APIRouter,
+    path: str,
+    records: Records,
+    items_key: str,
+    fields: Iterable[str],
+    *,
+    item: str = "/{name:path}",
+    required: Iterable[str] = (),
+    defaults: Callable[[Record], Record] = lambda body: {},
+    check: Callable[[Record, Optional[Record]], Record] = lambda record, before: record,
+    view: Callable[[Record], Record] = lambda record: record,
+    stamp: Callable[..., Record] = stamped,
+    update: str = "PATCH",
+    renamed: Callable[[str, str], None] = lambda old, new: None,
+    removed: Callable[[Record], None] = lambda record: None,
+) -> None:
+    """Add create, list, get, update and delete for records that one name identifies.
+
+    `fields` are the ones that a client sets. `defaults` gives the fields that the server adds to
+    a new record. `check` gets a new or changed record, and the one before. It returns the record
+    to store, or raises an error.
+    """
+    fields, label = tuple(fields), records.label.lower()
+
+    async def create(body: Record = Body(...)) -> Record:
+        for field in (records.key, *required):
+            if body.get(field) in (None, ""):
+                raise invalid(f"{field} is required")
+        record = {**defaults(body), **picked(body, (records.key, *fields))}
+        return view(records.add(stamp(check(record, None), created=True)))
+
+    async def list_(page: Page = Depends()) -> Record:
+        return page.of(items_key, [view(record) for record in records.all()])
+
+    async def get(name: str) -> Record:
+        return view(records.get(name))
+
+    async def change(name: str, body: Record = Body(...), update_mask: Optional[str] = None) -> Record:
+        before = records.get(name)
+        body = {key: value for key, value in body.items() if key != records.key}
+        new_name = body.pop("new_name", None)
+        record = check(masked(before, body, update_mask, fields, whole_record=True), before)
+        if new_name and new_name != before[records.key]:
+            records.rename(name, new_name)
+            renamed(before[records.key], new_name)
+            record = record | {records.key: new_name}
+        return view(records.put(stamp(record)))
+
+    async def delete(name: str) -> Record:
+        removed(records.remove(name))
+        return {}
+
+    def add(method: str, where: str, run: Callable[..., Any], summary: str) -> None:
+        router.add_api_route(where, run, methods=[method], summary=summary, response_model=None)
+
+    add("POST", path, create, f"Create a {label}")
+    add("GET", path, list_, f"List each {label}")
+    add("GET", path + item, get, f"Get a {label}")
+    add(update, path + item, change, f"Update a {label}")
+    add("DELETE", path + item, delete, f"Delete a {label}")
+
+
 __all__ = [
+    "add_routes",
     "Page",
     "Record",
     "Records",

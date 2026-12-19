@@ -18,7 +18,7 @@ would look right while hiding the one behaviour it is for.
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi import Query as QueryParam
 
 from minilake.errors import DatabricksError
@@ -30,6 +30,7 @@ from minilake.models.grants import (
     PrivilegeAssignment,
     UpdatePermissionsRequest,
 )
+from minilake.services.paging import Page
 
 logger = logging.getLogger(__name__)
 
@@ -269,3 +270,21 @@ def restore_state(data: Dict[str, Any]) -> None:
         securable, _, name = flat.partition("\t")
         restored[(securable, name or None)] = assignments
     _state = {"grants": restored}
+
+
+@router.get("/privilege-assignments/{securable_type}/{full_name}")
+async def list_privilege_assignments(
+    securable_type: str, full_name: str, principal: Optional[str] = None, page: Page = Depends()
+) -> Dict[str, Any]:
+    """The newer route of `get_permissions`, in pages."""
+    found = await get_permissions(securable_type, full_name, principal)
+    return page.of("privilege_assignments", found.privilege_assignments or [])
+
+
+@router.get("/effective-privilege-assignments/{securable_type}/{full_name}")
+async def list_effective_privilege_assignments(
+    securable_type: str, full_name: str, principal: Optional[str] = None, page: Page = Depends()
+) -> Dict[str, Any]:
+    """The newer route of `get_effective_permissions`, in pages."""
+    found = await get_effective_permissions(securable_type, full_name, principal)
+    return page.of("privilege_assignments", found.privilege_assignments or [])
