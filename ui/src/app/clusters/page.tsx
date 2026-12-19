@@ -1,10 +1,11 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Play, Plus, RefreshCw, RotateCw, Square, Trash2 } from "lucide-react";
+import { Info, Loader2, Play, Plus, RefreshCw, RotateCw, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { ClusterDetailsDialog } from "@/components/clusters/cluster-details-dialog";
 import { WorkspaceShell } from "@/components/layout/workspace-shell";
 import {
   AlertDialog,
@@ -57,6 +58,7 @@ export default function ClustersPage() {
   const [name, setName] = useState("");
   const [sparkVersion, setSparkVersion] = useState("");
   const [pendingDelete, setPendingDelete] = useState<Cluster | null>(null);
+  const [shown, setShown] = useState<Cluster | null>(null);
 
   const clusters = useQuery({
     queryKey: ["clusters"],
@@ -125,8 +127,8 @@ export default function ClustersPage() {
 
       {/* Said plainly, because the state machine is convincing enough to mislead. */}
       <p className="shrink-0 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-        Clusters are a state machine only: they run no Spark. Jobs execute in their own
-        containers, and SQL runs on warehouses.
+        A cluster here is a record with a state: it has no Spark. Jobs run in their own containers, and
+        get the libraries of the cluster that they name. A command runs in a Python process of MiniLake.
       </p>
 
       <div className="min-h-0 flex-1 overflow-auto">
@@ -145,7 +147,7 @@ export default function ClustersPage() {
                 <TableHead className="w-[200px]">Cluster ID</TableHead>
                 <TableHead className="w-[130px]">State</TableHead>
                 <TableHead className="w-[190px]">Spark version</TableHead>
-                <TableHead className="w-[150px]" />
+                <TableHead className="w-[190px]" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -168,6 +170,14 @@ export default function ClustersPage() {
                       <TableCell className="text-xs">{cluster.spark_version}</TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setShown(cluster)}
+                            aria-label="Cluster details"
+                          >
+                            <Info className="size-3.5" />
+                          </Button>
                           {terminated ? (
                             <Button
                               variant="ghost"
@@ -215,6 +225,14 @@ export default function ClustersPage() {
           </Table>
         )}
       </div>
+
+      {shown ? (
+        <ClusterDetailsDialog
+          key={shown.cluster_id}
+          cluster={clusters.data?.find((item) => item.cluster_id === shown.cluster_id) ?? shown}
+          onClose={() => setShown(null)}
+        />
+      ) : null}
 
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent>

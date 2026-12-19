@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { Copy, Database, FileCode2, Plus, Table2, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -18,7 +19,8 @@ import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCatalogMutations } from "@/hooks/use-catalog-mutations";
-import type { Table as TableModel } from "@/lib/api/types";
+import { listTableTags } from "@/lib/api/catalog";
+import type { Table as TableModel, TableConstraint } from "@/lib/api/types";
 import { previewStatement } from "@/lib/sql-identifier";
 import { useEditorTabsStore } from "@/stores/editor-tabs";
 
@@ -119,6 +121,13 @@ function Property({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
+function constraintText({ primary_key_constraint: primary, foreign_key_constraint: foreign }: TableConstraint): string {
+  if (primary) return `PRIMARY KEY (${primary.child_columns.join(", ")})`;
+  if (!foreign) return "-";
+  const parent = `${foreign.parent_table} (${foreign.parent_columns.join(", ")})`;
+  return `FOREIGN KEY (${foreign.child_columns.join(", ")}) REFERENCES ${parent}`;
+}
+
 function TableDetails({
   table,
   onPreview,
@@ -131,6 +140,8 @@ function TableDetails({
   onDrop: () => void;
 }) {
   const fullName = `${table.catalog_name}.${table.schema_name}.${table.name}`;
+  const tags = useQuery({ queryKey: ["table-tags", fullName], queryFn: () => listTableTags(fullName) });
+  const constraints = (table.table_constraints ?? []).map(constraintText);
 
   async function copyName() {
     try {
@@ -174,6 +185,11 @@ function TableDetails({
         <Property label="Columns" value={table.columns?.length ?? "-"} />
         <Property label="Storage location" value={table.storage_location ?? "-"} />
         <Property label="Comment" value={table.comment ?? "-"} />
+        <Property label="Constraints" value={constraints.join(", ") || "-"} />
+        <Property
+          label="Tags"
+          value={(tags.data ?? []).map((tag) => [tag.tag_key, tag.tag_value].filter(Boolean).join("=")).join(", ") || "-"}
+        />
         <Property
           label="Created"
           value={table.created_at ? new Date(table.created_at).toLocaleString() : "-"}

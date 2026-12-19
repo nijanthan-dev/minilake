@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Info, Loader2, Pencil, Play, Plus, RefreshCw, ScrollText, Trash2 } from "lucide-react";
+import { Ban, Info, Loader2, Pencil, Play, Plus, RefreshCw, ScrollText, Trash2, Wrench } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -36,10 +36,12 @@ import {
   getRunOutput,
   listJobs,
   listRuns,
+  repairRun,
   replaceJobSettings,
   runJobNow,
 } from "@/lib/api/jobs";
 import type { Job, JobRun, JobSettings } from "@/lib/api/types";
+import { canRepair, taskType } from "@/lib/run-tasks";
 
 function runVariant(run: JobRun) {
   const result = run.state?.result_state;
@@ -102,6 +104,16 @@ export default function JobsPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["job-runs"] });
       toast.success("Cancellation requested");
+    },
+    onError,
+  });
+
+  const repair = useMutation({
+    mutationFn: repairRun,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["job-runs"] });
+      await queryClient.invalidateQueries({ queryKey: ["run-detail"] });
+      toast.success("The failed tasks run again");
     },
     onError,
   });
@@ -319,6 +331,12 @@ export default function JobsPage() {
                   {output.data.error}
                 </pre>
               ) : null}
+              {output.data?.notebook_output?.result ? (
+                <p className="rounded-md border p-3 text-sm">
+                  <span className="text-xs text-muted-foreground">Result of the notebook: </span>
+                  <span className="font-mono text-xs break-all">{output.data.notebook_output.result}</span>
+                </p>
+              ) : null}
               <pre className="max-h-[50vh] overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
                 {output.data?.logs || "No logs."}
               </pre>
@@ -331,7 +349,7 @@ export default function JobsPage() {
       </Dialog>
 
       <Dialog open={detailRunId !== null} onOpenChange={(open) => !open && setDetailRunId(null)}>
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent className="sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>Run details</DialogTitle>
             <DialogDescription>Run {detailRunId}</DialogDescription>
@@ -355,7 +373,28 @@ export default function JobsPage() {
               </dl>
 
               {detail.data?.state?.state_message ? (
-                <p className="rounded-md border bg-muted/40 p-3 text-xs">{detail.data.state.state_message}</p>
+                <div className="max-h-48 space-y-1 overflow-auto rounded-md border bg-muted/40 p-3 text-xs">
+                  <p>{detail.data.state.state_message}</p>
+                  {(detail.data.tasks ?? [])
+                    .filter((task) => task.state?.state_message)
+                    .map((task) => (
+                      <p key={task.task_key} className="whitespace-pre-wrap">
+                        <span className="font-mono">{task.task_key}</span>: {task.state?.state_message}
+                      </p>
+                    ))}
+                </div>
+              ) : null}
+
+              {detail.data && canRepair(detail.data) ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={repair.isPending}
+                  onClick={() => detail.data && repair.mutate(detail.data)}
+                >
+                  <Wrench className="size-3.5" />
+                  Repair: run the failed tasks again
+                </Button>
               ) : null}
 
               <div className="rounded-md border">
@@ -363,15 +402,17 @@ export default function JobsPage() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Task</TableHead>
+                      <TableHead className="w-[130px]">Type</TableHead>
                       <TableHead className="w-[130px]">Lifecycle</TableHead>
                       <TableHead className="w-[120px]">Result</TableHead>
                       <TableHead className="w-[110px]">Duration</TableHead>
+                      <TableHead className="w-[50px]" />
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {(detail.data?.tasks ?? []).length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={4} className="py-6 text-center text-xs text-muted-foreground">
+                        <TableCell colSpan={6} className="py-6 text-center text-xs text-muted-foreground">
                           No task breakdown.
                         </TableCell>
                       </TableRow>
@@ -379,10 +420,26 @@ export default function JobsPage() {
                       (detail.data?.tasks ?? []).map((task) => (
                         <TableRow key={task.task_key}>
                           <TableCell className="font-mono text-xs">{task.task_key}</TableCell>
+                          <TableCell className="text-xs">{taskType(task)}</TableCell>
                           <TableCell className="text-xs">{task.state?.life_cycle_state ?? "-"}</TableCell>
                           <TableCell className="text-xs">{task.state?.result_state ?? "-"}</TableCell>
                           <TableCell className="text-xs tabular-nums">
                             {formatDuration(task.start_time, task.end_time)}
+                          </TableCell>
+                          <TableCell>
+                            {task.run_id ? (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  setDetailRunId(null);
+                                  setOutputRunId(task.run_id ?? null);
+                                }}
+                                aria-label={`View output of ${task.task_key}`}
+                              >
+                                <ScrollText className="size-3.5" />
+                              </Button>
+                            ) : null}
                           </TableCell>
                         </TableRow>
                       ))

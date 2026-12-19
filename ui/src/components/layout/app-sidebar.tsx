@@ -1,17 +1,22 @@
 "use client";
 
 import {
+  Bell,
+  Boxes,
   Clock,
   Database,
   FileCode2,
   Files,
   FolderTree,
   KeyRound,
+  LayoutDashboard,
   NotebookPen,
   PlayCircle,
   Server,
   Settings,
+  ShieldCheck,
   Star,
+  Users,
   Warehouse,
   Zap,
 } from "lucide-react";
@@ -39,12 +44,15 @@ const NAV_GROUPS = [
       { href: "/saved-queries", label: "Saved queries", icon: Star },
       { href: "/query-history", label: "Recent queries", icon: Clock },
       { href: "/notebooks", label: "Notebooks", icon: NotebookPen },
+      { href: "/dashboards", label: "Dashboards", icon: LayoutDashboard },
+      { href: "/alerts", label: "Alerts", icon: Bell },
     ],
   },
   {
     label: "Data",
     items: [
       { href: "/catalog", label: "Data catalog", icon: Database },
+      { href: "/objects", label: "Catalog objects", icon: Boxes },
       { href: "/files", label: "Files", icon: Files },
       { href: "/workspace", label: "Workspace", icon: FolderTree },
     ],
@@ -60,7 +68,11 @@ const NAV_GROUPS = [
   },
   {
     label: "Admin",
-    items: [{ href: "/secrets", label: "Secrets", icon: KeyRound }],
+    items: [
+      { href: "/access", label: "Access", icon: Users },
+      { href: "/policies", label: "Policies and pools", icon: ShieldCheck },
+      { href: "/secrets", label: "Secrets", icon: KeyRound },
+    ],
   },
 ] as const;
 

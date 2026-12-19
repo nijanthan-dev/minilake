@@ -46,7 +46,7 @@ left, results below, saved queries and recent queries as their own views.
 
 **Data catalog** (`/ui/catalog`): searchable tree down to columns, listing each
 schema's volumes alongside its tables, with a table detail view (MANAGED vs
-EXTERNAL, data source format, storage location, full column list), *Preview
+EXTERNAL, data source format, storage location, constraints, tags, columns), *Preview
 table*, and *Generate table DDL*. A volume's contents are files: browse them on
 the Files page.
 
@@ -76,15 +76,38 @@ file's contents, create directories and delete objects. Uploads are deliberately
 absent: `workspace/import` only accepts Python source, and the Files page already
 covers arbitrary bytes.
 
-**Warehouses**, **Jobs**, **Clusters**, **Secrets**, **Files**, **Settings**:
-create/start/stop warehouses; create, edit, run and delete jobs, with per-task run
-detail and logs; drive the cluster state machine; manage secret scopes and keys;
-browse and upload files; and check server health, the signed-in identity, enabled
-services, and reset state.
+**Dashboards** (`/ui/dashboards`): the saved dashboards, also those from a bundle.
+The page runs the query of each dataset and shows a table, a chart and the SQL. It
+does not draw the layout and the widgets that Databricks draws. You can create,
+publish and trash a dashboard.
 
-Two things the UI states rather than hides: **clusters run no Spark** (they are a
-state machine, and jobs execute in their own containers), and **secret values are
-never readable**: the API has no read path for them, by design.
+**Alerts** (`/ui/alerts`): the alerts of both APIs. There is no scheduler, so an
+alert is evaluated when a job task runs it.
+
+**Catalog objects** (`/ui/objects`): registered models, external locations,
+credentials, connections, shares, recipients and tag policies. **Access**
+(`/ui/access`): users, groups, service principals and tokens. **Policies and pools**
+(`/ui/policies`): cluster and serverless policies, instance pools and init scripts.
+These pages are one generic browser: a list, the JSON of each object, a delete, and a
+create dialog. The dialog starts with an example of the request body.
+
+**Jobs** (`/ui/jobs`): create, edit, run and delete jobs. The run details show the
+type, state, message and output of each task. **Repair** runs the failed tasks of a
+finished run again.
+
+**Clusters** (`/ui/clusters`): create, start, restart and delete clusters. The details
+window runs a Python or SQL command, adds and removes libraries, and shows the events
+and all fields. A command runs in a Python process of MiniLake, without Spark.
+
+**Serverless** (`/ui/serverless`): the optional Spark Connect servers. See
+[serverless.md](serverless.md).
+
+**Warehouses**, **Secrets**, **Files**, **Settings**: create, start and stop
+warehouses; manage secret scopes and keys; browse and upload files; and check server
+health, the signed-in identity, enabled services, and reset state.
+
+The web UI never shows the value of a secret, because the API refuses that request
+from a web page. A program can read the value with `GET /api/2.0/secrets/get`.
 
 Light, dark and system themes are all supported, from the header or from Settings.
 
@@ -138,7 +161,7 @@ If neither exists, there is simply no `/ui` mount and the API works as before.
 Two things about the build are load-bearing:
 
 - **Monaco is bundled, not loaded from a CDN.** `@monaco-editor/react` defaults to
-  jsDelivr; `ui/scripts/copy-monaco.mjs` (wired to `prebuild`) copies it into
+  jsDelivr; `ui/scripts/copy-monaco.mjs` (`pnpm build` and `pnpm dev` run it) copies it into
   `public/monaco` instead, so the editor works in the offline image.
 - **`trailingSlash: true`** makes the export emit `out/<route>/index.html`, which
   is what Starlette's `StaticFiles(html=True)` serves for a directory request.

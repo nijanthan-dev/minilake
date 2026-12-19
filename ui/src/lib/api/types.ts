@@ -70,6 +70,22 @@ export interface Schema {
   comment?: string | null;
 }
 
+/** One of the two kinds is set. Nobody checks the rows, on Databricks too. */
+export interface TableConstraint {
+  primary_key_constraint?: { name: string; child_columns: string[] } | null;
+  foreign_key_constraint?: {
+    name: string;
+    child_columns: string[];
+    parent_table: string;
+    parent_columns: string[];
+  } | null;
+}
+
+export interface TagAssignment {
+  tag_key: string;
+  tag_value?: string | null;
+}
+
 export interface TableColumn {
   name: string;
   type_text?: string | null;
@@ -89,6 +105,7 @@ export interface Table {
   storage_location?: string | null;
   comment?: string | null;
   columns?: TableColumn[] | null;
+  table_constraints?: TableConstraint[] | null;
   created_at?: number | null;
   updated_at?: number | null;
 }
@@ -156,7 +173,7 @@ export interface DirectoryEntry {
   last_modified?: number | null;
 }
 
-/** The three task types minilake actually executes. Everything else runs SKIPPED. */
+/** The task types that the job editor has a form for. The server runs more of them. */
 export type TaskType = "notebook_task" | "spark_python_task" | "sql_task";
 
 /** The API has more fields than these. The job editor keeps the ones it does not know. */
@@ -211,8 +228,10 @@ export interface JobRun {
   end_time?: number | null;
 }
 
+/** The API has one `..._task` field for each type of task. `taskType` finds it. */
 export interface RunTask {
   task_key: string;
+  [field: string]: unknown;
   run_id?: number | null;
   state?: RunState | null;
   start_time?: number | null;
@@ -222,6 +241,7 @@ export interface RunTask {
 /** `runs/get`: the same run as `runs/list`, plus its per-task breakdown. */
 export interface JobRunDetail extends JobRun {
   tasks?: RunTask[] | null;
+  repair_history?: { id?: number | null }[] | null;
 }
 
 export interface ServerlessEnvironment {
@@ -252,6 +272,36 @@ export interface Cluster {
   creator_user_name?: string | null;
   start_time?: number | null;
   terminated_time?: number | null;
+}
+
+export interface ClusterEvent {
+  timestamp: number;
+  type: string;
+}
+
+/** A library has one field, and its name is the kind: `pypi`, `whl`, `jar`, ... */
+export type Library = Record<string, unknown>;
+
+export interface LibraryStatus {
+  library: Library;
+  status: string;
+}
+
+export interface CommandResults {
+  resultType: "text" | "table" | "error" | "image" | "images";
+  data?: unknown;
+  schema?: { name: string; type?: string }[] | null;
+  summary?: string | null;
+  cause?: string | null;
+}
+
+export interface Dashboard {
+  dashboard_id: string;
+  display_name?: string | null;
+  path?: string | null;
+  warehouse_id?: string | null;
+  serialized_dashboard?: string | null;
+  update_time?: string | null;
 }
 
 export interface SparkVersion {

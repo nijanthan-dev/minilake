@@ -1,5 +1,5 @@
 import { apiFetch } from "./client";
-import type { Catalog, NewColumn, Schema, Table, Volume } from "./types";
+import type { Catalog, NewColumn, Schema, Table, TagAssignment, Volume } from "./types";
 
 const UC = "/api/2.1/unity-catalog";
 
@@ -117,4 +117,10 @@ export function createVolume(
 
 export function deleteVolume(fullName: string): Promise<void> {
   return apiFetch<void>(objectUrl("volumes", fullName), { method: "DELETE" });
+}
+
+/** The tags of a table. */
+export async function listTableTags(fullName: string): Promise<TagAssignment[]> {
+  const path = `/api/2.1/unity-catalog/entity-tag-assignments/tables/${encodeURIComponent(fullName)}/tags`;
+  return (await apiFetch<{ tag_assignments?: TagAssignment[] }>(path)).tag_assignments ?? [];
 }

@@ -8,6 +8,7 @@ export interface RunOutput {
   logs_truncated?: boolean | null;
   error?: string | null;
   error_trace?: string | null;
+  notebook_output?: { result?: string | null; truncated?: boolean | null } | null;
 }
 
 export async function listJobs(): Promise<Job[]> {
@@ -28,6 +29,20 @@ export function runJobNow(jobId: number): Promise<{ run_id: number }> {
 
 export function cancelRun(runId: number): Promise<unknown> {
   return apiFetch(`${JOBS}/runs/cancel`, { method: "POST", body: { run_id: runId } });
+}
+
+/** Run the failed tasks of a finished run again, and the tasks that depend on them. */
+export function repairRun(run: JobRunDetail): Promise<unknown> {
+  return apiFetch(`${JOBS}/runs/repair`, {
+    method: "POST",
+    body: {
+      run_id: run.run_id,
+      rerun_all_failed_tasks: true,
+      rerun_dependent_tasks: true,
+      // The server refuses a second repair that does not name the first one.
+      latest_repair_id: run.repair_history?.at(-1)?.id ?? undefined,
+    },
+  });
 }
 
 export function getRunOutput(runId: number): Promise<RunOutput> {
