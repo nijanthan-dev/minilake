@@ -130,7 +130,7 @@ export default function ServerlessPage() {
           Environments
         </h2>
         <p className="mt-1 text-xs text-muted-foreground">
-          Serverless is optional. Set up only the versions that you use. Each one is a download of up to 1 GB.
+          Serverless is optional. Set up only the versions that you use. Each one is a download of about 0.5 GB.
         </p>
         {environments.isError ? (
           <p className="mt-2 text-xs text-destructive">{errorMessage(environments.error)}</p>

@@ -14,9 +14,9 @@ Every feature of 1.12.2 is still here.
 
 ### Changed
 
-- **The serverless images are a smaller download.** They have only the native libraries for their own processor, and
-  the jars compress much better. The images of versions 4, 5 and 6 share the engine, so the second and the third
-  version download less.
+- **The serverless images are half the download**: about 0.5 GB instead of 0.9 GB. They have only the native libraries
+  for their own processor, and the jars compress much better. They need about 0.5 GB more space on the disk. Versions 4,
+  5 and 6 share the engine, so the second and the third version download and store less.
 - MiniLake has less code: the unused parts of the web UI, three unused npm packages, and repeated code in the
   services are gone.
 - Large SQL results become text faster.
