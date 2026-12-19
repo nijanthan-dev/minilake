@@ -12,6 +12,7 @@ over a socket. Three reasons this beats calling the service functions directly:
 """
 
 import logging
+from functools import cached_property
 from typing import Any, Optional
 from urllib.parse import quote
 
@@ -51,6 +52,7 @@ class MinilakeClient:
     """
 
     def __init__(self, app: FastAPI, timeout: float = 600.0) -> None:
+        self._app = app
         # 600s: a spark_python_task run polled through run_python_script can legitimately
         # take minutes. The MCP client's own read timeout is the tighter bound.
         self._client = httpx.AsyncClient(
@@ -62,6 +64,19 @@ class MinilakeClient:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+    @cached_property
+    def operations(self) -> dict[tuple[str, str], dict[str, Any]]:
+        """What this MiniLake serves: the OpenAPI entry of each method and path.
+
+        FastAPI needs about a second to make it, so it is made for the first tool that asks.
+        """
+        return {
+            (method.upper(), path): operation
+            for path, operations in self._app.openapi()["paths"].items()
+            for method, operation in operations.items()
+            if path != "/api/{full_path}"  # It answers NOT_IMPLEMENTED to all other paths.
+        }
 
     async def request(
         self,

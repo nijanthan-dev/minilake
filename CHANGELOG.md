@@ -8,6 +8,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
+## [1.15.0] - 2026-12-20
+
+### Added
+
+- **An AI agent can use every call that MiniLake serves.** The new MCP tools `find_api`, `describe_api` and
+  `call_api` find a call by words, show its fields, and make it. The names are those of the Databricks SDK.
+- The MCP tool `read_docs` and the resource `minilake://docs/{page}` give the guides of MiniLake to an agent.
+- The MCP prompt `use_any_api` for work that has no tool of its own.
+
 ## [1.14.0] - 2026-12-20
 
 ### Added

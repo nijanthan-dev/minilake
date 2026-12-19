@@ -5,7 +5,7 @@ about a system that looks like Databricks but is not.
 
 ## Resources
 
-Four carry documentation; four are templates that read live state.
+Four carry documentation, and five are templates.
 
 ### `minilake://capabilities`
 
@@ -38,9 +38,10 @@ Live: the catalogs that currently exist.
 | `minilake://catalog/{catalog}` | The catalog's schemas and table names |
 | `minilake://table/{full_name}` | One table's columns and types |
 | `minilake://workspace/{path}` | A workspace file's contents |
+| `minilake://docs/{page}` | One guide of minilake, such as `serverless`. A `/` in the name is `%2F`: `mcp%2Ftools`. The `read_docs` tool lists the pages |
 | `minilake://run/{run_id}/output` | A job run's full, untruncated output |
 
-That last one is the escape hatch when `run_python_script` truncated something you need.
+The last one is the escape hatch when `run_python_script` truncated something you need.
 
 ## Prompts
 
@@ -52,6 +53,7 @@ Task scaffolds that load the relevant rules before the model starts.
 | `run_spark_job` | Writing and executing real PySpark without hitting the catalog-resolution trap |
 | `diagnose_error` | Deciding whether a failure is a scope limit, a dialect gap, or a genuine bug |
 | `seed_test_fixture` | Building a clean, seeded environment for a scenario |
+| `use_any_api` | Work that has no tool of its own: alerts, grants, dashboards, the account API |
 
 `diagnose_error` is worth knowing about: the default failure mode of an agent against an
 emulator is to work around a limitation forever. That prompt tells it to classify first and

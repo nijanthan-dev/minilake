@@ -141,6 +141,8 @@ RUN python -c "import duckdb, os; duckdb.connect(config={'extension_directory': 
 # `pip install minilake` resolve the UI the same way.
 COPY --from=frontend-builder /app/ui/out /opt/minilake/src/minilake/ui_static
 COPY LICENSE THIRD_PARTY.md README.md pyproject.toml ./
+# The MCP server gives these guides to an agent, through the link src/minilake/docs.
+COPY docs/ docs/
 COPY src/ src/
 
 # Install the package itself again, now with its real version, which the server reports.

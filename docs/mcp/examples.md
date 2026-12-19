@@ -195,7 +195,40 @@ Two limits worth knowing before choosing this over paths:
 For getting data in and out, by path is fewer moving parts. Use the catalog when code
 portability is the goal.
 
-## 5. Resetting between scenarios
+## 5. Work that has no tool of its own
+
+**Prompt**
+
+> In minilake, allow the group `analysts` to read the catalog `vendas`.
+
+**What the agent does**
+
+```jsonc
+find_api({ "query": "grants update" })
+// → {"calls":[{"call":"grants.update","method":"PATCH",
+//    "path":"/api/2.1/unity-catalog/permissions/{securable_type}/{full_name}","served":true}],"total":1}
+
+describe_api({ "call": "grants.update" })
+// → {"arguments":{"path":["securable_type","full_name"],
+//                 "body":{"changes":"[PermissionsChange]","omit_permissions_in_response":"bool"}},
+//    "types":{"PermissionsChange":{"add":"[Privilege]","principal":"str","remove":"[Privilege]", ...},
+//             "Privilege":["ACCESS","ALL_PRIVILEGES", ...]}, ...}
+
+call_api({ "call": "grants.update", "arguments": {
+  "securable_type": "catalog", "full_name": "vendas",
+  "changes": [{ "principal": "analysts", "add": ["USE_CATALOG", "SELECT"] }]
+}})
+// → {"result":{"privilege_assignments":[{"principal":"analysts","privileges":["SELECT","USE_CATALOG"]}]}}
+```
+
+The same three tools reach the account API:
+
+```jsonc
+call_api({ "call": "account.groups.create", "arguments": {
+  "account_id": "00000000-0000-0000-0000-000000000001", "displayName": "analysts" } })
+```
+
+## 6. Resetting between scenarios
 
 ```jsonc
 setup_fixture({ "catalog": "vendas", "reset": true })

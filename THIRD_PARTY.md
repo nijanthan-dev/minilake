@@ -15,6 +15,7 @@ source. "Databricks" is a trademark of Databricks, Inc. MiniLake is not a produc
 | Delta Lake 3.2.1, Unity Catalog 0.2.1, and the jars they need | Apache-2.0, and others that are in the jars | `/usr/share/common-licenses/Apache-2.0` |
 
 Databricks started Delta Lake, Unity Catalog, and databricks-sdk, and publishes them with the license Apache-2.0.
+`src/minilake/mcp/api_index.json` has the names and types of the calls in databricks-sdk, and no text from it.
 The module `databricks.connect` in the serverless images is from MiniLake, not from Databricks.
 
 ## Serverless images

@@ -210,7 +210,7 @@ fail in version 4 and work from version 5.
 takes some minutes and needs a network. To prepare a machine that will be offline, pull the image before:
 
 ```bash
-docker pull ghcr.io/nijanthan-dev/minilake:serverless-6-1.14.0
+docker pull ghcr.io/nijanthan-dev/minilake:serverless-6-1.15.0
 ```
 
 Usage data is off in the images for the libraries that send it by default, such as MLflow.

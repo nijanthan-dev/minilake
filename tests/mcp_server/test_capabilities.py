@@ -26,6 +26,10 @@ async def test_server_initializes_and_lists_tools(mcp_session):
         "reset_state",
         "describe_catalog_tree",
         "run_python_script",
+        "find_api",
+        "describe_api",
+        "call_api",
+        "read_docs",
     }
     assert expected <= names, f"missing tools: {expected - names}"
 
@@ -67,10 +71,10 @@ async def test_lists_resources_and_templates(mcp_session):
 
 @pytest.mark.crud
 async def test_lists_prompts(mcp_session):
-    """All four prompts are advertised."""
+    """All prompts are advertised."""
     result = await mcp_session.list_prompts()
     names = {p.name for p in result.prompts}
-    assert {"explore_data", "run_spark_job", "diagnose_error", "seed_test_fixture"} <= names
+    assert {"explore_data", "run_spark_job", "diagnose_error", "seed_test_fixture", "use_any_api"} <= names
 
 
 @pytest.mark.workflow

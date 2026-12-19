@@ -19,7 +19,6 @@ data/
 certs/
 .DS_Store
 Thumbs.db
-docs/
 examples/
 CONTRIBUTING.md
 # Frontend build artifacts. `COPY ui/ ./` in the frontend-builder stage would

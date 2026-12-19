@@ -223,6 +223,10 @@ Optional layer (`MINILAKE_MCP=1`, extra `minilake[mcp]`) exposing minilake to LL
 - **Tools call minilake over its own ASGI stack** (`httpx.ASGITransport`), never by
   importing service functions. That reuses the real error handlers, so tool errors match
   what an SDK client sees.
+- **A new route needs no new tool.** `tools/api.py` reaches every call by its SDK name. Add a tool
+  only where it saves an agent several calls. After an update of `databricks-sdk`, run
+  `uv run python scripts/mcp_api_index.py`.
+- **`src/minilake/docs` is a link to `docs/`**, so that the package and the image have the guides.
 - **Two mounting invariants** (both verified, both easy to break): the MCP app is mounted at
   `/` and must be registered **last**; and `mcp.session_manager.run()` must be entered from
   `app.py`'s lifespan, because a mounted sub-app's own lifespan never runs.

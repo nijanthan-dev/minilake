@@ -6,10 +6,13 @@ minilake speaks the [Model Context Protocol](https://modelcontextprotocol.io), s
 The point is not "an API wrapper for LLMs". A Databricks workspace is an awkward thing for
 an agent to drive: every useful action is four calls deep, half the SQL it writes is the
 wrong dialect, and the failures are silent. This server exists to close those gaps:
-**72 tools** including composites that collapse whole sequences, **8 resources** that carry
-the rules an agent needs before acting, and **4 prompts** that front-load them.
+**76 tools** including composites that collapse whole sequences, **9 resources** that carry
+the rules an agent needs before acting, and **5 prompts** that front-load them.
 
-- [Tool reference](tools.md): all 72, grouped
+Every call that minilake serves is reachable. The usual work has tools of its own, and three tools
+find, describe and make each of the other calls: see [any API call](tools.md#any-api-call).
+
+- [Tool reference](tools.md): all 76, grouped
 - [Resources & prompts](resources-and-prompts.md): the context layer
 - [Examples](examples.md): complete walkthroughs
 - [Troubleshooting](troubleshooting.md): what goes wrong and why
@@ -25,7 +28,7 @@ MINILAKE_MCP=1 minilake --port 8000
 With Docker the extra is already in the image:
 
 ```bash
-docker run -p 127.0.0.1:8000:8000 -e MINILAKE_MCP=1 ghcr.io/nijanthan-dev/minilake:1.14.0
+docker run -p 127.0.0.1:8000:8000 -e MINILAKE_MCP=1 ghcr.io/nijanthan-dev/minilake:1.15.0
 ```
 
 Confirm it is listening:

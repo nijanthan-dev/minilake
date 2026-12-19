@@ -1,6 +1,6 @@
 # Tool reference
 
-72 tools across twelve modules. Tools for a service disabled by `MINILAKE_SERVICES` are not
+76 tools across thirteen modules. Tools for a service disabled by `MINILAKE_SERVICES` are not
 registered at all.
 
 Start with the [composites](#composites): they are the reason this beats handing an agent
@@ -18,6 +18,23 @@ otherwise cost several turns and a lot of context.
 | `seed_table(full_name, columns, rows, recreate=False)` | create_catalog + create_schema + create_table + INSERT | The table ends up containing *exactly* `rows`: pre-existing contents are cleared, so re-seeding cannot double your data. `recreate=True` when the column list changed |
 | `describe_catalog_tree(catalog, include_columns=True)` | list_schemas + list_tables + describe_table, per table | One request instead of dozens. Surfaces `storage_location` for EXTERNAL tables, which is what PySpark needs |
 | `run_python_script(script, name, timeout_seconds, delta, packages)` | workspace/import + jobs/create + run-now + poll + get-output | Stages the script, runs it on real Spark in a sibling container, waits, returns stdout. `delta=True` adds the Delta jars |
+
+## Any API call
+
+Always available. A tool for each of the 750 calls would fill the context of an agent, so these tools find a call,
+describe it and make it. The names are those of the Databricks SDK for Python, such as `alerts_v2.create_alert`.
+Calls of the account API start with `account.`.
+
+| Tool | Purpose |
+|---|---|
+| `find_api(query, include_not_served=False, max_results=25)` | Find calls by words, such as "repair run". It shows only what minilake serves, also its own routes under `/_minilake` |
+| `describe_api(call, depth=2)` | The fields of the path, the query and the body, with their types. `*` marks a field that is necessary |
+| `call_api(call, arguments)` | Make the call. `arguments` has all values together. `call` can also be a method and a path: `GET /_minilake/services` |
+| `read_docs(page, search)` | List the guides of minilake, read one, or search them all |
+
+`call_api` changes data as the call itself does. It refuses to read the value of a secret, so that the value does not
+reach the model. It checks the names of the fields before it sends them, and an error has the correct names. An answer of
+more than 40,000 characters is cut.
 
 ## SQL
 

@@ -33,6 +33,23 @@ CAPABILITIES = """\
 - **Commands on a cluster** (`/api/1.2/commands`): a Python process without Spark, or SQL.
 - **Serverless compute**: optional real Spark 4 engines, see `list_serverless_environments`.
 
+## How to reach all of it
+Most of this has no tool of its own. `find_api("alert")` finds the calls, `describe_api` shows the
+fields of one, and `call_api` makes it. `read_docs()` lists the guides of minilake.
+
+| Work | Calls |
+|---|---|
+| Alerts, saved queries, query history | `alerts_v2.*`, `queries.*`, `query_history.list` |
+| Dashboards | `lakeview.*` |
+| Run a part of a job again, cancel runs, one-time runs | `jobs.repair_run`, `jobs.cancel_run`, `jobs.submit` |
+| Cluster policies, pools, libraries, commands | `cluster_policies.*`, `instance_pools.*`, `libraries.*`, `command_execution.*` |
+| Grants, tags, constraints, functions, models | `grants.*`, `entity_tag_assignments.*`, `table_constraints.*`, `functions.*`, `registered_models.*` |
+| Credentials, external locations, connections | `credentials.*`, `storage_credentials.*`, `external_locations.*`, `connections.*` |
+| Shares and recipients | `shares.*`, `recipients.*`, `providers.*` |
+| Users, groups, service principals, tokens | `users.*`, `groups.*`, `service_principals.*`, `tokens.*` |
+| Permissions and secret ACLs | `permissions.*`, `secrets.put_acl` |
+| Account: workspaces, networks, storage, identity | `account.workspaces.*`, `account.networks.*`, `account.storage.*`, `account.groups.*` |
+
 ## Emulated without real backing
 - **Clusters**: lifecycle state machine and libraries, no Spark compute. Use Jobs for real Spark.
 - **Permissions**: real CRUD, but allow-all and never enforced.

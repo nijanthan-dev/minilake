@@ -74,6 +74,22 @@ Classify it first, because the three cases need opposite responses:
 
 Anything else may be a genuine bug: say so plainly rather than working around it."""
 
+    @mcp.prompt(title="Use any part of the API")
+    def use_any_api(goal: str) -> str:
+        """Do work that has no tool of its own, such as alerts, grants or the account API."""
+        return f"""\
+Goal in minilake, a local emulator of Databricks: {goal}
+
+1. Use a tool with a name for this work if there is one.
+2. If not, call `find_api` with one or two words. An empty result means that minilake does not
+   emulate it: say so, and stop.
+3. Call `describe_api` for each call you need. Fields with `*` are necessary.
+4. Call `call_api`. After an error, read its text: it has the correct names.
+5. Read the object again to confirm the change, and report its id.
+
+`read_docs(search="...")` finds what differs from Databricks.
+"""
+
     @mcp.prompt(title="Set up a test fixture")
     def seed_test_fixture(scenario: str) -> str:
         """Build a clean, seeded environment for a scenario."""

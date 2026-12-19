@@ -33,6 +33,11 @@ Two things will trip you up if you assume real Databricks:
    but only with the Unity Catalog connector wired up explicitly, and only for EXTERNAL
    Delta tables. Read `minilake://pyspark-guide` before calling `run_python_script`.
 
+The tools cover the usual work. For all other work, and that is most of the API, use these three:
+`find_api` finds a call by words, `describe_api` shows its fields, and `call_api` makes it. The
+calls have the names of the Databricks SDK for Python, such as `jobs.repair_run`. `read_docs`
+gives the guides of minilake, with the differences from Databricks.
+
 Read `minilake://capabilities` to see which Databricks APIs are actually emulated; the
 rest return NOT_IMPLEMENTED and no amount of retrying will change that.
 """
@@ -56,6 +61,7 @@ _TOOL_MODULES: dict[str, str] = {
 
 _ALWAYS_ON_MODULES: tuple[str, ...] = (
     "minilake.mcp.tools.admin",
+    "minilake.mcp.tools.api",
     "minilake.mcp.tools.composite",
 )
 

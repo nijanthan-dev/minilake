@@ -28,7 +28,7 @@ that socket to start the containers for Spark jobs and serverless compute.
    podman run -d --name minilake --network minilake -p 127.0.0.1:8000:8000 \
      --security-opt label=disable \
      -v ${SOCKET#unix://}:/var/run/docker.sock -v minilake_data:/data \
-     ghcr.io/nijanthan-dev/minilake:1.14.0
+     ghcr.io/nijanthan-dev/minilake:1.15.0
    ```
 
 `--security-opt label=disable` lets the container use the socket on a system with SELinux, such as Fedora and the

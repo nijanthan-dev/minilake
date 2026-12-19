@@ -1161,12 +1161,18 @@ tokens of all users
   loopback-only allowlist when its `host` is localhost (the default), which would reject
   the Docker test stack's `minilake-test-server:8000` Host with `421` before any tool ran.
 
-**Surface:** 72 tools across serverless, SQL, warehouses, Unity Catalog, Jobs, Workspace, Files, DBFS,
+**Surface:** 76 tools across any API call, serverless, SQL, warehouses, Unity Catalog, Jobs, Workspace, Files, DBFS,
 secrets, clusters and admin, including 4 composites (`describe_catalog_tree`, `seed_table`,
-`setup_fixture`, `run_python_script`), 8 resources and 4 prompts.
+`setup_fixture`, `run_python_script`), 9 resources and 5 prompts.
 
 **Notable behaviours:**
 
+- ✅ `find_api`, `describe_api` and `call_api` reach every call that minilake serves, by its name in the SDK
+  (`jobs.repair_run`), so a new route needs no new tool. The names, paths and types come from
+  `mcp/api_index.json`, which `scripts/mcp_api_index.py` makes from the installed `databricks-sdk`. A test
+  fails when the file does not match the SDK.
+- ✅ `read_docs` and `minilake://docs/{page}` give the guides in `docs/`, which the package and the image contain.
+- 🚫 `call_api` does not read the value of a secret.
 - ✅ `run_python_script` executes real PySpark: stages the script, creates a one-off job with
   a `spark_python_task`, polls `runs/get` with backoff, returns real stdout/stderr. Fails
   fast with an actionable message under `MINILAKE_JOB_EXECUTOR=subprocess`, where the
