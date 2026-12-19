@@ -110,7 +110,8 @@ Jobs with an `environment_key` run in the same images.
 | Python, and the libraries of each version | The same, with a few newer versions in 5 | |
 | Job definition with `environment_key` and `dependencies` | The same | |
 | Engine | Open source Spark 4.3 and Delta Lake 4.5, in one container | Databricks engine with Photon, scales by itself |
-| `dbutils`, `%pip`, `%sql`, Auto Loader, `ai_query` | Not available | Available |
+| `dbutils` from the Databricks SDK | `fs`, and `secrets` without `get` | Complete |
+| `%pip`, `%sql`, Auto Loader, `ai_query` | Not available | Available |
 | `CACHE TABLE`, global temporary views, `processingTime` streams | Accepted | Refused |
 | Access | No password, only from your machine | Unity Catalog permissions |
 

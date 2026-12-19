@@ -114,7 +114,9 @@ table in Spark, or make it an EXTERNAL table.
   allows use only with Databricks.
 - In version 5, `protobuf`, `grpcio`, `grpcio-status`, `googleapis-common-protos` and `zstandard` are newer
   than on Databricks. The Spark client needs that.
-- `dbutils`, `%pip`, `%sql`, permanent views, `project_environment` and `base_environment` do not work.
+- `%pip`, `%sql`, permanent views, `project_environment` and `base_environment` do not work.
+- There is no ready `dbutils` name. `WorkspaceClient().dbutils` from the Databricks SDK works for `fs` and
+  for the lists of `secrets`, but not for `secrets.get`, `notebook` and `fs.mounts`.
 - There are no limits on memory or time as on real serverless, and no usage costs.
 - The local engine accepts some code that Databricks refuses: `CACHE TABLE`, global temporary views, and
   streams with a `processingTime` trigger. A local pass does not prove that such code works there.
