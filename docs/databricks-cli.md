@@ -28,11 +28,38 @@ databricks current-user me --profile minilake
 
 ### HTTP or HTTPS
 
-Use `http://` for MiniLake on your own computer. It is the default, and the CLI accepts it. A real Databricks
-workspace always uses `https://`.
+Port 8000 is HTTP and port 8443 is HTTPS. It is the same MiniLake with the same data, and both can be on at
+the same time.
 
-MiniLake can also serve HTTPS, with `MINILAKE_TLS=1`: see [Native HTTPS](configuration.md#native-https). The
-[VS Code extension](vscode.md) needs it, because it accepts only `https://`.
+| Address | Use it for | Setup |
+|---|---|---|
+| `http://localhost:8000` | The CLI, Terraform and the browser | None: this is the default |
+| `https://localhost:8443` | A tool that accepts only `https://` | Off until you start MiniLake with `MINILAKE_TLS=1` |
+
+Use port 8000 for the CLI. HTTPS gives no more features, and the traffic stays on your computer in both cases.
+To use HTTPS:
+
+1. Start MiniLake with both ports:
+
+   ```bash
+   docker run -d --name minilake -p 127.0.0.1:8000:8000 -p 127.0.0.1:8443:8443 \
+     -e MINILAKE_TLS=1 \
+     -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
+     ghcr.io/nijanthan-dev/minilake:1.12.3
+   ```
+
+2. Use this profile. MiniLake makes its own certificate, so `skip_verify` turns off the certificate check, only for
+   this profile:
+
+   ```ini
+   [minilake]
+   host        = https://localhost:8443
+   token       = dev
+   skip_verify = true
+   ```
+
+To keep the check on, trust the certificate: see [Native HTTPS](configuration.md#native-https). The
+[VS Code extension](vscode.md) needs port 443 instead of 8443.
 
 The CLI is not a part of MiniLake. Databricks publishes it under its own license, which you accept when
 you install it. The tests of MiniLake use version 1.28.0.
