@@ -5,6 +5,8 @@ HTTPS so the Databricks CLI can reach it without a TLS proxy.
 """
 
 import datetime
+import os
+import stat
 
 import pytest
 
@@ -70,3 +72,28 @@ def test_resolve_cert_regenerates_when_expired(tmp_path, monkeypatch):
     monkeypatch.setattr(tls, "_still_valid", lambda *a, **k: False)
     c2, _ = tls.resolve_cert(None, None, cert_dir, ["localhost"])
     assert _load(c2).serial_number != serial1
+
+
+def test_private_key_is_never_readable_by_others(tmp_path, monkeypatch):
+    """The mode is right when the bytes are written, with the most open umask and an old open file."""
+    key = tmp_path / "minilake.key"
+    key.write_text("old")
+    key.chmod(0o644)
+    modes = []
+    real_fdopen = os.fdopen
+
+    def recording_fdopen(fd, *args, **kwargs):
+        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return real_fdopen(fd, *args, **kwargs)
+
+    monkeypatch.setattr(tls.os, "fdopen", recording_fdopen)
+    old_umask = os.umask(0)
+    try:
+        tls.generate_self_signed(tmp_path / "minilake.crt", key, ["localhost"])
+    finally:
+        os.umask(old_umask)
+
+    assert modes[0] == 0o600, "mode before the first byte"
+    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    assert key.read_bytes().startswith(b"-----BEGIN RSA PRIVATE KEY-----")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["minilake.crt", "minilake.key"]

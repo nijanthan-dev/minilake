@@ -22,6 +22,7 @@ import sys
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Request, WebSocket
@@ -145,6 +146,12 @@ async def start() -> bool:
         # error unless told otherwise. Without this it exits during startup and the
         # only symptom is a 503 from the proxy.
         "--allow-root",
+        # JupyterLab contacts other servers by itself: pypi.org for an update check on page
+        # load and for the Extension Manager list, and jupyterlab.github.io for news. A local
+        # emulator makes no request that its user did not ask for. `%pip install` still works.
+        "--LabApp.check_for_updates_class=jupyterlab.NeverCheckForUpdate",
+        "--LabApp.news_url=None",
+        "--LabApp.extension_manager=readonly",
     ]
 
     env = {
@@ -262,6 +269,18 @@ async def notebook_status() -> JSONResponse:
     )
 
 
+def _is_cross_origin(websocket: WebSocket) -> bool:
+    """Whether a page from another website opened this WebSocket.
+
+    Browsers do not apply the same-origin policy to WebSockets, and the proxy opens its own
+    connection to Jupyter, so Jupyter cannot see the page's origin. Without this check, any
+    website could type into an open Jupyter terminal. Clients that are not browsers send no
+    Origin header.
+    """
+    origin = websocket.headers.get("origin")
+    return origin is not None and urlsplit(origin).netloc.lower() != websocket.headers.get("host", "").lower()
+
+
 @router.websocket("/{path:path}")
 async def proxy_websocket(websocket: WebSocket, path: str) -> None:
     """Relay a kernel WebSocket between the browser and Jupyter.
@@ -269,6 +288,9 @@ async def proxy_websocket(websocket: WebSocket, path: str) -> None:
     Kernel traffic is entirely WebSocket, so without this the Lab UI loads and then
     hangs at "Connecting to kernel".
     """
+    if _is_cross_origin(websocket):
+        await websocket.close(code=1008)
+        return
     if not is_running() or _base_url is None:
         await websocket.close(code=1011)
         return

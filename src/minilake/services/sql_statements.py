@@ -15,7 +15,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from fastapi import APIRouter, Query, Request, Response
 
 from minilake.app import get_duckdb_pool
-from minilake.config import settings
+from minilake.config import is_in_data_dir, settings
 from minilake.errors import DatabricksError
 from minilake.models.sql import (
     ChunkInfo,
@@ -866,11 +866,14 @@ def _ensure_delta_tree_writable(storage_location: str) -> None:
     `ensure_writable_dir`, which only covers directory creation time): this
     covers every later write too, since Delta commits create *new* files
     (`_delta_log/000...N.json`) each time.
+
+    A table outside data_dir belongs to the user, and the job container cannot see it, so its
+    permissions stay as they are.
     """
     import os
 
     root = Path(storage_location)
-    if not root.exists():
+    if not root.exists() or not is_in_data_dir(root):
         return
     for dirpath, dirnames, filenames in os.walk(root):
         try:
@@ -1301,7 +1304,9 @@ async def _execute_sql_real_typed(
             except Exception:
                 # No active transaction is the normal case for non-transactional errors.
                 pass
-            logger.error(f"SQL execution failed: {e}")
+            # DuckDB quotes the statement in its message, and a statement can hold a password
+            # (CREATE SECRET, a URL). The caller gets the full message; the log gets the type.
+            logger.error(f"SQL execution failed: {type(e).__name__}")
             raise DatabricksError(
                 error_code="INVALID_REQUEST",
                 message=f"SQL execution failed: {str(e)}",
@@ -1555,7 +1560,7 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> E
         _record_failure(statement_id, req, disposition, fmt, now_ms, e.error_code, e.message)
         raise
     except Exception as e:
-        logger.error(f"Failed to execute statement: {e}")
+        logger.error(f"Failed to execute statement {statement_id}: {type(e).__name__}")
         message = f"Failed to execute statement: {str(e)}"
         _record_failure(statement_id, req, disposition, fmt, now_ms, "INTERNAL_ERROR", message)
         raise DatabricksError(

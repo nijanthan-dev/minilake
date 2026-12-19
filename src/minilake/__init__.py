@@ -4,7 +4,7 @@ Usage as Python library:
     from minilake import create_app, run_server
 
     app = create_app()
-    run_server(app, host="0.0.0.0", port=8000, ssl=False)
+    run_server(app, host="127.0.0.1", port=8000)
 
 Usage as Docker:
     docker-compose up

@@ -101,6 +101,19 @@ def _render_banner() -> str:
     return "\n".join(lines) + "\n"
 
 
+# FastAPI can export traces, metrics and logs of each request, with exception messages, when the
+# environment has OpenTelemetry variables. Those are often set for other programs on the same
+# machine. The explicit values win over the environment, so MiniLake never exports anything.
+# Releases of FastAPI without this feature ignore the argument.
+_NO_TELEMETRY = {
+    "tracing": False,
+    "metrics": False,
+    "logs": False,
+    "operation_spans": False,
+    "auto_configure": False,
+}
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """FastAPI lifespan: startup and shutdown."""
@@ -258,6 +271,7 @@ def create_app() -> FastAPI:
         description="A local Databricks API emulator backed by DuckDB",
         version=__version__,
         lifespan=lifespan,
+        telemetry=_NO_TELEMETRY,
     )
 
     # Install exception handlers (DatabricksError -> {error_code, message})

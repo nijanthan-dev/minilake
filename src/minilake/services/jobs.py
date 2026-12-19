@@ -567,6 +567,7 @@ async def _execute_task(task: Task, argv: List[str]) -> RunTaskInfo:
             end_time=int(time.time() * 1000),
         )
 
+    logger.info(f"Running task '{task.task_key}' (run {task_run_id})")
     pypi_packages, pypi_index_urls = _pypi_libraries(task)
     run_task = docker_executor.run_notebook_task if task.notebook_task else docker_executor.run_python_task
     try:
@@ -669,8 +670,8 @@ async def _execute_run(run_id: int, argv: List[str]) -> None:
     except Exception as e:
         import traceback
 
-        diagnostic = traceback.format_exc()
-        message = f"Run execution failed: {type(e).__name__}: {e}"
+        diagnostic = docker_executor.redact_url_credentials(traceback.format_exc())
+        message = docker_executor.redact_url_credentials(f"Run execution failed: {type(e).__name__}: {e}")
         logger.error("Run %s failed unexpectedly: %s", run_id, diagnostic)
         run["end_time"] = int(time.time() * 1000)
         run["state"] = {

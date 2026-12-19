@@ -44,3 +44,22 @@ def test_readme_image_is_served_raw():
     repo_images = [i for i in images if "github.com/dmux/minilake" in i]
 
     assert not repo_images, f"Serve repository images from raw.githubusercontent.com: {repo_images}"
+
+
+# `-p 8000:8000` and `- "8000:8000"` publish a port on every network interface of the host.
+_OPEN_PORT = re.compile(r'(?:-p |--publish[ =]|^\s*#?\s*- ")(?!127\.0\.0\.1:)\d+:\d+', re.MULTILINE)
+
+
+@pytest.mark.skipif(not README.exists(), reason="running outside a source checkout")
+def test_published_ports_stay_on_this_machine():
+    """MiniLake has no authentication and runs notebook code, so no example may open a port."""
+    files = [
+        README,
+        *REPO_ROOT.glob("docker-compose*.yml"),
+        *REPO_ROOT.glob("docs/**/*.md"),
+        REPO_ROOT / "site/index.html",
+    ]
+    found = {f.name: _OPEN_PORT.findall(f.read_text(encoding="utf-8")) for f in files if f.exists()}
+
+    assert _OPEN_PORT.search('      - "8000:8000"') and _OPEN_PORT.search("docker run -p 8000:8000")
+    assert not {name: ports for name, ports in found.items() if ports}

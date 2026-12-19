@@ -12,6 +12,28 @@ this file records what changed between releases.
 
 ## [1.11.1] - 2026-12-19
 
+### Security
+
+- **Published ports stay on your machine.** The Compose files and every documented command bind to
+  `127.0.0.1`. Before, other machines on the network could reach the notebook and run code. If you
+  copied an older command, add the address: `-p 127.0.0.1:8000:8000`.
+- **A website cannot use the notebook.** The `/jupyter` WebSocket refuses pages from another origin.
+  Before, a website could type into an open JupyterLab terminal.
+- **Credentials stay out of the logs.** A job logs its image, run and task, not its command, so the
+  password in a package index URL and the job parameters are not there. Errors hide it too. A failed
+  SQL statement logs the type of the error; the caller still gets the full message.
+- **Permissions of your directories do not change.** An EXTERNAL Delta table outside the data
+  directory keeps its permissions when it is registered and when SQL writes to it.
+- The generated TLS key has owner-only permissions from its first byte.
+
+### Changed
+
+- **No outside requests from JupyterLab.** The update check, the news feed and the PyPI list of the
+  Extension Manager are off. `%pip install` still works. FastAPI's OpenTelemetry export is off, also
+  when the environment asks for it. The UI build does not send Next.js telemetry.
+- `pnpm audit` finds no known advisory in the UI packages: Next.js 16.4.6, and newer versions of
+  packages that only the build tools use. The Monaco editor still has its own copy of DOMPurify 3.4.8.
+
 ### Fixed
 
 - **The image contains the license.** `LICENSE` is now at `/opt/minilake/LICENSE`.

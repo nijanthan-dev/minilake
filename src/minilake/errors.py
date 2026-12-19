@@ -79,13 +79,13 @@ def install_exception_handlers(app: FastAPI) -> None:
         `error_code`: the SDK cannot classify it, so callers get an opaque failure
         instead of INVALID_PARAMETER_VALUE.
         """
-        # The body is logged at debug because a rejected request is usually a client
-        # sending a shape you did not expect, and the field name alone rarely says which.
-        logger.debug(f"Validation failed for {request.method} {request.url.path}: {exc.errors()} body={exc.body!r}")
+        message = _describe_validation_error(exc)
+        # Field names and reasons only: the body and the rejected values can hold secrets.
+        logger.debug(f"Validation failed for {request.method} {request.url.path}: {message}")
         return JSONResponse(
             status_code=400,
             content={
                 "error_code": "INVALID_PARAMETER_VALUE",
-                "message": _describe_validation_error(exc),
+                "message": message,
             },
         )

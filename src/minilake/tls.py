@@ -18,6 +18,8 @@ Two modes, both handled by `resolve_cert`:
 import datetime
 import ipaddress
 import logging
+import os
+import tempfile
 from pathlib import Path
 from typing import Iterable, List, Tuple
 
@@ -71,18 +73,31 @@ def generate_self_signed(cert_path: Path, key_path: Path, sans: Iterable[str], c
     )
 
     cert_path.parent.mkdir(parents=True, exist_ok=True)
-    key_path.write_bytes(
+    _write_private(
+        key_path,
         key.private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.TraditionalOpenSSL,
             serialization.NoEncryption(),
-        )
+        ),
     )
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    """Write `data` to `path` so that only the owner can read it, from the first byte.
+
+    mkstemp makes a new file with mode 0600. The rename then replaces an older file, whatever
+    its mode was.
+    """
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
-        key_path.chmod(0o600)
-    except OSError:
-        pass
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def _still_valid(cert_path: Path, min_days_left: int = 2) -> bool:

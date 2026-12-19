@@ -28,7 +28,7 @@ Website: <https://dmux.github.io/minilake/>
 ## Run it
 
 ```bash
-docker run -p 8000:8000 \
+docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_ACCOUNT_HOSTS=127.0.0.1 \
   -e MINILAKE_SQL_DIALECT=databricks \
   ghcr.io/nijanthan-dev/minilake:1.11.1
@@ -41,9 +41,8 @@ project, without the account API and without `MINILAKE_SQL_DIALECT`.
 Versions 1.10.0 and later of this fork are the original 1.9.3 plus the changes in the
 [changelog](https://github.com/nijanthan-dev/minilake/blob/main/CHANGELOG.md).
 
-The web SQL editor is at <http://localhost:8000/ui/>. Any token is accepted. The image
-downloads nothing at runtime, so it also works offline
-([details](https://github.com/nijanthan-dev/minilake/blob/main/docs/getting-started.md#offline-use)).
+The web SQL editor is at <http://localhost:8000/ui/>. Any token is accepted, so keep the
+`127.0.0.1` in `-p`: without it, other machines on your network can run code in the notebook.
 
 ## Use it
 
@@ -109,6 +108,24 @@ The same host works for account-level Terraform resources
 These are records. MiniLake builds nothing in a cloud and makes no network. It does check that a
 record names other records that exist, and that a record in use is not deleted.
 [Details and limits](https://github.com/nijanthan-dev/minilake/blob/main/FEATURES.md#17a-2-account-api-).
+
+## Telemetry
+
+**None.** MiniLake does not collect or send usage data, crash reports or traces. Logs stay on your
+machine. The update check and the news feed of the built-in JupyterLab are off.
+
+MiniLake can still make these connections, and none of them is telemetry:
+
+- **Automatic downloads:** the Spark image at startup, if MiniLake can reach Docker
+  (`MINILAKE_SPARK_PREWARM=0` stops it). Outside the image, also DuckDB's `delta` extension.
+- **Connections that you ask for:** the libraries of a job, a URL in your SQL, and anything that
+  your own notebook or job code contacts.
+
+How this was checked: a trace of the image's network calls during startup, the web UI, a SQL query,
+a notebook, an MCP call and a Python job without Spark showed no outside connection. Spark jobs and
+their downloads were not traced. The `pip` package is the original project, so this section does not
+cover it.
+[All connections and how to stop them](https://github.com/nijanthan-dev/minilake/blob/main/docs/configuration.md#privacy-and-outside-connections).
 
 ## Documentation
 

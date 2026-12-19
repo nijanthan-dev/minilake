@@ -69,3 +69,46 @@ def test_ensure_writable_dir_stops_at_data_dir(monkeypatch, tmp_path: Path):
 
     assert stat.S_IMODE(root.stat().st_mode) == 0o755
     print("✓ ensure_writable_dir does not walk above data_dir")
+
+
+@pytest.mark.crud
+def test_ensure_writable_dir_keeps_the_permissions_of_a_users_directory(monkeypatch, tmp_path: Path):
+    """A directory outside data_dir belongs to the user, also when a link or `..` leads to it."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setattr(settings, "data_dir", data_dir)
+    external = tmp_path / "mine" / "delta"
+    external.mkdir(parents=True)
+    external.chmod(0o750)
+    (data_dir / "link").symlink_to(external)
+
+    for path in (external, data_dir / "link", data_dir / ".." / "mine" / "delta"):
+        ensure_writable_dir(path)
+        assert stat.S_IMODE(external.stat().st_mode) == 0o750, f"{path} changed the mode"
+
+    missing = tmp_path / "mine" / "new"
+    ensure_writable_dir(missing)
+    assert missing.is_dir()
+    assert not stat.S_IMODE(missing.stat().st_mode) & 0o002, "a new external directory is not world-writable"
+
+
+@pytest.mark.crud
+@pytest.mark.parametrize("inside,dir_mode,file_mode", [(False, 0o750, 0o640), (True, 0o777, 0o666)])
+def test_delta_write_keeps_the_permissions_of_a_users_table(monkeypatch, tmp_path: Path, inside, dir_mode, file_mode):
+    """INSERT, UPDATE and DELETE open up a table for the job container only inside data_dir."""
+    from minilake.services.sql_statements import _ensure_delta_tree_writable
+
+    data_dir = tmp_path / "data"
+    monkeypatch.setattr(settings, "data_dir", data_dir)
+    table = (data_dir if inside else tmp_path / "mine") / "table"
+    log = table / "_delta_log"
+    log.mkdir(parents=True)
+    commit = log / "00000000000000000000.json"
+    commit.write_text("{}")
+    commit.chmod(0o640)
+    for path in (table, log):
+        path.chmod(0o750)
+
+    _ensure_delta_tree_writable(str(table))
+
+    assert [stat.S_IMODE(p.stat().st_mode) for p in (table, log, commit)] == [dir_mode, dir_mode, file_mode]

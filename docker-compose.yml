@@ -5,10 +5,12 @@ services:
       dockerfile: Dockerfile
     container_name: minilake
     ports:
-      - "8000:8000"  # HTTP
+      # 127.0.0.1 keeps every port on this machine. MiniLake has no authentication, and the
+      # notebook runs any code: do not remove the address on a network that you do not trust.
+      - "127.0.0.1:8000:8000"  # HTTP
       # HTTPS: uncomment together with MINILAKE_TLS below to serve TLS natively
       # (stop any proxy already holding :8443, e.g. caddy, first).
-      # - "8443:8443"
+      # - "127.0.0.1:8443:8443"
     environment:
       MINILAKE_DATA_DIR: /data
       MINILAKE_HOST: 0.0.0.0
@@ -58,14 +60,18 @@ services:
       minilake:
         condition: service_healthy
     ports:
-      - "8888:8888"
+      - "127.0.0.1:8888:8888"
     environment:
       # No token/password: this is a local-dev-only convenience, not for
       # exposing the notebook server beyond your own machine.
       JUPYTER_TOKEN: ""
     volumes:
       - minilake_data:/data
-    command: start-notebook.sh --NotebookApp.token='' --NotebookApp.password=''
+    # The LabApp options stop JupyterLab's own requests to pypi.org and jupyterlab.github.io.
+    command: >-
+      start-notebook.sh --NotebookApp.token='' --NotebookApp.password=''
+      --LabApp.check_for_updates_class=jupyterlab.NeverCheckForUpdate
+      --LabApp.news_url=None --LabApp.extension_manager=readonly
 
 volumes:
   minilake_data:

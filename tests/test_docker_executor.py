@@ -10,6 +10,7 @@ import asyncio
 import logging
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from docker.errors import APIError, DockerException
@@ -473,3 +474,119 @@ def test_run_python_task_rejects_an_invalid_library_before_running_anything(monk
 
     with pytest.raises(docker_executor.InvalidLibraryError):
         asyncio.run(docker_executor.run_python_task(str(script), pypi_packages=["--pre"]))
+
+
+# Synthetic: a private package index with credentials in its URL.
+_SECRET = "synthetic-Pa55"
+_SECRET_INDEX = f"https://robot:{_SECRET}@pypi.example.com/simple"
+
+
+@pytest.mark.crud
+def test_docker_job_log_has_the_image_but_not_the_command(monkeypatch, caplog, tmp_path: Path):
+    """The command holds the index URL and the job parameters. Neither belongs in a log."""
+    monkeypatch.delenv("MINILAKE_JOB_EXECUTOR", raising=False)
+    monkeypatch.setenv("MINILAKE_DOCKER_VOLUME", "vol")
+    monkeypatch.setenv("MINILAKE_JOB_API_URL", "http://minilake:8000")
+    monkeypatch.setattr(docker_executor.settings, "data_dir", tmp_path)
+    commands = []
+
+    def fake_run(image, command, *_):
+        commands.append(command)
+        return docker_executor.ExecutionResult(exit_code=0, logs="")
+
+    monkeypatch.setattr(docker_executor, "_run_container_sync", fake_run)
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(
+            docker_executor.run_python_task(
+                str(tmp_path / "t.py"),
+                args=["--token", "synthetic-parameter"],
+                image="spark:test",
+                pypi_packages=["some-lib"],
+                pypi_index_urls=[_SECRET_INDEX],
+            )
+        )
+
+    assert _SECRET in str(commands), "pip must still get the credentials"
+    assert "image=spark:test" in caplog.text
+    assert _SECRET not in caplog.text
+    assert "synthetic-parameter" not in caplog.text
+
+
+@pytest.mark.crud
+def test_docker_error_does_not_show_index_credentials(monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise DockerException(f"cannot start: pip install --index-url {_SECRET_INDEX} some-lib")
+
+    monkeypatch.setattr(docker_executor, "_get_client", lambda: SimpleNamespace(containers=SimpleNamespace(run=fail)))
+    monkeypatch.setattr(docker_executor, "_resolve_network", lambda: None)
+    with caplog.at_level(logging.DEBUG):
+        result = docker_executor._run_container_sync("image", ["sh"], {}, 1)
+
+    assert "pypi.example.com" in result.error, "the host stays, so the error is still useful"
+    assert _SECRET not in result.error + caplog.text
+
+
+@pytest.mark.crud
+def test_pip_timeout_does_not_show_index_credentials(monkeypatch, tmp_path: Path):
+    """The text of TimeoutExpired is the whole command."""
+    monkeypatch.setattr(docker_executor.settings, "data_dir", tmp_path)
+
+    def timeout(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, 1)
+
+    monkeypatch.setattr(docker_executor.subprocess, "run", timeout)
+    target, output = docker_executor._install_pypi_libs_local(["some-lib"], [_SECRET_INDEX])
+
+    assert target is None
+    assert "timed out" in output and "pypi.example.com" in output
+    assert _SECRET not in output
+
+
+@needs_pip
+@pytest.mark.crud
+def test_subprocess_job_with_a_private_index_keeps_credentials_out_of_logs(monkeypatch, caplog, tmp_path: Path):
+    """A real pip run that fails: nothing listens on the port."""
+    monkeypatch.setenv("MINILAKE_JOB_EXECUTOR", "subprocess")
+    monkeypatch.setenv("PIP_RETRIES", "0")
+    monkeypatch.setattr(docker_executor.settings, "data_dir", tmp_path / "data")
+    script = tmp_path / "noop.py"
+    script.write_text("print('x')\n")
+
+    with caplog.at_level(logging.DEBUG):
+        result = asyncio.run(
+            docker_executor.run_python_task(
+                str(script),
+                args=["synthetic-parameter"],
+                pypi_packages=["some-lib"],
+                pypi_index_urls=[f"http://robot:{_SECRET}@127.0.0.1:9/simple"],
+            )
+        )
+
+    assert result.exit_code == 1 and result.logs.strip()
+    assert _SECRET not in result.logs + caplog.text
+    assert "synthetic-parameter" not in caplog.text
+
+
+@pytest.mark.crud
+def test_invalid_library_errors_do_not_show_credentials():
+    with pytest.raises(docker_executor.InvalidLibraryError) as repo:
+        docker_executor.validate_pypi_requirements([], [f"ftp://robot:{_SECRET}@host/simple"])
+    with pytest.raises(docker_executor.InvalidLibraryError) as package:
+        docker_executor.validate_pypi_requirements([f"--index-url={_SECRET_INDEX}"], [])
+
+    assert _SECRET not in f"{repo.value} {package.value}"
+
+
+@pytest.mark.crud
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("https://user:pw@host/simple", "https://****@host/simple"),
+        ("http://token@host:8080/x and https://a:b@c/d", "http://****@host:8080/x and https://****@c/d"),
+        ("https://user:p@ss@host/simple", "https://****@host/simple"),
+        ("https://host/pkg@1.0", "https://host/pkg@1.0"),
+    ],
+)
+def test_redact_url_credentials(text, expected):
+    assert docker_executor.redact_url_credentials(text) == expected

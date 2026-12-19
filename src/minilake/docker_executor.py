@@ -17,6 +17,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -75,6 +76,11 @@ class InvalidLibraryError(ValueError):
     """A task library that cannot be installed safely (e.g. a pip option as a package)."""
 
 
+def redact_url_credentials(text: str) -> str:
+    """Replace `user:password@` in each http(s) URL in `text`, for logs and error messages."""
+    return re.sub(r"(https?://)[^/\s]+@", r"\1****@", text)
+
+
 def validate_pypi_requirements(packages: List[str], index_urls: List[str]) -> None:
     """Reject library specs that pip would read as options or that are not plain URLs.
 
@@ -84,11 +90,12 @@ def validate_pypi_requirements(packages: List[str], index_urls: List[str]) -> No
     for package in packages:
         spec = package.strip()
         if not spec or spec.startswith("-") or any(c in spec for c in "\n\r\0"):
-            raise InvalidLibraryError(f"Invalid pypi library '{package}'")
+            raise InvalidLibraryError(f"Invalid pypi library '{redact_url_credentials(package)}'")
     for url in index_urls:
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc or url.startswith("-"):
-            raise InvalidLibraryError(f"Invalid pypi repo '{url}': expected an http(s) URL")
+            # The URL is not in the message: a malformed one can hold a password anywhere.
+            raise InvalidLibraryError("Invalid pypi repo: expected an http(s) URL")
 
 
 def _pip_libs_target(packages: List[str], index_urls: List[str]) -> Path:
@@ -254,8 +261,10 @@ def _run_container_sync(
         logs = container.logs(stdout=True, stderr=True).decode("utf-8", errors="replace")
         return ExecutionResult(exit_code=exit_code, logs=logs, timed_out=timed_out)
     except DockerException as e:
-        logger.error(f"Docker execution failed: {e}")
-        return ExecutionResult(exit_code=-1, logs="", error=str(e))
+        # Docker can quote the command, which holds the package index URLs.
+        error = redact_url_credentials(str(e))
+        logger.error(f"Docker execution failed: {error}")
+        return ExecutionResult(exit_code=-1, logs="", error=error)
     finally:
         if container is not None:
             try:
@@ -323,7 +332,7 @@ def _install_pypi_libs_local(packages: List[str], index_urls: List[str]) -> "tup
             capture_output=True,
             timeout=DEFAULT_TIMEOUT_SECONDS,
         )
-        output = (proc.stdout + proc.stderr).decode("utf-8", errors="replace")
+        output = redact_url_credentials((proc.stdout + proc.stderr).decode("utf-8", errors="replace"))
         if proc.returncode != 0:
             return None, output
         try:
@@ -332,7 +341,8 @@ def _install_pypi_libs_local(packages: List[str], index_urls: List[str]) -> "tup
             pass  # another task installed the same set first
         return target, output
     except (subprocess.TimeoutExpired, OSError) as e:
-        return None, f"pip install failed: {e}"
+        # A timeout quotes the whole command, with the index URLs.
+        return None, redact_url_credentials(f"pip install failed: {e}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -407,7 +417,8 @@ async def run_python_task(
     validate_pypi_requirements(pypi_packages, pypi_index_urls)
 
     if mode == "subprocess":
-        logger.info(f"Running job task via subprocess (no Spark): {script_path} {args or []}")
+        # Not the arguments: job parameters can hold secrets.
+        logger.info(f"Running job task via subprocess (no Spark): {script_path}")
         job_env = {**_job_api_env(in_container=False), **(env or {})}
         return await asyncio.to_thread(
             _run_subprocess_sync, script_path, args or [], timeout_seconds, job_env, pypi_packages, pypi_index_urls
@@ -433,7 +444,9 @@ async def run_python_task(
         command = _container_command(command, pypi_packages, pypi_index_urls, libs_target)
     job_env = {**await asyncio.to_thread(_job_api_env, True), **(env or {})}
 
-    logger.info(f"Running job task in container: image={spark_image} command={command}")
+    # Not the command: it holds the package index URLs, which can have credentials, and the job
+    # parameters. services/jobs.py logs the run and the task.
+    logger.info(f"Running job task in container: image={spark_image}")
     return await asyncio.to_thread(_run_container_sync, spark_image, command, volumes, timeout_seconds, job_env)
 
 

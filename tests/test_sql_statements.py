@@ -1,11 +1,15 @@
 """SQL Statement Execution API tests."""
 
+import asyncio
+import contextlib
 import csv
 import io
 import json
+import logging
 import os
 import uuid
 
+import duckdb
 import pytest
 import requests
 from databricks.sdk import WorkspaceClient
@@ -13,6 +17,7 @@ from databricks.sdk.errors import DatabricksError
 from databricks.sdk.service.catalog import DataSourceFormat, TableType
 from databricks.sdk.service.sql import ColumnInfo, Disposition, Format
 
+from minilake.errors import DatabricksError as MinilakeError
 from minilake.services import sql_statements as sql_service
 from minilake.services import unity_catalog
 
@@ -892,3 +897,29 @@ def test_get_statement_result_chunk_n(workspace_client: WorkspaceClient):
     assert chunk.external_links[0].external_link is not None
 
     print("✓ get_statement_result_chunk_n returns real chunk metadata")
+
+
+@pytest.mark.error
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "CREATE SECRET s (TYPE s3, KEY_ID 'k', SECRET 'synthetic-secret'",
+        "SELECT 'synthetic-secret' FROM no_such_table",
+    ],
+)
+def test_failed_sql_log_has_no_statement_text(monkeypatch, caplog, statement):
+    """DuckDB quotes the statement in its message: that is for the caller, not for the log."""
+
+    @contextlib.asynccontextmanager
+    async def session(*args):
+        with duckdb.connect() as conn:
+            yield conn
+
+    monkeypatch.setattr(sql_service, "_uc_session", session)
+    with caplog.at_level(logging.INFO, logger="minilake"):
+        with pytest.raises(MinilakeError) as error:
+            asyncio.run(sql_service._execute_sql_real_typed("w", statement))
+
+    assert error.value.message.startswith("SQL execution failed: ")
+    assert "SQL execution failed: " in caplog.text
+    assert "synthetic-secret" not in caplog.text

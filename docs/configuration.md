@@ -109,6 +109,29 @@ Two cells inside a notebook get their bearings from the environment minilake inj
 
 Covered in [MCP overview](mcp/index.md#configuration).
 
+## Privacy and outside connections
+
+MiniLake has no telemetry: no usage data, crash reports or traces go to the authors of this fork,
+to the original project or to anyone else. Logs stay on your machine. JupyterLab's update check,
+news feed and PyPI extension list are off, and so is FastAPI's OpenTelemetry export, even when
+your environment has `OTEL_*` variables.
+
+These connections are downloads. As with any download, the server sees your IP address and the
+version that you ask for:
+
+| When | Destination | How to stop it |
+|---|---|---|
+| **Automatic.** Each start of a `pip` install, until the extension is there. Not in the image | `extensions.duckdb.org`, for the `delta` extension | Set `MINILAKE_DUCKDB_EXTENSION_DIR` |
+| **Automatic.** Each start, if Docker is reachable | The registry of the Spark image (Docker Hub) | `MINILAKE_SPARK_PREWARM=0` |
+| You run a Spark job and the image is not there | The same registry | Pull the image before |
+| You run a job with libraries | PyPI or your package index, Maven Central | Do not add libraries |
+| You run SQL that reads a URL or needs a DuckDB extension | That URL. In a `pip` install, also `extensions.duckdb.org` | Do not run it |
+| You run code in a notebook or a job | Whatever the code contacts | Your code decides |
+
+`MINILAKE_VERBOSE=1` logs the image and the task of a job, not its command, its parameters or the
+credentials in a package index URL. The output of your own job is not changed. With
+`MINILAKE_PERSIST=1`, the snapshot file holds job definitions and secrets as plain text.
+
 ## Surviving a restart
 
 By default every piece of metadata (catalogs, jobs, secrets, clusters) lives in memory
@@ -117,7 +140,7 @@ does not. `MINILAKE_PERSIST=1` closes that gap, provided `MINILAKE_DATA_DIR` als
 something durable:
 
 ```bash
-docker run -p 8000:8000 \
+docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_PERSIST=1 \
   -v minilake_data:/data \
   ghcr.io/dmux/minilake:latest
@@ -129,7 +152,7 @@ docker run -p 8000:8000 \
 `501 NOT_IMPLEMENTED`, exactly like an API minilake never emulated:
 
 ```bash
-docker run -p 8000:8000 \
+docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_SERVICES=unity_catalog,sql_statements,sql_warehouses \
   ghcr.io/dmux/minilake:latest
 ```
@@ -144,7 +167,7 @@ an Apache Spark image: the same pattern LocalStack uses for Lambda. That needs t
 Docker socket:
 
 ```bash
-docker run -p 8000:8000 \
+docker run -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   ghcr.io/dmux/minilake:latest
 ```
@@ -165,7 +188,7 @@ The Databricks CLI expects an `https://` host. Rather than putting caddy or ngin
 minilake can serve TLS itself:
 
 ```bash
-docker run -p 8000:8000 -p 8443:8443 \
+docker run -p 127.0.0.1:8000:8000 -p 127.0.0.1:8443:8443 \
   -e MINILAKE_TLS=1 \
   -v minilake_data:/data \
   ghcr.io/dmux/minilake:latest

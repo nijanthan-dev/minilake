@@ -1,6 +1,9 @@
 """Tests for application initialization and error handling."""
 
+import logging
+
 import pytest
+from fastapi.testclient import TestClient
 
 from minilake.app import __version__, _render_banner, create_app
 from minilake.errors import DatabricksError
@@ -156,3 +159,30 @@ def test_cors_origins_env_is_comma_separated(monkeypatch):
 
     monkeypatch.setenv("MINILAKE_CORS_ORIGINS", "http://a.example, http://b.example")
     assert Settings().cors_origin_list == ["http://a.example", "http://b.example"]
+
+
+@pytest.mark.smoke
+def test_app_does_not_export_telemetry_even_when_the_environment_asks_for_it(monkeypatch):
+    """OpenTelemetry variables that were set for another program must not make MiniLake send data."""
+    monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:9")
+
+    app = create_app()
+
+    if not hasattr(app, "_telemetry"):
+        pytest.skip("this FastAPI has no telemetry feature")
+    active = [name for name, value in app._telemetry.items() if value]
+    assert active == []
+
+
+@pytest.mark.error
+def test_rejected_request_log_has_no_values(caplog):
+    """Field names say what is wrong. The body can be a secret, so it is not in the log."""
+    with caplog.at_level(logging.DEBUG, logger="minilake"):
+        response = TestClient(create_app()).post(
+            "/api/2.0/secrets/put", json={"string_value": "synthetic-secret", "scope": {"x": "synthetic-secret"}}
+        )
+
+    assert response.status_code == 400
+    assert "Validation failed for POST /api/2.0/secrets/put: " in caplog.text and "scope" in caplog.text
+    assert "synthetic-secret" not in caplog.text

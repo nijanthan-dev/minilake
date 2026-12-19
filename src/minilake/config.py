@@ -184,8 +184,19 @@ class Settings(BaseSettings):
 settings = Settings()
 
 
+def is_in_data_dir(path: Path) -> bool:
+    """Whether `path`, after links and `..`, is data_dir or is inside it.
+
+    Only these folders belong to MiniLake. Job containers mount data_dir and nothing else.
+    """
+    return path.resolve().is_relative_to(settings.data_dir.resolve())
+
+
 def ensure_writable_dir(path: Path) -> None:
     """Create `path` (with parents), world-writable all the way up to data_dir.
+
+    A path outside data_dir belongs to the user: it is created if it is missing, and its
+    permissions stay as they are.
 
     Sibling containers spawned for real execution (job containers, a user's own
     Spark/Jupyter session) each run as their own image's UID/GID convention
@@ -198,8 +209,10 @@ def ensure_writable_dir(path: Path) -> None:
     chmod'd explicitly here too.
     """
     path.mkdir(parents=True, exist_ok=True)
-    current = path
-    root = settings.data_dir
+    if not is_in_data_dir(path):
+        return
+    current = path.resolve()
+    root = settings.data_dir.resolve()
     while True:
         try:
             current.chmod(0o777)

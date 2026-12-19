@@ -23,7 +23,7 @@ Add the MCP extra if you want the agent interface: `pip install 'minilake[mcp]'`
 ### Docker
 
 ```bash
-docker run -p 8000:8000 ghcr.io/dmux/minilake:latest
+docker run -p 127.0.0.1:8000:8000 ghcr.io/dmux/minilake:latest
 ```
 
 The published image already contains the MCP extra: you only need to set the flag.
@@ -32,7 +32,7 @@ For Jobs to execute on real Spark, mount the Docker socket so minilake can spawn
 containers, and give it a volume so data survives a restart:
 
 ```bash
-docker run -p 8000:8000 \
+docker run -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v minilake_data:/data \
   ghcr.io/dmux/minilake:latest
@@ -51,7 +51,7 @@ closest thing to a reference deployment.
 
 ### Offline use
 
-The image downloads nothing at runtime. DuckDB's `delta` extension and the Delta / Unity
+The image needs no download to run. DuckDB's `delta` extension and the Delta / Unity
 Catalog Spark jars are both resolved at build time and shipped inside it, so a container
 reads EXTERNAL Delta tables on an air-gapped machine. `./scripts/verify-offline.sh` proves
 it by running the image under `docker run --network none`.
