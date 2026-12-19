@@ -8,6 +8,7 @@ cluster of MiniLake has no machine. A job runs Spark. A SQL context runs on the 
 import asyncio
 import contextlib
 import logging
+import queue
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Query
@@ -25,6 +26,8 @@ _contexts: Dict[str, "_Context"] = {}
 _MAX_CONTEXTS = 20
 _START_SECONDS = 60
 _INTERRUPT_SECONDS = 1
+_INTERRUPTS = 10
+_ALIVE_SECONDS = 2
 
 
 class _Context:
@@ -38,6 +41,7 @@ class _Context:
         self.commands: Dict[str, Dict[str, Any]] = {}
         # The commands of one context run one after the other.
         self.lock = asyncio.Lock()
+        self.stuck = False
         self.tasks: set[asyncio.Task] = set()
 
     def background(self, work: Any) -> asyncio.Task:
@@ -72,9 +76,12 @@ class _Context:
 
     async def interrupt(self, command: Dict[str, Any]) -> None:
         """Interrupt the kernel until the command stops: a kernel that did not start the command yet ignores it."""
-        while command["status"] == "Cancelling":
+        for _ in range(_INTERRUPTS):
+            if command["status"] != "Cancelling":
+                return
             await self.manager.interrupt_kernel()
             await asyncio.sleep(_INTERRUPT_SECONDS)
+        self.stuck = command["status"] == "Cancelling"
 
     async def run(self, command: Dict[str, Any]) -> None:
         async with self.lock:
@@ -115,7 +122,27 @@ class _Context:
                 else:
                     text.append(content["data"].get("text/plain", ""))
 
-        await self.client.execute_interactive(code, allow_stdin=False, output_hook=show)
+        # The kernel always says when it is idle again. It can lose its reply, if an interrupt comes before
+        # the code starts, so nothing waits for the reply.
+        request = self.client.execute(code, allow_stdin=False, stop_on_error=False)
+        while True:
+            if self.stuck:  # the code ignores every interrupt, so only a new process stops it
+                self.stuck = False
+                await self.manager.restart_kernel(now=True)
+                await self.client.wait_for_ready(timeout=_START_SECONDS)
+                return _error("The Python process of the context started again")
+            try:
+                message = await self.client.get_iopub_msg(timeout=_ALIVE_SECONDS)
+            except queue.Empty:
+                if await self.manager.is_alive():
+                    continue
+                self.status = "Error"
+                return _error("The Python process of the context stopped")
+            if message["parent_header"].get("msg_id") != request:
+                continue
+            if message["msg_type"] == "status" and message["content"]["execution_state"] == "idle":
+                break
+            show(message)
         if error:
             return error
         if images:

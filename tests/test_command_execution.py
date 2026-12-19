@@ -65,6 +65,68 @@ def test_cancel_stops_a_command_that_ignores_the_first_interrupt(workspace_clien
 
 
 @pytest.mark.workflow
+def test_cancel_at_once_never_hangs(workspace_client: WorkspaceClient, cluster_id: str):
+    """The interrupt can come at any moment of the start of a command."""
+    api = workspace_client.command_execution
+    context_id = api.create_and_wait(cluster_id=cluster_id, language=Language.PYTHON).id
+    for _ in range(10):
+        slow = api.execute(
+            cluster_id=cluster_id,
+            context_id=context_id,
+            language=Language.PYTHON,
+            command="import time; time.sleep(60)",
+        )
+        cancelled = api.cancel_and_wait(
+            cluster_id=cluster_id,
+            context_id=context_id,
+            command_id=slow.response.id,
+            timeout=datetime.timedelta(seconds=30),
+        )
+        assert cancelled.status == CommandStatus.CANCELLED
+    assert run(workspace_client, cluster_id, context_id, "1 + 1").results.data == "2"
+    api.destroy(cluster_id, context_id)
+
+
+@pytest.mark.workflow
+def test_an_interrupt_before_the_code_starts(workspace_client: WorkspaceClient, cluster_id: str):
+    """The kernel then says that it is idle, but it never sends a reply."""
+    context_id = workspace_client.command_execution.create_and_wait(cluster_id=cluster_id, language=Language.PYTHON).id
+    code = """kernel = get_ipython().kernel
+execute = kernel.do_execute
+async def interrupted(*args, **kwargs):
+    kernel.do_execute = execute
+    raise KeyboardInterrupt
+kernel.do_execute = interrupted"""
+    run(workspace_client, cluster_id, context_id, code)
+    assert run(workspace_client, cluster_id, context_id, "1 + 1").status == CommandStatus.FINISHED
+    assert run(workspace_client, cluster_id, context_id, "1 + 1").results.data == "2"
+
+
+@pytest.mark.workflow
+def test_cancel_stops_code_that_ignores_every_interrupt(workspace_client: WorkspaceClient, cluster_id: str):
+    api = workspace_client.command_execution
+    context_id = api.create_and_wait(cluster_id=cluster_id, language=Language.PYTHON).id
+    code = "import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\ntime.sleep(600)"
+    slow = api.execute(cluster_id=cluster_id, context_id=context_id, language=Language.PYTHON, command=code)
+    cancelled = api.cancel_and_wait(
+        cluster_id=cluster_id,
+        context_id=context_id,
+        command_id=slow.response.id,
+        timeout=datetime.timedelta(seconds=60),
+    )
+    assert cancelled.status == CommandStatus.CANCELLED
+    assert run(workspace_client, cluster_id, context_id, "1 + 1").results.data == "2"
+
+
+@pytest.mark.error
+def test_a_command_that_stops_its_process(workspace_client: WorkspaceClient, cluster_id: str):
+    context_id = workspace_client.command_execution.create_and_wait(cluster_id=cluster_id, language=Language.PYTHON).id
+    results = run(workspace_client, cluster_id, context_id, "import os; os._exit(1)").results
+    assert results.result_type == ResultType.ERROR and "stopped" in results.cause
+    assert workspace_client.command_execution.context_status(cluster_id, context_id).status.value == "Error"
+
+
+@pytest.mark.workflow
 def test_sql_context(workspace_client: WorkspaceClient, cluster_id: str):
     context_id = workspace_client.command_execution.create_and_wait(cluster_id=cluster_id, language=Language.SQL).id
     results = run(workspace_client, cluster_id, context_id, "SELECT 1 AS a, 'b' AS b", Language.SQL).results
