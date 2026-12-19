@@ -1,17 +1,16 @@
 """Unity Catalog API endpoints."""
 
 import logging
-import re
 import shutil
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import unquote
 
 from fastapi import APIRouter, Query, Request
 from pydantic import ValidationError
 
+from minilake import external_tables
 from minilake.app import get_duckdb_pool
 from minilake.config import ensure_writable_dir, settings
 from minilake.errors import DatabricksError
@@ -51,11 +50,11 @@ router = APIRouter(prefix="/api/2.1/unity-catalog", tags=["unity_catalog"])
 #
 # `tables` is the UC metadata registry: the declared columns, comment, properties and
 # timestamps, which DuckDB has nowhere to put. The rows themselves live in DuckDB (for
-# MANAGED) or as real Delta files at storage_location (for EXTERNAL): the registry never
+# MANAGED) or as real files at storage_location (for EXTERNAL): the registry never
 # holds data, only the metadata a Databricks client expects to read back.
 #
 # `external_tables` stays a separate, narrower index because sql_statements consults it on
-# every statement to rewrite EXTERNAL references to delta_scan(); keeping that lookup free
+# every statement to rewrite EXTERNAL references to file scans; keeping that lookup free
 # of the fuller table records avoids coupling the SQL hot path to this registry's shape.
 _state: Dict[str, Any] = {
     "catalogs": {},
@@ -207,13 +206,11 @@ def _delete_grants(full_name: str, securable_type: str) -> None:
 
 def _create_storage_dir(storage_location: str) -> None:
     """Create the folder of an EXTERNAL table, unless it is in a remote store."""
-    path = storage_location
-    if scheme := re.match(r"([A-Za-z][A-Za-z0-9+.-]+):/", storage_location):
-        if scheme[1].lower() != "file":
-            return
-        path = "/" + unquote(storage_location[len(scheme[0]) :]).lstrip("/")
+    path = external_tables.local_path(storage_location)
+    if path is None or path.is_file():
+        return
     try:
-        ensure_writable_dir(Path(path))
+        ensure_writable_dir(path)
     except (OSError, ValueError) as e:
         raise DatabricksError(
             error_code="INVALID_PARAMETER_VALUE",
@@ -416,11 +413,11 @@ async def _duckdb_columns(catalog_name: str, schema_name: str, table_name: str) 
     ]
 
 
-async def _delta_columns(storage_location: str) -> list[dict]:
-    """Column names and types of an EXTERNAL Delta table, from the Delta log itself.
+async def _external_columns(table: dict) -> list[dict]:
+    """Column names and types of an EXTERNAL table, from the Delta log or the Parquet files.
 
     This is what makes a declared schema that disagrees with the files visible: the
-    columns reported are the ones `delta_scan()` will actually return, not the ones the
+    columns reported are the ones a query will actually return, not the ones the
     caller claimed at registration time.
     """
     pool = get_duckdb_pool()
@@ -429,12 +426,11 @@ async def _delta_columns(storage_location: str) -> list[dict]:
     try:
         conn = await pool.get_uc_connection()
         async with await pool.get_uc_lock():
-            path = storage_location.replace("'", "''")
-            rows = conn.execute(f"DESCRIBE SELECT * FROM delta_scan('{path}')").fetchall()
+            rows = conn.execute(f"DESCRIBE SELECT * FROM {external_tables.scan_sql(table)}").fetchall()
     except Exception as e:
         # An unwritten path is a normal state: the table is registered before Spark
         # writes it. Fall back to the declared columns rather than failing the GET.
-        logger.debug(f"Could not read Delta schema at {storage_location}: {e}")
+        logger.debug(f"Could not read the schema at {table['storage_location']}: {e}")
         return []
 
     return [{"name": row[0], "type_text": row[1], "nullable": str(row[2]).upper() != "NO"} for row in rows]
@@ -838,7 +834,20 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
         )
 
     now_ms = _now_ms()
-    is_external_delta = req.table_type == "EXTERNAL" and (req.data_source_format or "").upper() == "DELTA"
+    is_external = req.table_type == "EXTERNAL"
+    data_source_format = req.data_source_format
+    if is_external:
+        # Delta is the default format of Databricks.
+        data_source_format = (data_source_format or "DELTA").upper()
+        if data_source_format not in external_tables.SUPPORTED_FORMATS:
+            raise DatabricksError(
+                error_code="NOT_IMPLEMENTED",
+                message=(
+                    f"EXTERNAL tables with the format '{data_source_format}' are not implemented "
+                    f"(only {' and '.join(external_tables.SUPPORTED_FORMATS)} are supported)"
+                ),
+                status_code=501,
+            )
 
     # Resolve every declared type up front: a bad type must fail before any DDL runs, so
     # a rejected create leaves nothing half-built behind.
@@ -857,18 +866,18 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
                 "position": position,
                 "nullable": col.nullable,
                 "comment": col.comment,
-                "_duckdb_ddl": spec.duckdb_ddl if col.nullable else f"{spec.duckdb_ddl} NOT NULL",
+                "_duckdb_type": spec.duckdb_ddl,
             }
         )
 
-    if is_external_delta:
-        # Metadata-only: real data lives at storage_location as real Delta files
+    if is_external:
+        # Metadata-only: real data lives at storage_location as real Delta or Parquet files
         # (e.g. written by a Spark/notebook session sharing the data volume).
-        # No native DuckDB table is created; reads go through delta_scan() instead.
+        # No native DuckDB table is created; see external_tables.py for the reads.
         if not req.storage_location:
             raise DatabricksError(
                 error_code="INVALID_REQUEST",
-                message="EXTERNAL Delta tables require storage_location",
+                message="EXTERNAL tables require storage_location",
                 status_code=400,
             )
         _create_storage_dir(req.storage_location)
@@ -877,6 +886,9 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
             "catalog_name": catalog_name,
             "schema_name": schema_name,
             "storage_location": req.storage_location,
+            "data_source_format": data_source_format,
+            # What a Parquet table without files looks like, and the types of its partitions.
+            "columns": [[c["name"], c["_duckdb_type"]] for c in columns],
             "created_at": now_ms,
         }
     else:
@@ -892,7 +904,9 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
             try:
                 conn = await pool.get_uc_connection()
                 qualified = f'"{catalog_name}"."{schema_name}"."{req.name}"'
-                col_defs = ", ".join(f'"{c["name"]}" {c["_duckdb_ddl"]}' for c in columns)
+                col_defs = ", ".join(
+                    f'"{c["name"]}" {c["_duckdb_type"]}{"" if c["nullable"] else " NOT NULL"}' for c in columns
+                )
                 async with await pool.get_uc_lock():
                     conn.execute(f"CREATE TABLE {qualified} ({col_defs})")
             except Exception as e:
@@ -903,7 +917,7 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
                 )
 
     for column in columns:
-        del column["_duckdb_ddl"]
+        del column["_duckdb_type"]
 
     table = {
         "name": req.name,
@@ -912,7 +926,7 @@ async def create_table(req: CreateTableRequest) -> TableInfo:
         "full_name": full_name,
         "table_id": str(uuid.uuid4()),
         "table_type": req.table_type,
-        "data_source_format": req.data_source_format,
+        "data_source_format": data_source_format,
         "storage_location": req.storage_location,
         "comment": req.comment,
         "columns": columns,
@@ -950,8 +964,8 @@ def _adopt_unregistered(catalog_name: str, schema_name: str, table_name: str) ->
 
 async def _table_info(record: dict) -> TableInfo:
     """Build the response for a stored record, with columns from the physical schema."""
-    if record["table_type"] == "EXTERNAL" and record.get("storage_location"):
-        actual = await _delta_columns(record["storage_location"])
+    if external := _state["external_tables"].get(record["full_name"]):
+        actual = await _external_columns(external)
     else:
         actual = await _duckdb_columns(record["catalog_name"], record["schema_name"], record["name"])
     return TableInfo(**{**record, "columns": _describe_columns(record.get("columns") or [], actual)})
@@ -1053,8 +1067,8 @@ async def delete_table(full_name: str) -> dict[str, str]:
             status_code=404,
         )
 
-    # EXTERNAL Delta tables are metadata-only: dropping the registration must not touch
-    # the Delta files, which may be shared or rebuilt.
+    # EXTERNAL tables are metadata-only: dropping the registration must not touch
+    # the files, which may be shared or rebuilt.
     native = None if full_name in _state["external_tables"] else await _native_table(full_name)
     if native is not None:
         # Delete from DuckDB (native catalog.schema.table addressing)
@@ -1528,6 +1542,54 @@ def restore_state(data: Dict[str, Any]) -> None:
         except ValidationError:
             logger.warning(f"Skipped the invalid function '{full_name}' of the saved state")
             del _state["functions"][full_name]
+
+
+async def register_old_parquet_tables() -> None:
+    """Let the EXTERNAL Parquet tables of an older saved state read their files.
+
+    Before version 1.12.1, such a table was an empty DuckDB table. One that has rows, from an
+    INSERT, stays as it is: a switch to the files would hide those rows.
+    """
+    pool = get_duckdb_pool()
+    if not pool:
+        return
+    for full_name, record in _state["tables"].items():
+        if (
+            record["table_type"] != "EXTERNAL"
+            or (record.get("data_source_format") or "").upper() != "PARQUET"
+            or not record.get("storage_location")
+            or full_name in _state["external_tables"]
+        ):
+            continue
+        try:
+            columns = [
+                [c["name"], normalize_column_type(c["type_text"], column=c["name"]).duckdb_ddl]
+                for c in record.get("columns") or []
+            ]
+            if await _native_table(full_name) is not None:
+                parts = (record["catalog_name"], record["schema_name"], record["name"])
+                table = ".".join('"' + part.replace('"', '""') + '"' for part in parts)
+                conn = await pool.get_uc_connection()
+                async with await pool.get_uc_lock():
+                    if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                        logger.warning(
+                            f"The EXTERNAL Parquet table '{full_name}' has rows from an older version of minilake, "
+                            "so it does not read its files. Save the rows, then drop and create the table."
+                        )
+                        continue
+                    conn.execute(f"DROP TABLE {table}")
+        except Exception as e:
+            logger.warning(f"Could not update the EXTERNAL Parquet table '{full_name}': {type(e).__name__}")
+            continue
+        _state["external_tables"][full_name] = {
+            "name": record["name"],
+            "catalog_name": record["catalog_name"],
+            "schema_name": record["schema_name"],
+            "storage_location": record["storage_location"],
+            "data_source_format": "PARQUET",
+            "columns": columns,
+            "created_at": record.get("created_at"),
+        }
 
 
 async def reset() -> None:

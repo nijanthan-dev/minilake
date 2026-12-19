@@ -15,10 +15,11 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 
 from fastapi import APIRouter, Query, Request, Response
 
-from minilake import delta_writer
+from minilake import delta_writer, external_tables
 from minilake.app import get_duckdb_pool
 from minilake.config import is_in_data_dir, settings
 from minilake.errors import DatabricksError
+from minilake.external_tables import sql_string as _sql_string
 from minilake.models.sql import (
     ChunkInfo,
     ColumnInfo,
@@ -534,40 +535,37 @@ def _parse_ddl_columns(columns_sql: str) -> List[dict]:
     return columns
 
 
-def _sql_string(value: Any) -> str:
-    """Quote a value, such as a file path, as a SQL string."""
-    return "'" + str(value).replace("'", "''") + "'"
-
-
 def _current_namespace(conn) -> tuple[str, str]:
     """The catalog and the schema that a short table name belongs to."""
     return conn.execute("SELECT current_catalog(), current_schema()").fetchone()
 
 
-def _find_external_table(parts: List[str], namespace: Optional[tuple[str, str]]) -> Optional[tuple[str, str]]:
-    """The full name and the location of an EXTERNAL table. Names ignore case, as in Unity Catalog."""
+def _find_external_table(
+    parts: List[str], namespace: Optional[tuple[str, str]]
+) -> Optional[tuple[str, Dict[str, Any]]]:
+    """The full name and the entry of an EXTERNAL table. Names ignore case, as in Unity Catalog."""
     from minilake.services import unity_catalog
 
     if len(parts) < 3:
         if namespace is None:
             return None
         parts = [*namespace[: 3 - len(parts)], *parts]
-    external_tables = unity_catalog._state.get("external_tables", {})
+    registered = unity_catalog._state.get("external_tables", {})
     wanted = ".".join(parts)
-    if wanted not in external_tables:
-        wanted = next((name for name in external_tables if name.lower() == wanted.lower()), None)
-    return (wanted, external_tables[wanted]["storage_location"]) if wanted else None
+    if wanted not in registered:
+        wanted = next((name for name in registered if name.lower() == wanted.lower()), None)
+    return (wanted, registered[wanted]) if wanted else None
 
 
 def _rewrite_sql_for_duckdb(sql: str, conn=None) -> str:
-    """Rewrite EXTERNAL Delta table references to `delta_scan('storage_location')`.
+    """Rewrite EXTERNAL table references to a scan of their files, such as `delta_scan('location')`.
 
     Native MANAGED tables use real, native `catalog.schema.table` addressing
     (each UC catalog is its own ATTACHed DuckDB database, see
     duckdb_pool.attach_catalog) and need no rewriting at all. Only EXTERNAL
-    Delta tables (real Delta files written by e.g. a Spark/notebook session
+    tables (real Delta or Parquet files written by e.g. a Spark/notebook session
     sharing the data volume, see unity_catalog.py's `external_tables`) are
-    not real DuckDB tables and must be swapped for a `delta_scan()` call.
+    not real DuckDB tables and must be swapped for a scan, see external_tables.py.
 
     `conn` gives the default catalog and schema, for a name with one or two parts.
     """
@@ -674,7 +672,7 @@ def _rewrite_sql_for_duckdb(sql: str, conn=None) -> str:
         return False
 
     def external_at(token_index):
-        """Return (location, end-token-index) if the name here is an EXTERNAL table."""
+        """Return (entry, end-token-index) if the name here is an EXTERNAL table."""
         name = name_at(token_index)
         if name is None or is_symbol(name[1] + 1, "("):
             return None
@@ -683,9 +681,18 @@ def _rewrite_sql_for_duckdb(sql: str, conn=None) -> str:
             return None
         return external[1], name[1]
 
-    def scan(location, last_token_index):
-        """The `delta_scan()` call. It gets the table name as alias if a column uses that name."""
-        call = f"delta_scan({_sql_string(location)})"
+    def is_stored_query():
+        """True for CREATE VIEW and CREATE MACRO, which keep the rewritten SQL."""
+        head = []
+        for _start, _end, kind, value in tokens if is_word(0, "CREATE") else []:
+            if kind == "word" and value.upper() == "AS":
+                break
+            head.append(value.upper() if kind == "word" else None)
+        return not {"VIEW", "MACRO", "FUNCTION"}.isdisjoint(head)
+
+    def scan(table_entry, last_token_index):
+        """The scan of the files. It gets the table name as alias if a column uses that name."""
+        call = external_tables.scan_sql(table_entry, allow_empty=not is_stored_query())
         table = tokens[last_token_index][3]
         after = last_token_index + 1
         no_alias = after >= len(tokens) or tokens[after][2] == "symbol" or is_word(after, *after_relation)
@@ -749,7 +756,7 @@ def _rewrite_sql_for_duckdb(sql: str, conn=None) -> str:
         first = 2 if is_word(1, "TABLE") and not is_symbol(2, ".") else 1
         external = external_at(first)
         if external and all(is_symbol(index, ";") for index in range(external[1] + 1, len(tokens))):
-            return f"DESCRIBE SELECT * FROM delta_scan({_sql_string(external[0])})"
+            return f"DESCRIBE SELECT * FROM {external_tables.scan_sql(external[0])}"
 
     token_index = 0
     while token_index < len(tokens):
@@ -804,8 +811,8 @@ def _rewrite_sql_for_duckdb(sql: str, conn=None) -> str:
         if scope["expect_relation"] and kind in ("word", "quoted_identifier"):
             external = external_at(token_index)
             if external is not None:
-                location, last_token_index = external
-                replacements.append((start, tokens[last_token_index][1], scan(location, last_token_index)))
+                table_entry, last_token_index = external
+                replacements.append((start, tokens[last_token_index][1], scan(table_entry, last_token_index)))
             else:
                 name = name_at(token_index)
                 last_token_index = name[1] if name and len(name[0]) == 3 else None
@@ -922,9 +929,9 @@ def _name_parts(table: str) -> List[str]:
     return [p[1:-1].replace(p[0] * 2, p[0]) if p[0] in '"`' else p for p in parts]
 
 
-def _classify_delta_write(sql: str, namespace: Optional[tuple[str, str]] = None):
-    """If `sql` is an INSERT/UPDATE/DELETE against a registered EXTERNAL Delta
-    table, return (kind, storage_location, match): else None."""
+def _classify_external_write(sql: str, namespace: Optional[tuple[str, str]] = None):
+    """If `sql` is an INSERT/UPDATE/DELETE against a registered EXTERNAL table,
+    return (kind, entry of the table, match): else None."""
     match = _INSERT_RE.match(sql) or _UPDATE_DELETE_RE.match(sql)
     external = _find_external_table(_name_parts(match["table"]), namespace) if match else None
     if not external:
@@ -981,6 +988,108 @@ def _delta_config_lines() -> str:
     return "".join(f"    .config({k!r}, {v!r})\n" for k, v in docker_executor.DELTA_SPARK_CONF.items())
 
 
+def _insert_payload(match: "re.Match") -> str:
+    """The query of an INSERT, in a form that can stand inside parentheses."""
+    payload = _sql_without_comments(match["payload"]).rstrip().rstrip(";")
+    return re.sub(r"\ATABLE\b", "FROM", payload, flags=re.IGNORECASE)
+
+
+def _insert_select(
+    conn,
+    payload: str,
+    explicit_columns: Optional[str],
+    target_schema: Optional[List[tuple[str, str]]],
+    *,
+    fill_missing: bool,
+) -> str:
+    """The query of an INSERT, with the column names and types of the table.
+
+    `fill_missing` adds a NULL for each column that the INSERT does not name.
+    """
+    # Spark matches an INSERT by position: the columns of the list, or else of the table.
+    source = _rewrite_sql_for_duckdb(payload, conn)
+    if explicit_columns:
+        col_names = [c.strip() for c in explicit_columns.split(",")]
+    elif target_schema:
+        col_names = [f'"{name}"' for name, _ in target_schema]
+    elif payload.strip().upper().startswith("VALUES"):
+        raise DatabricksError(
+            error_code="INVALID_REQUEST",
+            message=(
+                "Cannot infer column names for INSERT INTO ... VALUES without an "
+                "explicit column list: the Delta table has no existing data/schema "
+                "to read yet. Either write the table's first version with Spark "
+                "directly, or use INSERT INTO table (col1, col2) VALUES (...)."
+            ),
+            status_code=400,
+        )
+    else:
+        return f"SELECT * FROM ({source})"
+
+    given = len(conn.execute(f"DESCRIBE SELECT * FROM ({source})").fetchall())
+    if given != len(col_names):
+        raise DatabricksError(
+            error_code="INVALID_REQUEST",
+            message=f"INSERT has {given} values for {len(col_names)} columns",
+            status_code=400,
+        )
+    select_exprs = "*"
+    if target_schema:
+        # The name and the type of the table win: Delta compares both.
+        by_name = {name.lower(): (name, sql_type) for name, sql_type in target_schema}
+        targets = [by_name.get(c.strip('"').lower()) for c in col_names]
+        if len(set(targets) - {None}) < len(targets) - targets.count(None):
+            raise DatabricksError(
+                error_code="INVALID_REQUEST", message="INSERT names a column more than once", status_code=400
+            )
+        sources = list(zip(targets, col_names))
+        if fill_missing and None not in targets:
+            # Spark writes NULL into a column that the INSERT does not name.
+            given_by = dict(sources)
+            sources = [(column, given_by.get(column, "NULL")) for column in target_schema]
+        select_exprs = ", ".join(f'CAST({c} AS {target[1]}) AS "{target[0]}"' if target else c for target, c in sources)
+    return f"SELECT {select_exprs} FROM ({source}) AS t({', '.join(col_names)})"
+
+
+async def _execute_parquet_write(
+    kind: str,
+    table: Dict[str, Any],
+    match: "re.Match",
+    catalog: Optional[str] = None,
+    schema_name: Optional[str] = None,
+) -> tuple[List[str], List[List[Any]]]:
+    """INSERT into an EXTERNAL Parquet table: DuckDB writes one new file into its folder."""
+    if kind != "insert":
+        raise DatabricksError(
+            error_code="INVALID_REQUEST",
+            message=f"{kind.upper()} works only on Delta tables, and this is a Parquet table",
+            status_code=400,
+        )
+    folder = external_tables.parquet_insert_dir(table)
+    async with _uc_session(catalog, schema_name) as conn:
+        try:
+            described = conn.execute(f"DESCRIBE SELECT * FROM {external_tables.scan_sql(table)}").fetchall()
+            schema = [(row[0], row[1]) for row in described]
+            if match["columns"]:
+                known = {name.lower() for name, _ in schema}
+                named = [c.strip().strip('"') for c in match["columns"].split(",")]
+                if unknown := [name for name in named if name.lower() not in known]:
+                    raise DatabricksError(
+                        error_code="INVALID_REQUEST",
+                        message=f"The table has no column '{unknown[0]}'",
+                        status_code=400,
+                    )
+            select = _insert_select(conn, _insert_payload(match), match["columns"], schema, fill_missing=True)
+            count = external_tables.write_parquet(conn, folder, select)
+        except DatabricksError:
+            raise
+        except Exception as e:
+            raise DatabricksError(
+                error_code="INVALID_REQUEST", message=f"Parquet INSERT failed: {e}", status_code=400
+            ) from e
+    return ["num_affected_rows"], [[count]]
+
+
 async def _execute_delta_write(
     kind: str,
     storage_location: str,
@@ -1002,9 +1111,7 @@ async def _execute_delta_write(
     run_id = uuid.uuid4().hex[:8]
 
     if kind == "insert":
-        explicit_columns = match["columns"]
-        payload = _sql_without_comments(match["payload"]).rstrip().rstrip(";")
-        payload = re.sub(r"\ATABLE\b", "FROM", payload, flags=re.IGNORECASE)
+        payload = _insert_payload(match)
         pool = get_duckdb_pool()
         if not pool:
             raise DatabricksError(error_code="INVALID_STATE", message="DuckDB pool not initialized", status_code=500)
@@ -1041,53 +1148,7 @@ async def _execute_delta_write(
                     except Exception:
                         target_schema = None
 
-                    # Spark matches an INSERT by position: the columns of the list, or else of the table.
-                    source = _rewrite_sql_for_duckdb(payload, conn)
-                    if explicit_columns:
-                        col_names = [c.strip() for c in explicit_columns.split(",")]
-                    elif target_schema:
-                        col_names = [f'"{name}"' for name, _ in target_schema]
-                    elif payload.strip().upper().startswith("VALUES"):
-                        raise DatabricksError(
-                            error_code="INVALID_REQUEST",
-                            message=(
-                                "Cannot infer column names for INSERT INTO ... VALUES without an "
-                                "explicit column list: the Delta table has no existing data/schema "
-                                "to read yet. Either write the table's first version with Spark "
-                                "directly, or use INSERT INTO table (col1, col2) VALUES (...)."
-                            ),
-                            status_code=400,
-                        )
-                    else:
-                        col_names = None
-
-                    if col_names is None:
-                        select = f"SELECT * FROM ({source})"
-                    else:
-                        given = len(conn.execute(f"DESCRIBE SELECT * FROM ({source})").fetchall())
-                        if given != len(col_names):
-                            raise DatabricksError(
-                                error_code="INVALID_REQUEST",
-                                message=f"INSERT has {given} values for {len(col_names)} columns",
-                                status_code=400,
-                            )
-                        select_exprs = "*"
-                        if target_schema:
-                            # The name and the type of the table win: Delta compares both.
-                            by_name = {name.lower(): (name, sql_type) for name, sql_type in target_schema}
-                            targets = [by_name.get(c.strip('"').lower()) for c in col_names]
-                            select_exprs = ", ".join(
-                                f'CAST({c} AS {target[1]}) AS "{target[0]}"' if target else c
-                                for c, target in zip(col_names, targets)
-                            )
-                            if native and None not in targets:
-                                # Spark writes NULL into a column that the INSERT does not name.
-                                select_exprs += "".join(
-                                    f', CAST(NULL AS {sql_type}) AS "{name}"'
-                                    for name, sql_type in target_schema
-                                    if (name, sql_type) not in targets
-                                )
-                        select = f"SELECT {select_exprs} FROM ({source}) AS t({', '.join(col_names)})"
+                    select = _insert_select(conn, payload, match["columns"], target_schema, fill_missing=native)
                     conn.execute(f"CREATE TEMP TABLE {tmp_table} AS {select}")
                     row_count = conn.execute(f"SELECT COUNT(*) FROM {tmp_table}").fetchone()[0]
                     if native:
@@ -1408,17 +1469,20 @@ async def _execute_sql_real_typed(
         await unity_catalog.delete_table(external[0])
         return [], [], [], None, False
 
-    delta_write = _classify_delta_write(sql, namespace)
-    if delta_write is not None:
-        kind, storage_location, match = delta_write
+    external_write = _classify_external_write(sql, namespace)
+    if external_write is not None:
+        kind, table, match = external_write
         if kind != "insert":
             # Spark runs the text of the user, with its backticks.
             match = _UPDATE_DELETE_RE.match(original_sql) or match
         if databricks_sql is not None and kind == "insert":
             # DuckDB runs the query of an INSERT. Spark runs UPDATE and DELETE, so those stay as they are.
             translated = await _translate_insert(databricks_sql, catalog, schema_name)
-            kind, storage_location, match = _classify_delta_write(translated, namespace) or delta_write
-        columns, rows = await _execute_delta_write(kind, storage_location, match, catalog, schema_name)
+            kind, table, match = _classify_external_write(translated, namespace) or external_write
+        if external_tables.is_parquet(table):
+            columns, rows = await _execute_parquet_write(kind, table, match, catalog, schema_name)
+        else:
+            columns, rows = await _execute_delta_write(kind, table["storage_location"], match, catalog, schema_name)
         truncated = row_limit is not None and len(rows) > row_limit
         return columns, [None] * len(columns), rows[:row_limit], None, truncated
 

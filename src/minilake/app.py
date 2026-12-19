@@ -165,6 +165,7 @@ async def lifespan(app: FastAPI):
                         await _duckdb_pool.attach_catalog(catalog_name)
                     except Exception as e:
                         logger.warning(f"Failed to re-attach catalog {catalog_name} on restore: {e}")
+                await uc_module.register_old_parquet_tables()
 
         # Older releases stored `/Volumes/...` uploads under dbfs/Volumes,
         # separate from the directories Unity Catalog creates in volumes/.

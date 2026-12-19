@@ -8,6 +8,27 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
+## [1.12.1] - 2026-12-19
+
+### Fixed
+
+- **EXTERNAL Parquet tables show the rows of their files.** Before, MiniLake made an empty table and
+  never read `storage_location`, so every query returned 0 rows. It now reads the folder as Databricks
+  does: new files are visible at once, partition folders such as `year=2024` are columns, and names
+  that start with `_` or `.` are ignored. An `INSERT` writes a new Parquet file.
+- **Notebook export gives the format that you ask for.** `JUPYTER` returns an `.ipynb` file and `HTML`
+  returns a page. Before, every format returned the plain source, with no error.
+
+### Changed
+
+- An EXTERNAL table in a format that MiniLake cannot read, such as CSV or JSON, is now a `501` error.
+  Before, it became an empty table. Without a format, an EXTERNAL table is a Delta table.
+- `UPDATE` and `DELETE` on an EXTERNAL Parquet table are an error, as in Databricks. An `INSERT` into a
+  table with partitions is not supported: write those files with Spark.
+- An export as `DBC` or `R_MARKDOWN` is a `501` error, and an unknown format is a `400`.
+- If an EXTERNAL Parquet table in your saved state already has rows from an `INSERT`, it keeps them and
+  does not read its files. The server log names the table.
+
 ## [1.12.0] - 2026-12-19
 
 ### Added
@@ -791,6 +812,7 @@ server: all working and tested, with `MINILAKE_PERSIST` wired in.
 
 See [FEATURES.md](FEATURES.md) for the full per-feature status of this release.
 
+[1.12.1]: https://github.com/nijanthan-dev/minilake/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/nijanthan-dev/minilake/compare/v1.11.1...v1.12.0
 [1.11.1]: https://github.com/nijanthan-dev/minilake/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/nijanthan-dev/minilake/compare/v1.10.1...v1.11.0

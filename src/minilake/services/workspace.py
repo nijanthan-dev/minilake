@@ -15,6 +15,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Query, Request, Response
 
+from minilake import notebook_export
 from minilake.config import settings
 from minilake.errors import DatabricksError
 from minilake.models.workspace import (
@@ -260,6 +261,29 @@ async def read_file(
     return Response(content=file_path.read_bytes(), media_type="application/octet-stream")
 
 
+def _convert_notebook(normalized: str, content: bytes, fmt: ImportFormat) -> tuple[bytes, str]:
+    """The content of a notebook in another format, and the file extension of that format."""
+    # Without a snapshot, the object type is lost at a restart, so the name and the first line count too.
+    is_notebook = (
+        _state["objects"].get(normalized, {}).get("object_type") == ObjectType.NOTEBOOK.value
+        or normalized.endswith((".py", ".ipynb"))
+        or notebook_export.has_notebook_header(content)
+    )
+    reason = "it is a file, not a notebook"
+    if is_notebook:
+        try:
+            if fmt == ImportFormat.JUPYTER:
+                return notebook_export.to_jupyter(content), "ipynb"
+            return notebook_export.to_html(content, normalized.rsplit("/", 1)[-1]), "html"
+        except ValueError as e:
+            reason = str(e)
+    raise DatabricksError(
+        error_code="INVALID_PARAMETER_VALUE",
+        message=f"Cannot export '{normalized}' as {fmt.value}: {reason}",
+        status_code=400,
+    )
+
+
 @router.get("/workspace/export")
 async def export_object(
     path: str = Query(...),
@@ -273,7 +297,26 @@ async def export_object(
     `state/resources.json`, during `bundle deploy`/`run`): returning the
     usual base64-JSON envelope there instead breaks that state read and
     makes the CLI silently treat the workspace as having no deployed state.
+
+    SOURCE, AUTO and RAW return the stored bytes. JUPYTER and HTML convert a notebook. The
+    others are an error: DBC is an archive format that Databricks does not document, and
+    R_MARKDOWN is for R notebooks.
     """
+    try:
+        fmt = ImportFormat(format or "SOURCE")
+    except ValueError:
+        raise DatabricksError(
+            error_code="INVALID_PARAMETER_VALUE",
+            message=f"Unknown export format '{format}'",
+            status_code=400,
+        )
+    if fmt in (ImportFormat.DBC, ImportFormat.R_MARKDOWN):
+        raise DatabricksError(
+            error_code="NOT_IMPLEMENTED",
+            message=f"Export format '{fmt.value}' is not implemented (use SOURCE, JUPYTER or HTML)",
+            status_code=501,
+        )
+
     normalized = _normalize(path)
     file_path = _resolve(normalized)
 
@@ -284,12 +327,16 @@ async def export_object(
             status_code=404,
         )
 
-    if direct_download:
-        return Response(content=file_path.read_bytes(), media_type="application/octet-stream")
+    content, file_type = file_path.read_bytes(), "py"
+    if fmt in (ImportFormat.JUPYTER, ImportFormat.HTML):
+        content, file_type = _convert_notebook(normalized, content, fmt)
 
-    content_b64 = base64.b64encode(file_path.read_bytes()).decode("ascii")
+    if direct_download:
+        return Response(content=content, media_type="application/octet-stream")
+
+    content_b64 = base64.b64encode(content).decode("ascii")
     return Response(
-        content=ExportResponse(content=content_b64, file_type="py").model_dump_json(),
+        content=ExportResponse(content=content_b64, file_type=file_type).model_dump_json(),
         media_type="application/json",
     )
 

@@ -147,6 +147,38 @@ spark.stop()
     assert counted["rows"][0][0] == 2
 
 
+async def test_parquet_files_of_spark_are_readable_by_sql(mcp):
+    """Spark writes a partitioned Parquet table, with its `_SUCCESS` and `.crc` files."""
+    storage_location = "/data/parquet/pqcat/sch/sales"
+    table = {"name": "sales", "catalog_name": "pqcat", "schema_name": "sch", "table_type": "EXTERNAL"}
+    table |= {"data_source_format": "PARQUET", "storage_location": storage_location}
+    names = {"id": "BIGINT", "sold_at": "TIMESTAMP", "price": "DECIMAL(10,2)", "day": "STRING"}
+    table["columns"] = [{"name": name, "type_text": text} for name, text in names.items()]
+    await mcp.call("create_catalog", {"name": "pqcat"})
+    await mcp.call("create_schema", {"name": "sch", "catalog_name": "pqcat"})
+    await mcp.call("create_table", table)
+
+    script = f"""\
+from pyspark.sql import SparkSession
+
+spark = SparkSession.builder.config("spark.sql.session.timeZone", "UTC").getOrCreate()
+df = spark.sql(
+    "SELECT id, TIMESTAMP '2026-01-31 10:00:00' AS sold_at, CAST(1.5 AS DECIMAL(10,2)) AS price, "
+    "concat('0', id % 2) AS day FROM range(4)"
+)
+df.write.mode("overwrite").partitionBy("day").parquet("{storage_location}")
+spark.stop()
+"""
+    run = await mcp.call("run_python_script", {"script": script, "name": "parquet-write", "timeout_seconds": 900})
+    assert run["succeeded"] is True, f"spark write failed: {run}"
+
+    statement = (
+        "SELECT day, count(*), sum(price) = 3, min(sold_at) = TIMESTAMPTZ '2026-01-31 10:00:00+00' FROM pqcat.sch.sales"
+    )
+    found = await mcp.call("run_sql", {"statement": f"{statement} GROUP BY day ORDER BY day"})
+    assert found["rows"] == [["00", 2, True, True], ["01", 2, True, True]]
+
+
 async def test_spark_resolves_a_table_by_three_part_name(mcp):
     """`spark.table("catalog.schema.table")` against minilake, with no path anywhere.
 

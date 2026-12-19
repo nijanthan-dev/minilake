@@ -9,6 +9,10 @@ minilake stores two kinds of table, and the difference decides everything else:
 | Written by SQL | Directly, fast | Intercepted and run as a real Spark job: correct, and seconds not milliseconds |
 | Visible to Spark | **No**: there are no files | Yes |
 
+An EXTERNAL table can also have the format PARQUET. SQL then reads the Parquet files in
+`storage_location`, with partition folders such as `day=01` as columns, and `INSERT` adds a file.
+`UPDATE` and `DELETE` need a Delta table, as in Databricks. Other formats are an error.
+
 MANAGED is the fast path for test data. EXTERNAL is how you get real Delta semantics and
 anything Spark should see.
 

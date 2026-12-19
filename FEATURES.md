@@ -406,6 +406,15 @@ after each item, run via
 }
 ```
 
+**EXTERNAL Parquet tables** (`data_source_format=PARQUET`, `minilake/external_tables.py`, tests: `tests/test_external_parquet.py`) work the same way, through DuckDB's `read_parquet()`:
+
+- ✅ The data files are in the folder itself, or in partition folders such as `year=2024/month=01`, which become columns with their declared types. Names that start with `_` or `.` are not data.
+- ✅ The declared columns come first, in their order. A file can have fewer or more columns. A table without files has no rows.
+- ✅ `INSERT` writes one new Parquet file. `UPDATE` and `DELETE` are an error, as in Databricks.
+- ⚠️ `INSERT` into a table with partitions is an error. Write those files with Spark.
+- ⚠️ Only local folders can be read. A location such as `s3://` can be registered, but a query on it is an error.
+- 🚫 Other formats (CSV, JSON, ...) return `501 NOT_IMPLEMENTED`.
+
 **Verified end-to-end** (see `tests/unity_catalog/test_delta_tables.py` and the manual validation during development): a real `apache/spark` container writing via `spark-submit`, and the lightweight `deltalake` package, both produce Delta tables that minilake's SQL API reads correctly, including immediately reflecting overwrites (no caching).
 
 **Limitations:**
@@ -501,7 +510,7 @@ after each item, run via
 **Endpoints:**
 
 - `POST /api/2.0/workspace/import`: Import notebook/script (base64 content)
-- `GET /api/2.0/workspace/export`: Export notebook/script (base64 content)
+- `GET /api/2.0/workspace/export`: Export notebook/script (base64 content) as `SOURCE`, `JUPYTER` or `HTML`
 - `GET /api/2.0/workspace/get-status`: Get object metadata (`NOTEBOOK` vs `FILE`)
 - `GET /api/2.0/workspace/list`: List directory contents
 - `POST /api/2.0/workspace/mkdirs`: Create directory
@@ -513,6 +522,8 @@ after each item, run via
 
 - ✅ **Real files on disk** under `data/workspace/`, not fake blobs
 - ✅ Round-trips exact bytes (import then export returns identical content)
+- ✅ `format=JUPYTER` and `format=HTML` convert the notebook, with its Markdown cells, magic commands and cell titles (`minilake/notebook_export.py`, tests: `tests/test_notebook_export.py`). The HTML page shows Markdown as text and loads nothing from the network
+- 🚫 `format=DBC` and `format=R_MARKDOWN` return `501 NOT_IMPLEMENTED`: Databricks does not document the DBC archive, and R Markdown is for R notebooks
 - ✅ Backs Jobs' `notebook_task`/`spark_python_task` (see below): the file a job executes is a real file written here
 - ✅ **`databricks bundle deploy` file sync** works: the `workspace-files/import-file`/`export-file` pair stores any file type (`.pyi`, `.whl`, `terraform.tfstate`, deploy locks); such files report `object_type=FILE`, notebooks report `object_type=NOTEBOOK`
 

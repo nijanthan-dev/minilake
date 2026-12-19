@@ -72,6 +72,8 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         (required for that type; use a path under the shared data volume, e.g.
         `/data/delta/<catalog>/<schema>/<table>`). Write to them with run_python_script,
         or with INSERT/UPDATE/DELETE through run_sql, which minilake runs as a Spark job.
+        EXTERNAL + PARQUET tables read the Parquet files in `storage_location`. INSERT through
+        run_sql adds a file; UPDATE and DELETE are an error, as in Databricks.
 
         Args:
             columns: One dict per column, e.g. `{"name": "id", "type_text": "STRING"}`.
@@ -79,7 +81,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
                 ARRAY<INT>, MAP<STRING,INT>, STRUCT<a:INT>), as do DuckDB's. An
                 unsupported type is rejected with the list of accepted ones.
             data_source_format: Only meaningful with table_type="EXTERNAL", where it must
-                be "DELTA". A MANAGED table is a DuckDB table, never Delta files.
+                be "DELTA" (the default) or "PARQUET". A MANAGED table is a DuckDB table, never Delta files.
         """
         if table_type.upper() == "EXTERNAL" and not data_source_format:
             data_source_format = "DELTA"
