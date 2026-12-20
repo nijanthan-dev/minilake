@@ -88,6 +88,17 @@ def environment_for(
     return environment
 
 
+def engine_environment(task: Task, environments: Optional[List[Dict[str, Any]]]) -> Environment:
+    """The environment of a task that always runs in a serverless container, also if it names a cluster."""
+    if task.environment_key is None:
+        packages = [library.pypi.package for library in task.libraries or [] if library.pypi]
+        return Environment(LATEST_VERSION, packages)
+    environment = _environment(_spec(task.environment_key, environments, task.task_key))
+    if environment.version in OLDER_VERSIONS:
+        return Environment(VERSIONS[0], environment.dependencies)
+    return environment
+
+
 def is_available() -> bool:
     """Serverless needs Docker. The subprocess executor has no Spark at all."""
     return docker_executor._executor_mode() != "subprocess"

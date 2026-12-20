@@ -51,6 +51,8 @@ dependencies = [
     "cryptography>=42.0",
     "pytz>=2024.1",
     "sqlglot>=30.0,<31",
+    # Git folders, without the `git` program.
+    "dulwich>=1.2,<2",
 ]
 
 # Keep this below `dependencies`: a `[table]` header ends the parent table, so anything

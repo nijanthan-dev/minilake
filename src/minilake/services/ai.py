@@ -1,6 +1,6 @@
-"""`ai_query`, with a model server that the user runs.
+"""`ai_query` and embeddings, with a model server that the user runs.
 
-Databricks has its own models. MiniLake has none, so `ai_query` is off until the user sets
+Databricks has its own models. MiniLake has none, so both are off until the user sets
 MINILAKE_AI_URL to an OpenAI-compatible server. The address must be on this machine or in a private
 network: the requests can hold the data of the user, and MiniLake never sends that to the internet.
 """
@@ -10,7 +10,7 @@ import ipaddress
 import json
 import logging
 import socket
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
 import httpx
@@ -31,12 +31,12 @@ def _setting_error(message: str) -> DatabricksError:
     return DatabricksError("INVALID_PARAMETER_VALUE", message)
 
 
-async def _local_address() -> str:
+async def _local_address(user: str = "ai_query") -> str:
     """The address of the model server. Raises if it is not set, or not local."""
     url = settings.ai_url.strip().rstrip("/")
     if not url:
         raise _setting_error(
-            "ai_query needs a model server. Set MINILAKE_AI_URL to one that you run, for example "
+            f"{user} needs a model server. Set MINILAKE_AI_URL to one that you run, for example "
             "http://host.docker.internal:11434/v1 for a server on the machine that runs Docker"
         )
     parts = urlsplit(url)
@@ -128,3 +128,32 @@ async def ai_query(req: AiQueryRequest) -> AiQueryResponse:
         return AiQueryResponse(error=f"Cannot reach the model server: {type(e).__name__}{hint}")
     except (ValueError, LookupError, TypeError):
         return AiQueryResponse(error="The answer of the model server does not have the format of OpenAI")
+
+
+_EMBEDDING_BATCH = 64
+
+
+async def embeddings(endpoint: str, texts: List[str]) -> List[List[float]]:
+    """One vector for each text, from the model server. Raises if there is no server, or no answer."""
+    url = await _local_address("An index that makes its own embeddings")
+    model = settings.ai_embedding_model or endpoint
+    found: List[List[float]] = []
+    try:
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=_TIMEOUT_SECONDS) as client:
+            for start in range(0, len(texts), _EMBEDDING_BATCH):
+                some = texts[start : start + _EMBEDDING_BATCH]
+                answer = await client.post(f"{url}/embeddings", json={"model": model, "input": some})
+                if answer.status_code != 200:
+                    raise _setting_error(
+                        f"The model server returned HTTP status {answer.status_code} for the embedding model '{model}': "
+                        f"{answer.text[:500]}"
+                    )
+                vectors = [one["embedding"] for one in sorted(answer.json()["data"], key=lambda one: one["index"])]
+                if len(vectors) != len(some):
+                    raise ValueError("wrong number of vectors")
+                found += vectors
+    except httpx.HTTPError as e:
+        raise _setting_error(f"Cannot reach the model server of MINILAKE_AI_URL: {type(e).__name__}") from e
+    except (ValueError, LookupError, TypeError) as e:
+        raise _setting_error("The answer of the model server does not have the format of OpenAI") from e
+    return found

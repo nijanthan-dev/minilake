@@ -153,7 +153,7 @@ class _Loader:
         name, rest = _magic(lines[first], cell)
         if name not in _CELL_MAGICS:
             return _python_steps(lines, cell)
-        if any(line.text.strip() and not line.text.lstrip().startswith("#") for line in lines[:first]):
+        if any(line.text.strip() and not line.text.lstrip().startswith(("#", "--")) for line in lines[:first]):
             raise _unsupported(lines[first], cell, f"%{name}", "It must be the first line of its cell.")
         if name in _TEXT_MAGICS:
             return []

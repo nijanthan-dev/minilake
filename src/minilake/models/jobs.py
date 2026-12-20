@@ -56,6 +56,7 @@ class NotebookTask(BaseModel):
 
     notebook_path: str
     base_parameters: Optional[Dict[str, str]] = None
+    source: Optional[str] = None  # WORKSPACE or GIT
 
 
 class SparkPythonTask(BaseModel):
@@ -63,6 +64,7 @@ class SparkPythonTask(BaseModel):
 
     python_file: str
     parameters: Optional[List[str]] = None
+    source: Optional[str] = None  # WORKSPACE or GIT
 
 
 class PythonWheelTask(BaseModel):
@@ -91,6 +93,7 @@ class SqlTaskFile(BaseModel):
     """A .sql file stored in the workspace, referenced by a sql_task."""
 
     path: str
+    source: Optional[str] = None  # WORKSPACE or GIT
 
 
 class SqlTaskQuery(BaseModel):
@@ -193,6 +196,8 @@ class Task(BaseModel):
     condition_task: Optional[Dict[str, Any]] = None
     for_each_task: Optional[Dict[str, Any]] = None
     run_job_task: Optional[Dict[str, Any]] = None
+    pipeline_task: Optional[Dict[str, Any]] = None
+    dbt_task: Optional[Dict[str, Any]] = None
     alert_task: Optional[Dict[str, Any]] = None
     dashboard_task: Optional[Dict[str, Any]] = None
     environment_key: Optional[str] = None
@@ -380,6 +385,8 @@ class RunTaskInfo(BaseModel):
     sql_task: Optional[SqlTask] = None
     python_wheel_task: Optional[PythonWheelTask] = None
     condition_task: Optional[Dict[str, Any]] = None
+    pipeline_task: Optional[Dict[str, Any]] = None
+    dbt_task: Optional[Dict[str, Any]] = None
     attempt_number: Optional[int] = None
     start_time: Optional[int] = None
     end_time: Optional[int] = None

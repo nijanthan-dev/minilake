@@ -92,22 +92,34 @@ def _file_metadata(normalized: str, object_type: ObjectType) -> dict[str, Any]:
     }
 
 
-def _directory_object_id(normalized: str) -> int:
-    """Get (lazily assigning and caching) a directory's object_id.
+def _object_id(normalized: str) -> int:
+    """The object_id of an object, which gets one when somebody asks for the first time.
 
-    Files get an object_id from the import/create call that first writes
-    them into `_state["objects"]`. Directories are never explicitly
-    "created" that way: they come into being as a side effect of an
-    import's `mkdir(parents=True)` or a `workspace/mkdirs` call, so this
-    assigns one the first time a directory is addressed by get-status/list
-    and remembers it for next time. The Databricks CLI/SDK (and the VS Code
-    extension) require every workspace object, directories included, to
-    carry an object_id; the real API never omits it.
+    A file that comes from an import call has one already. A folder, or a file from Git, has none.
+    The Databricks CLI, the SDK and the VS Code extension need one for each object.
     """
     entry = _state["objects"].setdefault(normalized, {})
     if "object_id" not in entry:
         entry["object_id"] = _next_id()
     return entry["object_id"]
+
+
+def mark_git_folder(path: str, object_id: int) -> None:
+    """Show this folder as a Git folder (`REPO`), with the ID of the Repos API."""
+    _state["objects"][_normalize(path)] = {"object_type": ObjectType.REPO.value, "object_id": object_id}
+
+
+def forget_folder(path: str) -> None:
+    """Delete a folder with its files, and what MiniLake knows about them."""
+    normalized = _normalize(path)
+    shutil.rmtree(_resolve(normalized), ignore_errors=True)
+    for key in [key for key in _state["objects"] if key == normalized or key.startswith(f"{normalized}/")]:
+        del _state["objects"][key]
+
+
+def _folder_type(normalized: str) -> ObjectType:
+    is_repo = _state["objects"].get(normalized, {}).get("object_type") == ObjectType.REPO.value
+    return ObjectType.REPO if is_repo else ObjectType.DIRECTORY
 
 
 def ensure_user_home() -> None:
@@ -159,7 +171,7 @@ async def _import_request(request: Request) -> ImportWorkspaceRequest:
 
 @router.post("/workspace/import")
 async def import_object(req: ImportWorkspaceRequest = Depends(_import_request)) -> dict:
-    """Import a notebook/file into the workspace (SOURCE format, PYTHON only).
+    """Import a notebook (SOURCE format, PYTHON only), or any file with the format RAW.
 
     AUTO is accepted as an alias for SOURCE: the real API infers the format
     from the path/content when the caller doesn't pin one down, and the VS
@@ -169,11 +181,12 @@ async def import_object(req: ImportWorkspaceRequest = Depends(_import_request)) 
     either way, treating the two the same is exact, not just a shortcut.
     """
     fmt = req.format or ImportFormat.SOURCE
-    if fmt not in (ImportFormat.SOURCE, ImportFormat.AUTO):
+    if fmt not in (ImportFormat.SOURCE, ImportFormat.AUTO, ImportFormat.RAW):
         raise DatabricksError(
-            "NOT_IMPLEMENTED", f"Import format '{fmt.value}' is not implemented (only SOURCE/AUTO are supported)"
+            "NOT_IMPLEMENTED",
+            f"Import format '{fmt.value}' is not implemented (only SOURCE, AUTO and RAW are supported)",
         )
-    if req.language is not None and req.language != Language.PYTHON:
+    if fmt is not ImportFormat.RAW and req.language not in (None, Language.PYTHON):
         raise DatabricksError(
             "NOT_IMPLEMENTED", f"Language '{req.language.value}' is not implemented (only PYTHON is supported)"
         )
@@ -182,7 +195,10 @@ async def import_object(req: ImportWorkspaceRequest = Depends(_import_request)) 
         content = base64.b64decode(req.content, validate=True) if req.content else b""
     except Exception as e:
         raise DatabricksError("INVALID_REQUEST", f"Invalid base64 content: {e}")
-    store_file(req.path, content, ObjectType.NOTEBOOK, bool(req.overwrite), language=Language.PYTHON.value)
+    if fmt is ImportFormat.RAW:
+        store_file(req.path, content, ObjectType.FILE, bool(req.overwrite))
+    else:
+        store_file(req.path, content, ObjectType.NOTEBOOK, bool(req.overwrite), language=Language.PYTHON.value)
     return {}
 
 
@@ -310,6 +326,30 @@ async def export_object(
     )
 
 
+def _object_info(normalized: str, file: Path) -> ObjectInfo:
+    if file.is_dir():
+        object_id = _object_id(normalized)
+        return ObjectInfo(object_type=_folder_type(normalized), path=normalized, object_id=object_id)
+    object_id = _object_id(normalized)
+    meta = _state["objects"][normalized]
+    obj_type, language = meta.get("object_type"), Language.PYTHON
+    if obj_type is None:
+        # No call created this file: it is from Git, or from before a restart. Its first line tells the type.
+        with file.open("rb") as start:
+            found = notebook_export.language_of(start.read(100))
+        obj_type = ObjectType.NOTEBOOK if found else ObjectType.FILE
+        language = Language(found.upper()) if found else language
+    return ObjectInfo(
+        object_type=obj_type,
+        path=normalized,
+        language=language if obj_type == ObjectType.NOTEBOOK else None,
+        object_id=object_id,
+        size=file.stat().st_size,
+        created_at=meta.get("created_at"),
+        modified_at=meta.get("modified_at"),
+    )
+
+
 @router.get("/workspace/get-status", response_model=ObjectInfo)
 async def get_status(path: str = Query(...)) -> ObjectInfo:
     """Get metadata for a workspace object."""
@@ -319,24 +359,7 @@ async def get_status(path: str = Query(...)) -> ObjectInfo:
     if not file_path.exists():
         raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"Path '{normalized}' not found")
 
-    if file_path.is_dir():
-        return ObjectInfo(
-            object_type=ObjectType.DIRECTORY,
-            path=normalized,
-            object_id=_directory_object_id(normalized),
-        )
-
-    meta = _state["objects"].get(normalized, {})
-    obj_type = ObjectType(meta.get("object_type", ObjectType.FILE.value))
-    return ObjectInfo(
-        object_type=obj_type,
-        path=normalized,
-        language=Language.PYTHON if obj_type == ObjectType.NOTEBOOK else None,
-        object_id=meta.get("object_id"),
-        size=file_path.stat().st_size,
-        created_at=meta.get("created_at"),
-        modified_at=meta.get("modified_at"),
-    )
+    return _object_info(normalized, file_path)
 
 
 @router.get("/workspace/list", response_model=ListWorkspaceResponse)
@@ -355,28 +378,7 @@ async def list_objects(path: str = Query(...)) -> ListWorkspaceResponse:
         if not child.exists():  # a link without a target
             continue
         child_path = f"{normalized.rstrip('/')}/{child.name}"
-        if child.is_dir():
-            objects.append(
-                ObjectInfo(
-                    object_type=ObjectType.DIRECTORY,
-                    path=child_path,
-                    object_id=_directory_object_id(child_path),
-                )
-            )
-        else:
-            meta = _state["objects"].get(child_path, {})
-            obj_type = ObjectType(meta.get("object_type", ObjectType.FILE.value))
-            objects.append(
-                ObjectInfo(
-                    object_type=obj_type,
-                    path=child_path,
-                    language=Language.PYTHON if obj_type == ObjectType.NOTEBOOK else None,
-                    object_id=meta.get("object_id"),
-                    size=child.stat().st_size,
-                    created_at=meta.get("created_at"),
-                    modified_at=meta.get("modified_at"),
-                )
-            )
+        objects.append(_object_info(child_path, child))
     return ListWorkspaceResponse(objects=objects)
 
 
@@ -395,13 +397,14 @@ async def list_objects_v3(parent: str = Query(...), page: Page = Depends()) -> D
     page.size = min(page.size or 100, 1000)
     found = []
     for entry in (await list_objects(parent)).objects:
+        is_folder = entry.object_type in (ObjectType.DIRECTORY, ObjectType.REPO)
         shown = {
             "path": prefix + entry.path,
             "object_type": entry.object_type.value,
             "object_id": entry.object_id,
             "create_time": _rfc3339(entry.created_at),
             "update_time": _rfc3339(entry.modified_at),
-            "directory_info": {"is_git_folder": False} if entry.object_type is ObjectType.DIRECTORY else None,
+            "directory_info": {"is_git_folder": entry.object_type is ObjectType.REPO} if is_folder else None,
         }
         found.append({key: value for key, value in shown.items() if value is not None})
     return page.of("objects", found)
@@ -428,12 +431,7 @@ async def delete_object(req: DeleteWorkspaceRequest) -> dict:
     if target.is_dir():
         if not req.recursive and any(target.iterdir()):
             raise DatabricksError("INVALID_REQUEST", f"Directory '{normalized}' is not empty (set recursive=true)")
-        shutil.rmtree(target)
-        _state["objects"].pop(normalized, None)
-        prefix = normalized.rstrip("/") + "/"
-        for key in list(_state["objects"].keys()):
-            if key.startswith(prefix):
-                del _state["objects"][key]
+        forget_folder(normalized)
     else:
         target.unlink()
         _state["objects"].pop(normalized, None)

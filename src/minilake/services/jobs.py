@@ -16,14 +16,15 @@ import re
 import time
 from collections import defaultdict, deque
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Query, Request
+from fastapi.responses import FileResponse
 from pydantic import ValidationError
 
-from minilake import docker_executor, notebook_export, notebook_source, serverless
+from minilake import dbt_runner, docker_executor, notebook_export, notebook_source, serverless
 from minilake.errors import DatabricksError, invalid_fields_error
 from minilake.models.jobs import (
     CancelAllRunsRequest,
@@ -62,6 +63,8 @@ from minilake.services import identity, job_flow, workspace
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/2.2/jobs", tags=["jobs"])
+router_files = APIRouter(prefix="/_minilake/jobs", tags=["jobs"])
+routers = [router, router_files]
 
 _state: Dict[str, Any] = {
     "jobs": {},  # job_id (int) -> {job_id, created_time, creator_user_name, settings: dict}
@@ -183,11 +186,17 @@ def _task_graph_error(tasks: List[Task]) -> Optional[str]:
     return None
 
 
-def _validate_tasks(tasks: List[Task], environments: Optional[List[Dict[str, Any]]]) -> None:
+def _validate(settings: Dict[str, Any]) -> List[Task]:
+    """The tasks of a job or of a submitted run, or the error that Databricks gives for them."""
+    tasks, environments = _tasks_from_settings(settings), settings.get("environments")
+    git_folder = "/" if settings.get("git_source") else None
     error = _task_graph_error(tasks)
     try:
         for task in tasks:
-            error = error or job_flow.check_flow_task(task.task_key, task.model_dump(exclude_none=True))
+            job_flow.in_git_folder(task, git_folder)
+            error = error or job_flow.check_flow_task(
+                task.task_key, task.model_dump(exclude_none=True), git_folder is not None
+            )
             serverless.check_task(task, environments)
             if task.for_each_task and not error:
                 serverless.check_task(Task(**task.for_each_task["task"]), environments)
@@ -195,7 +204,11 @@ def _validate_tasks(tasks: List[Task], environments: Optional[List[Dict[str, Any
         error = error or str(e)
     if error:
         raise DatabricksError("INVALID_PARAMETER_VALUE", error)
+    return tasks
 
+
+# What a submitted run carries itself, because it has no job.
+_SUBMITTED_FIELDS = ("tasks", "job_clusters", "environments", "timeout_seconds", "git_source")
 
 # The arrays that `jobs/update` merges, with the field that identifies an entry.
 _ARRAY_KEYS = {"tasks": "task_key", "job_clusters": "job_cluster_key", "environments": "environment_key"}
@@ -243,14 +256,15 @@ def _tasks_from_settings(settings: Dict[str, Any]) -> List[Task]:
 @router.post("/create", response_model=CreateJobResponse)
 async def create_job(req: CreateJobRequest) -> CreateJobResponse:
     """Create a new job."""
-    _validate_tasks(req.tasks or [], [e.model_dump() for e in req.environments or []])
+    settings = req.model_dump(exclude_none=True)
+    _validate(settings)
     job_id = _next_job_id()
     now_ms = int(time.time() * 1000)
     _state["jobs"][job_id] = {
         "job_id": job_id,
         "created_time": now_ms,
         "creator_user_name": "minilake-user",
-        "settings": req.model_dump(exclude_none=True),
+        "settings": settings,
     }
     logger.info(f"Created job {job_id}: {req.name}")
     return CreateJobResponse(job_id=job_id)
@@ -312,7 +326,7 @@ async def update_job(req: UpdateJobRequest) -> dict:
             new_settings[array] = [entry for entry in entries if entry.get(_ARRAY_KEYS[array]) != name]
         else:
             new_settings.pop(field, None)
-    _validate_tasks(_tasks_from_settings(new_settings), new_settings.get("environments"))
+    _validate(new_settings)
     job["settings"] = new_settings
     return {}
 
@@ -322,7 +336,7 @@ async def reset_job(req: ResetJobRequest) -> dict:
     """Replace a job's settings entirely."""
     job = _job_or_404(req.job_id)
     new_settings = req.new_settings.model_dump(exclude_none=True)
-    _validate_tasks(_tasks_from_settings(new_settings), new_settings.get("environments"))
+    _validate(new_settings)
     job["settings"] = new_settings
     return {}
 
@@ -429,6 +443,7 @@ class _Context:
     argv: List[str]
     environments: Optional[List[Dict[str, Any]]]
     job_clusters: Dict[str, Any]
+    task_run_id: int = 0
 
 
 async def _execute_sql_task(task: Task, context: _Context) -> _Outcome:
@@ -610,6 +625,65 @@ async def _execute_for_each_task(task: Task, context: _Context) -> _Outcome:
     return _Outcome(f"{succeeded} of {len(inputs)} iterations succeeded", message, result_state, shown)
 
 
+async def _execute_pipeline_task(task: Task, context: _Context) -> _Outcome:
+    """Start an update of a pipeline, and wait for its end."""
+    from minilake.services import pipelines
+
+    request = dict(task.pipeline_task)
+    pipeline_id = request.pop("pipeline_id", None)
+    if not pipeline_id:
+        raise DatabricksError("INVALID_PARAMETER_VALUE", "pipeline_task needs a pipeline_id")
+    update = await pipelines.start(pipeline_id, {**request, "cause": "JOB_TASK"})
+    handle = _stop_handles.get((_current_run.get() or {}).get("run_id"))
+    limit = time.monotonic() + task.timeout_seconds if task.timeout_seconds else None
+    timed_out = False
+    while not update.task.done():
+        await asyncio.wait({update.task}, timeout=0.2)
+        timed_out = timed_out or (limit is not None and time.monotonic() > limit)
+        if timed_out or (handle is not None and handle.stopped):
+            update.handle.stop()
+    update_id, state = update.record["update_id"], update.record["state"]
+    logs, reason = pipelines.report(pipeline_id, update_id)
+    result_state, message = RunResultState.SUCCESS, None
+    if timed_out:
+        result_state, message = RunResultState.TIMEDOUT, "Task execution timed out"
+    elif state == "CANCELED":
+        result_state, message = RunResultState.CANCELED, f"The update {update_id} was canceled"
+    elif state != "COMPLETED":
+        result_state, message = RunResultState.FAILED, f"The update {update_id} failed. {reason or ''}".strip()
+    return _Outcome(logs, message, result_state)
+
+
+async def _execute_dbt_task(task: Task, context: _Context) -> _Outcome:
+    """Run dbt in a serverless container, with the Spark in there as its SQL warehouse."""
+    from minilake.services import unity_catalog
+
+    dbt, task_run_id, run = task.dbt_task, context.task_run_id, _current_run.get() or {}
+    project = workspace.resolve_workspace_path(dbt["project_directory"])
+    if not project.is_dir():
+        raise DatabricksError("RESOURCE_DOES_NOT_EXIST", f"'{dbt['project_directory']}' is not a workspace folder")
+    if not serverless.is_available():
+        raise DatabricksError("INVALID_STATE", "A dbt_task needs Docker, because dbt runs in a serverless container")
+    try:
+        environment = serverless.engine_environment(task, context.environments)
+    except serverless.ServerlessError as e:
+        raise DatabricksError("INVALID_PARAMETER_VALUE", str(e)) from e
+    plan = {
+        "commands": dbt["commands"],
+        "profiles_directory": dbt.get("profiles_directory"),
+        "warehouse_id": dbt.get("warehouse_id"),
+        "catalog": dbt.get("catalog") or unity_catalog.DEFAULT_CATALOG_NAME,
+        "schema": dbt.get("schema") or "default",
+    }
+    handle = _stop_handles.get(run.get("run_id"))
+    result = await dbt_runner.run(environment, project, plan, task_run_id, task.timeout_seconds or None, handle)
+    output = {}
+    if dbt_runner.artifacts(task_run_id).exists():
+        output["dbt_output"] = {"artifacts_link": f"{router_files.prefix}/dbt-artifacts/{task_run_id}"}
+    result_state, message = _container_result(result, run)
+    return _Outcome(result.logs, message, result_state, output=output)
+
+
 _LOCAL_EXECUTORS: Dict[str, Callable[[Task, _Context], Awaitable[_Outcome]]] = {
     "sql_task": _execute_sql_task,
     "alert_task": _execute_alert_task,
@@ -617,6 +691,8 @@ _LOCAL_EXECUTORS: Dict[str, Callable[[Task, _Context], Awaitable[_Outcome]]] = {
     "condition_task": _execute_condition_task,
     "run_job_task": _execute_run_job_task,
     "for_each_task": _execute_for_each_task,
+    "pipeline_task": _execute_pipeline_task,
+    "dbt_task": _execute_dbt_task,
 }
 
 
@@ -767,7 +843,7 @@ async def _execute_task(task: Task, context: _Context, task_run_id: int, own: Di
     try:
         task = _task_with_values(task, context.references, own)
         if execute := _local_executor(task):
-            outcome = await execute(task, context)
+            outcome = await execute(task, replace(context, task_run_id=task_run_id))
             error = outcome.message if outcome.result_state in _FAILED_STATES else None
             _store_output(task_run_id, outcome.logs, error, details=outcome.output)
             return ended(outcome.result_state, outcome.message, **outcome.shown)
@@ -845,15 +921,22 @@ async def _execute_task(task: Task, context: _Context, task_run_id: int, own: Di
     _store_output(task_run_id, result.logs, result.error, output.get("result"))
     if output.get("task_values"):
         task_values[task.task_key] = output["task_values"]
+    return ended(*_container_result(result, run))
+
+
+def _container_result(
+    result: docker_executor.ExecutionResult, run: Dict[str, Any]
+) -> Tuple[RunResultState, Optional[str]]:
+    """How a task ended that ran in a container."""
     if result.timed_out:
-        return ended(RunResultState.TIMEDOUT, "Task execution timed out")
+        return RunResultState.TIMEDOUT, "Task execution timed out"
     if result.stopped:
-        return ended(*_stopped_result(run))
+        return _stopped_result(run)
     if result.error:
-        return ended(RunResultState.FAILED, result.error)
+        return RunResultState.FAILED, result.error
     if result.exit_code == 0:
-        return ended(RunResultState.SUCCESS)
-    return ended(RunResultState.FAILED, f"Task exited with code {result.exit_code}")
+        return RunResultState.SUCCESS, None
+    return RunResultState.FAILED, f"Task exited with code {result.exit_code}"
 
 
 async def _run_serverless(
@@ -985,10 +1068,17 @@ async def _execute_run_tasks(run_id: int, argv: List[str], params: RunNowRequest
         task_source = (job["settings"].get("tasks") if job else []) or []
     tasks = [Task(**t) for t in task_source]
     # A submitted run carries these fields itself, like its tasks.
-    settings = (
-        job["settings"] if job else {k: run.get(f"_{k}") for k in ("job_clusters", "environments", "timeout_seconds")}
-    )
+    settings = job["settings"] if job else {field: run.get(f"_{field}") for field in _SUBMITTED_FIELDS}
     graph_error = _task_graph_error(tasks)
+    if settings.get("git_source") and not graph_error:
+        from minilake.services import repos
+
+        try:
+            folder, snapshot = await repos.job_folder(settings["git_source"])
+            run["git_source"] = {**settings["git_source"], "git_snapshot": snapshot}
+            tasks = [job_flow.in_git_folder(task, folder) for task in tasks]
+        except DatabricksError as e:
+            graph_error = e.message
     if graph_error:
         end_ms = int(time.time() * 1000)
         run["tasks"] = [
@@ -1004,7 +1094,7 @@ async def _execute_run_tasks(run_id: int, argv: List[str], params: RunNowRequest
             "result_state": RunResultState.FAILED.value,
             "state_message": graph_error,
         }
-        logger.warning("Run %s rejected an invalid task graph: %s", run_id, graph_error)
+        logger.warning("Run %s cannot start its tasks: %s", run_id, graph_error)
         return
 
     if params.only:
@@ -1163,8 +1253,7 @@ def _start_job_run(req: RunNowRequest, **fields: Any) -> Tuple[int, "asyncio.Tas
     if req.job_id not in _state["jobs"]:
         raise DatabricksError("NOT_FOUND", f"Job {req.job_id} not found")
     settings = _state["jobs"][req.job_id]["settings"]
-    tasks = _tasks_from_settings(settings)
-    _validate_tasks(tasks, settings.get("environments"))
+    tasks = _validate(settings)
     if unknown := set(req.only or []) - {task.task_key for task in tasks}:
         raise DatabricksError("INVALID_PARAMETER_VALUE", f"The job has no task '{sorted(unknown)[0]}'")
     run_id = _next_run_id()
@@ -1209,18 +1298,15 @@ async def submit_run(req: SubmitRunRequest) -> SubmitRunResponse:
             logger.info(f"Submit with idempotency_token '{token}' reused run {existing}")
             return SubmitRunResponse(run_id=existing)
 
-    environments = [e.model_dump(exclude_none=True) for e in req.environments or []]
-    _validate_tasks(req.tasks, environments)
+    settings = req.model_dump(exclude_none=True)
+    _validate(settings)
 
     run_id = _next_run_id()
     _new_run(
         run_id,
         job_id=None,
         run_name=req.run_name or f"submit-{run_id}",
-        _tasks=[t.model_dump(exclude_none=True) for t in req.tasks],
-        _job_clusters=[c.model_dump(exclude_none=True) for c in req.job_clusters or []],
-        _environments=environments,
-        _timeout_seconds=req.timeout_seconds,
+        **{f"_{field}": settings.get(field) for field in _SUBMITTED_FIELDS},
     )
     if token:
         _state["submit_tokens"][token] = run_id
@@ -1309,6 +1395,7 @@ def _run_view(request: Request, run: Dict[str, Any], with_tasks: bool = True) ->
         repair_history=_repair_history(run),
         tasks=tasks if with_tasks else None,
         run_page_url=_run_page_url(request, run["job_id"], run_id),
+        git_source=run.get("git_source"),
     )
 
 
@@ -1469,17 +1556,30 @@ async def delete_run(req: DeleteRunRequest) -> dict:
         raise DatabricksError("NOT_FOUND", f"Run {req.run_id} not found")
     if _is_active(_state["runs"][req.run_id]):
         raise DatabricksError("INVALID_STATE", f"Run {req.run_id} is still active")
-    del _state["runs"][req.run_id]
+    run = _state["runs"].pop(req.run_id)
+    dbt_runner.forget([task["run_id"] for task in run.get("tasks") or [] if task.get("run_id")])
     return {}
 
 
+@router_files.get("/dbt-artifacts/{task_run_id}")
+async def get_dbt_artifacts(task_run_id: int) -> FileResponse:
+    """The files that dbt wrote in a dbt_task, as an archive. The output of the task has the link."""
+    archive = dbt_runner.artifacts(task_run_id)
+    if not archive.exists():
+        raise DatabricksError("NOT_FOUND", f"The task run {task_run_id} has no dbt artifacts")
+    return FileResponse(archive, media_type="application/gzip", filename=f"dbt-artifacts-{task_run_id}.tar.gz")
+
+
 @router.get("/runs/get-output", response_model=RunOutputResponse)
-async def get_run_output(run_id: int = Query(...)) -> RunOutputResponse:
+async def get_run_output(request: Request, run_id: int = Query(...)) -> RunOutputResponse:
     """Get the real stdout/stderr/error captured for a run (or a single task run)."""
     task_outputs = _state.get("task_outputs", {})
 
     if run_id in task_outputs:
         out = task_outputs[run_id]
+        if dbt := out.get("dbt_output"):
+            link = f"{str(request.base_url).rstrip('/')}{dbt['artifacts_link']}"
+            out = {**out, "dbt_output": {**dbt, "artifacts_link": link}}
         return RunOutputResponse(**out)
 
     if run_id in _state["runs"]:
@@ -1561,5 +1661,6 @@ async def reset() -> None:
     for handle in _stop_handles.values():
         handle.stop()
     _stop_handles.clear()
+    dbt_runner.forget_all()
     _state.clear()
     _state.update(jobs={}, runs={}, task_outputs={}, submit_tokens={}, run_now_tokens={}, next_job_id=1, next_run_id=1)

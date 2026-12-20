@@ -27,9 +27,14 @@ class Cell:
     title: Optional[str] = None
 
 
-def has_notebook_header(content: bytes) -> bool:
+def language_of(content: bytes) -> Optional[str]:
+    """The language of a notebook by its first line, or None for other files."""
     first_line = content.removeprefix(b"\xef\xbb\xbf").split(b"\n", 1)[0]
-    return first_line.decode("utf-8", errors="replace").strip() in _HEADERS
+    return _HEADERS.get(first_line.decode("utf-8", errors="replace").strip(), (None,))[0]
+
+
+def has_notebook_header(content: bytes) -> bool:
+    return language_of(content) is not None
 
 
 def to_jupyter(content: bytes) -> bytes:

@@ -36,10 +36,17 @@ def _normalize(path: str) -> str:
     return path
 
 
+def _record_path(path: str) -> Optional[Path]:
+    """The folder or the file of a model version or of an MLflow run, which have their own roots."""
+    from minilake.services import mlflow_tracking, uc_models
+
+    return uc_models.files_of(path) or mlflow_tracking.files_of(path)
+
+
 @path_errors()
 def _resolve(path: str) -> Path:
     normalized = _normalize(path)
-    volume_path = resolve_volume_path(normalized)
+    volume_path = resolve_volume_path(normalized) or _record_path(normalized)
     if volume_path is not None:
         return volume_path
 
@@ -53,6 +60,13 @@ def _resolve(path: str) -> Path:
 def _last_modified_header(real_path: Path) -> str:
     dt = datetime.fromtimestamp(real_path.stat().st_mtime, tz=timezone.utc)
     return dt.strftime("%a, %d %b %Y %H:%M:%S GMT")
+
+
+@router.get("/endpoints", summary="List the addresses for file transfers")
+async def list_endpoints(request: Request) -> dict:
+    """The SDK asks for this before a transfer. MiniLake has one address: its own."""
+    url = request.base_url
+    return {"endpoints": [{"api": "FILES_API", "api_version": "2.0", "scheme": url.scheme, "hostname": url.netloc}]}
 
 
 @router.put("/files/{file_path:path}")

@@ -10,6 +10,7 @@ source. "Databricks" is a trademark of Databricks, Inc. MiniLake is not a produc
 | --- | --- | --- |
 | Debian packages and Python | Their own, mostly GPL, MIT, BSD, and PSF-2.0 | `/usr/share/doc/*/copyright`, `/usr/share/common-licenses` |
 | Python packages | Their own, mostly MIT, BSD, and Apache-2.0 | `/usr/local/lib/python3.14/site-packages/*.dist-info` |
+| dulwich, for Git folders | Apache-2.0, at your choice GPL-2.0 or later | `/usr/local/lib/python3.14/site-packages/dulwich-*.dist-info` |
 | DuckDB extension `delta` | MIT | [duckdb/duckdb-delta](https://github.com/duckdb/duckdb-delta) |
 | JavaScript packages of the web UI | Their own, mostly MIT | `/ui/licenses.txt` on the MiniLake server |
 | Delta Lake 3.2.1, Unity Catalog 0.2.1, and the jars they need | Apache-2.0, and others that are in the jars | `/usr/share/common-licenses/Apache-2.0` |

@@ -57,7 +57,7 @@ FROM ubuntu:24.04
 COPY --from=engine /opt /opt
 ARG ENVIRONMENT
 RUN apt-get update -qq && \
-    apt-get install -y -qq --no-install-recommends python3 openjdk-17-jre-headless libpq5 libgomp1 ca-certificates procps > /dev/null && \
+    apt-get install -y -qq --no-install-recommends python3 openjdk-17-jre-headless libpq5 libgomp1 ca-certificates git procps > /dev/null && \
     rm -rf /var/lib/apt/lists/* && \
     ln -s /usr/bin/python3 /usr/local/bin/python && \
     useradd --uid 185 --gid 0 --create-home spark && \

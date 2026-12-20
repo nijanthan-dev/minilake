@@ -53,6 +53,10 @@ _SCALARS: Dict[str, Tuple[str, str, str, str]] = {
     "DATE": ("DATE", "DATE", "date", "date"),
     "TIMESTAMP": ("TIMESTAMP", "TIMESTAMP", "timestamp", "timestamp"),
     "TIMESTAMP_NTZ": ("TIMESTAMP", "TIMESTAMP_NTZ", "timestamp_ntz", "timestamp_ntz"),
+    "TIMESTAMP_LTZ": ("TIMESTAMP", "TIMESTAMP", "timestamp", "timestamp"),
+    # What DuckDB reports for a TIMESTAMP that Spark wrote to a Delta table.
+    "TIMESTAMP WITH TIME ZONE": ("TIMESTAMP WITH TIME ZONE", "TIMESTAMP", "timestamp", "timestamp"),
+    "TIMESTAMPTZ": ("TIMESTAMP WITH TIME ZONE", "TIMESTAMP", "timestamp", "timestamp"),
     "BINARY": ("BLOB", "BINARY", "binary", "binary"),
     "BLOB": ("BLOB", "BINARY", "binary", "binary"),
     "INTERVAL": ("INTERVAL", "INTERVAL", "interval", "interval"),

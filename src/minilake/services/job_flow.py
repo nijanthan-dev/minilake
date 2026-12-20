@@ -4,10 +4,12 @@ These are plain functions on the settings and the results of tasks. `jobs.py` ru
 """
 
 import json
+import posixpath
 import re
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
+from minilake import dbt_runner
 from minilake.errors import DatabricksError
 
 # The fields of each task type that can have a dynamic value, such as {{tasks.load.values.rows}}.
@@ -21,6 +23,8 @@ PARAMETER_FIELDS = {
     "run_job_task": ("job_parameters", "notebook_params", "python_named_params", "python_params", "sql_params"),
     "alert_task": ("parameters",),
     "dashboard_task": ("filters",),
+    "pipeline_task": ("parameters",),
+    "dbt_task": ("commands",),
 }
 MAX_ITERATIONS = 5000
 _REFERENCE = re.compile(r"\{\{\s*([A-Za-z_][\w-]*(?:\.[\w-]+)*)\s*\}\}")
@@ -130,7 +134,7 @@ def loop_inputs(task: Dict[str, Any]) -> List[Any]:
     return inputs
 
 
-def check_flow_task(task_key: str, task: Dict[str, Any]) -> Optional[str]:
+def check_flow_task(task_key: str, task: Dict[str, Any], has_git_source: bool = False) -> Optional[str]:
     """Why a job cannot have this flow task, or None."""
     if (condition := task.get("condition_task")) is not None:
         missing = [field for field in ("op", "left", "right") if condition.get(field) is None]
@@ -146,6 +150,10 @@ def check_flow_task(task_key: str, task: Dict[str, Any]) -> Optional[str]:
         return f"Task '{task_key}': run_job_task.job_id is required."
     if (alert := task.get("alert_task")) is not None and not (alert.get("alert_id") or alert.get("workspace_path")):
         return f"Task '{task_key}': alert_task.alert_id is required."
+    if (pipeline := task.get("pipeline_task")) is not None and not pipeline.get("pipeline_id"):
+        return f"Task '{task_key}': pipeline_task.pipeline_id is required."
+    if (dbt := task.get("dbt_task")) is not None and (error := dbt_runner.task_error(dbt, has_git_source)):
+        return f"Task '{task_key}': {error}"
     return None
 
 
@@ -163,3 +171,44 @@ def rerun_keys(
         while more := {key for key, needs in dependencies.items() if key not in chosen and chosen & set(needs)}:
             chosen |= more
     return [key for key in dependencies if key in chosen]
+
+
+# Files of a Git repository
+
+
+def in_git_folder(task: Any, folder: Optional[str]) -> Any:
+    """The task, with the paths of its files below this folder of the repository.
+
+    As on Databricks, a job with a `git_source` looks there unless the task says WORKSPACE.
+    """
+    if task.for_each_task:
+        nested = in_git_folder(type(task)(**task.for_each_task["task"]), folder)
+        loop = {**task.for_each_task, "task": nested.model_dump(exclude_none=True)}
+        return task.model_copy(update={"for_each_task": loop})
+    if task.dbt_task is not None:
+        settings = task.dbt_task
+        if (settings.get("source") or ("GIT" if folder else "WORKSPACE")) == "GIT":
+            path = _git_path(task, folder, settings.get("project_directory") or ".")
+            return task.model_copy(update={"dbt_task": {**settings, "project_directory": path}})
+        return task
+    for owner, part, name in (
+        (task, "notebook_task", "notebook_path"),
+        (task, "spark_python_task", "python_file"),
+        (task.sql_task, "file", "path"),
+    ):
+        settings = getattr(owner, part, None)
+        if settings is None or (settings.source or ("GIT" if folder else "WORKSPACE")) != "GIT":
+            continue
+        path = _git_path(task, folder, getattr(settings, name))
+        changed = owner.model_copy(update={part: settings.model_copy(update={name: path})})
+        return changed if owner is task else task.model_copy(update={"sql_task": changed})
+    return task
+
+
+def _git_path(task: Any, folder: Optional[str], path: str) -> str:
+    if folder is None:
+        raise _invalid(f"Task '{task.task_key}' has the source GIT, and the job has no git_source")
+    path = posixpath.normpath(path)
+    if path.startswith(("/", "..")):
+        raise _invalid(f"Task '{task.task_key}': '{path}' must be a path in the Git repository")
+    return posixpath.normpath(f"{folder}/{path}")

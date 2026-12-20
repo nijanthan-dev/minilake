@@ -202,10 +202,10 @@ def _reject_rename(kind: str, name: str, new_name: Optional[str]) -> None:
 
 def _forget(full_name: str, securable_type: str) -> None:
     """Remove what other services keep about an object that was deleted, and about the objects in it."""
-    from minilake.services import uc_governance, uc_models, uc_tables
+    from minilake.services import uc_governance, uc_models, uc_tables, vector_search
 
     _delete_grants(full_name, securable_type)
-    for service in (uc_governance, uc_models, uc_tables):
+    for service in (uc_governance, uc_models, uc_tables, vector_search):
         service.forget(full_name)
 
 
@@ -980,6 +980,10 @@ async def _table_info(record: dict) -> TableInfo:
     location = record.get("storage_location")
     if external_tables.managed_path(location):
         record = {**record, "table_type": "MANAGED"}
+        kind = record.pop("pipeline_dataset_type", None)
+        # Spark writes a dataset of a pipeline as it writes each managed table.
+        if kind and not external_tables.for_spark.get():
+            record["table_type"] = kind
     if external_tables.for_spark.get() and location and (path := external_tables.local_path(location)):
         record = {**record, "storage_location": path.as_uri()}
     if record.get("made_by_spark"):

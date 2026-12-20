@@ -2,7 +2,9 @@ package io.minilake;
 
 import io.unitycatalog.spark.UCSingleCatalog;
 import java.lang.reflect.Field;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.hadoop.fs.Path;
@@ -16,6 +18,7 @@ import org.apache.spark.sql.connector.catalog.Table;
 import org.apache.spark.sql.connector.catalog.TableCatalog;
 import org.apache.spark.sql.connector.catalog.View;
 import org.apache.spark.sql.connector.expressions.Transform;
+import org.apache.spark.sql.internal.SQLConf;
 import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 
@@ -29,6 +32,7 @@ import org.apache.spark.sql.util.CaseInsensitiveStringMap;
  * files when the table is dropped.
  */
 public class MiniLakeCatalog extends UCSingleCatalog {
+  private static final String HIDDEN = "minilake.hiddenTables";
   private String managedRoot;
   private StagingTableCatalog delta;
 
@@ -43,6 +47,23 @@ public class MiniLakeCatalog extends UCSingleCatalog {
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException("This version of the Unity Catalog connector is not supported", e);
     }
+  }
+
+  /**
+   * While a pipeline defines its datasets, the tables of its last update are hidden. Spark looks at some
+   * queries at once, for example those with withColumn. If it finds a table, the query does not wait for the
+   * dataset of the update, and reads the old rows. If it finds nothing, the query waits.
+   */
+  @Override
+  public Table loadTable(Identifier table) {
+    String hidden = SQLConf.get().getConfString(HIDDEN, "");
+    if (!hidden.isEmpty() && table.namespace().length == 1) {
+      String name = String.join(".", name(), table.namespace()[0], table.name()).toLowerCase(Locale.ROOT);
+      if (Arrays.asList(hidden.split(",")).contains(name)) {
+        throw MiniLakeCatalog.<RuntimeException>unchecked(new NoSuchTableException(table));
+      }
+    }
+    return super.loadTable(table);
   }
 
   private boolean isManaged(Identifier table, Map<String, String> properties) {

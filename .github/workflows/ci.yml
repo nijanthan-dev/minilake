@@ -90,7 +90,8 @@ jobs:
       - name: Run the live tests
         run: >-
           docker compose -f docker-compose.test.yml run --build test-runner
-          pytest tests/serverless/test_serverless_live.py -v --tb=short
+          pytest -v --tb=short tests/serverless/test_serverless_live.py
+          tests/serverless/test_pipelines_live.py tests/serverless/test_dbt_live.py
 
       - name: Collect logs on failure
         if: failure()

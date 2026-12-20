@@ -141,6 +141,8 @@ class Settings(BaseSettings):
     ai_url: str = ""
     # The model for every endpoint name. Empty sends the endpoint name as the model name.
     ai_model: str = ""
+    # The model for the embeddings of Vector Search. Empty sends the name of the embedding endpoint.
+    ai_embedding_model: str = ""
     # Image of a serverless environment. `{version}` becomes 4, 5 or 6.
     serverless_image: str = f"ghcr.io/nijanthan-dev/minilake:serverless-{{version}}-{_package_version()}"
 

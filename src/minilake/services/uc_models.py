@@ -1,12 +1,13 @@
 """Registered models of Unity Catalog, their versions and their aliases.
 
-MiniLake has no MLflow server. On Databricks, MLflow creates a model version, and the SDK has no
-call for it. Here the route of open source Unity Catalog does it: `POST /models/versions`. The
-version gets a real folder below the data folder, where a client can put the files of the model.
+MLflow creates a model version, through the routes in `uc_mlflow.py`, and the SDK has no call for it.
+The route of open source Unity Catalog, `POST /models/versions`, does it too. The version gets a
+real folder below the data folder. The Files API has it at `/Models/<catalog>/<schema>/<model>/<version>`.
 """
 
 import asyncio
 import shutil
+from pathlib import Path
 from typing import Any, List, Optional
 
 from fastapi import APIRouter, Body, Depends
@@ -51,7 +52,8 @@ def _model_view(model: Record) -> Record:
 def _version_view(version: Record) -> Record:
     model = _MODELS.get(version["model"])
     aliases = [a for a in _aliases(model) if a["version_num"] == version["version"]]
-    return {k: v for k, v in version.items() if k not in ("key", "model")} | {"aliases": aliases}
+    hidden = {"key", "model", "_tags", "_mlflow"}
+    return {k: v for k, v in version.items() if k not in hidden} | {"aliases": aliases}
 
 
 @router.post("", summary="Create a registered model")
@@ -130,6 +132,21 @@ async def update_registered_model(full_name: str, body: Record = Body(...)) -> R
         grants.rename_grants("FUNCTION", model["full_name"], new_full_name)
         model |= {"name": new_full_name.rsplit(".", 1)[-1], "full_name": new_full_name}
     return _model_view(_MODELS.put(stamped(model)))
+
+
+def files_of(path: str) -> Optional[Path]:
+    """The folder or the file of a `/Models/...` path. None: the path is not one of a model."""
+    if path != "/Models" and not path.startswith("/Models/"):
+        return None
+    parts = path.split("/")[2:]
+    if len(parts) < 4:
+        raise invalid("Use a path such as /Models/<catalog>/<schema>/<model>/<version>")
+    version = _VERSIONS.get(f"{'.'.join(parts[:3])}/{_number(parts[3])}")
+    root = (settings.data_dir / "models" / _MODELS.get(version["model"])["id"] / "versions" / parts[3]).resolve()
+    found = root.joinpath(*parts[4:]).resolve()
+    if not found.is_relative_to(root):
+        raise invalid("Invalid path")
+    return found
 
 
 def _remove_model(model: Record) -> None:
