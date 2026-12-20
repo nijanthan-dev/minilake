@@ -1,6 +1,7 @@
 """Spark with the local Kafka broker, in real containers: a classic job, a serverless job and pipelines.
 
-They need the images of `test_kafka.py` and of environment 6. `test_serverless_live.py` says how to build it.
+They need the images of `test_kafka.py` and of the environment that MINILAKE_TEST_SERVERLESS names.
+`test_serverless_live.py` says how to build it.
 """
 
 import io
@@ -17,9 +18,10 @@ from databricks.sdk.service.catalog import VolumeType
 from databricks.sdk.service.workspace import ImportFormat
 from pipeline_helpers import pipelines, update
 
+VERSION = os.getenv("MINILAKE_TEST_SERVERLESS")
 pytestmark = pytest.mark.skipif(
-    os.getenv("MINILAKE_TEST_KAFKA") != "1" or os.getenv("MINILAKE_TEST_SERVERLESS") != "6",
-    reason="Needs MINILAKE_TEST_KAFKA=1 and MINILAKE_TEST_SERVERLESS=6",
+    os.getenv("MINILAKE_TEST_KAFKA") != "1" or not VERSION,
+    reason="Needs MINILAKE_TEST_KAFKA=1 and MINILAKE_TEST_SERVERLESS",
 )
 
 
@@ -89,7 +91,7 @@ def run_job(w, code, **settings):
     task = jobs.SubmitTask(task_key="t", spark_python_task=jobs.SparkPythonTask(python_file=path), **settings)
     environments = None
     if settings:
-        spec = compute.Environment(environment_version="6")
+        spec = compute.Environment(environment_version=VERSION)
         environments = [jobs.JobEnvironment(environment_key=settings["environment_key"], spec=spec)]
     started = w.jobs.submit(run_name="kafka", tasks=[task], environments=environments)
     run = w.jobs.get_run(started.run_id)
@@ -171,6 +173,7 @@ def to_kafka():
 
 
 @pytest.mark.workflow
+@pytest.mark.skipif(VERSION != "6", reason="Pipelines need MINILAKE_TEST_SERVERLESS=6")
 def test_a_pipeline_from_kafka_and_to_kafka(w, kafka, catalog, orders, sql):
     files = {"a.sql": PIPELINE_SQL.replace("TOPIC", orders), "b.py": PIPELINE_PYTHON.replace("TOPIC", orders)}
     with pipelines(w) as make:
