@@ -61,7 +61,7 @@ async def get_broker() -> Broker:
         shown.state = "RUNNING"
         variables, _ = kafka_broker.container_settings()
         shown.bootstrap_servers = variables.get(kafka_broker.VARIABLE)
-        shown.local_bootstrap_servers = f"localhost:{settings.kafka_port}"
+        shown.local_bootstrap_servers = kafka_broker.local_address()
     elif _error:
         shown.state, shown.state_message = "FAILED", _error
     return shown
@@ -323,8 +323,8 @@ def _check_servers(servers: Optional[str]) -> None:
     known = {
         kafka_broker.own_servers(),
         f"{kafka_broker.HOST_NAME}:{kafka_broker.PORT}",
-        f"localhost:{settings.kafka_port}",
-        f"127.0.0.1:{kafka_broker.PORT}",
+        kafka_broker.local_address(),
+        f"127.0.0.1:{kafka_broker.PORT}",  # on a network that containers share
     }
     if servers not in known:
         message = (

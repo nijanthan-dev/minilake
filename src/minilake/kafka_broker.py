@@ -4,7 +4,8 @@ It is off until a user starts it. With `MINILAKE_KAFKA_BOOTSTRAP_SERVERS`, MiniL
 of the user and starts none. Spark gets the connector from the images, see `docker_executor.py`.
 
 The broker has two addresses. Containers use `minilake-kafka:9092`. Programs on this machine use
-`localhost:9092`, and no other machine can reach it.
+`127.0.0.1:9092`, and no other machine can reach it. It is not `localhost`, because that can be an
+IPv6 address, and some clients try only the first address.
 """
 
 import contextlib
@@ -24,6 +25,8 @@ from minilake import docker_executor
 from minilake.config import ensure_writable_dir, settings
 
 logger = logging.getLogger(__name__)
+# The client writes an error for each try while the broker starts. Real errors come back as exceptions.
+logging.getLogger("kafka").setLevel(logging.CRITICAL)
 
 # The name of the broker in the containers of jobs, notebooks and pipelines.
 HOST_NAME = "minilake-kafka"
@@ -51,6 +54,11 @@ class Broker:
 
 _broker: Optional[Broker] = None
 _lock = threading.Lock()
+
+
+def local_address() -> str:
+    """Where the programs of this machine find the broker of MiniLake."""
+    return f"127.0.0.1:{settings.kafka_port}"
 
 
 def own_servers() -> str:
@@ -85,7 +93,7 @@ def _configuration(shares_network: bool) -> Dict[str, str]:
         "KAFKA_NODE_ID": "1",
         "KAFKA_PROCESS_ROLES": "broker,controller",
         "KAFKA_LISTENERS": f"BROKER://:{PORT},HOST://:{_HOST_PORT_INSIDE},CONTROLLER://127.0.0.1:19093",
-        "MINILAKE_LISTENERS": f"{internal},HOST://localhost:{settings.kafka_port}",
+        "MINILAKE_LISTENERS": f"{internal},HOST://{local_address()}",
         "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP": "BROKER:PLAINTEXT,HOST:PLAINTEXT,CONTROLLER:PLAINTEXT",
         "KAFKA_INTER_BROKER_LISTENER_NAME": "BROKER",
         "KAFKA_CONTROLLER_LISTENER_NAMES": "CONTROLLER",
@@ -120,7 +128,7 @@ def start() -> Broker:
             return _broker
         if not docker_is_allowed():
             raise KafkaError(NO_DOCKER)
-        remove_leftovers()
+        _remove_leftovers()
         container = None
         try:
             container = _create()
@@ -134,7 +142,7 @@ def start() -> Broker:
         except KafkaError:
             _remove(container)
             raise
-        logger.info(f"Kafka runs at localhost:{settings.kafka_port}")
+        logger.info(f"Kafka runs at {local_address()}")
         return _broker
 
 
@@ -186,7 +194,7 @@ def _wait(container: Container) -> Broker:
             address = next((entry["IPAddress"] for entry in networks.values() if entry.get("IPAddress")), "")
         # MiniLake in a container is on the network of the broker. Otherwise it is on this machine.
         is_inside = docker_executor._own_container_address(network) is not None
-        local = f"{address}:{PORT}" if is_inside else f"localhost:{settings.kafka_port}"
+        local = f"{address}:{PORT}" if is_inside else local_address()
         if address and _answers(local):
             return Broker(container.id, address, local)
         time.sleep(0.2)
@@ -195,18 +203,23 @@ def _wait(container: Container) -> Broker:
 
 def _answers(servers: str) -> bool:
     from kafka import KafkaAdminClient
+    from kafka.errors import KafkaConfigurationError
     from kafka.errors import KafkaError as ClientError
 
     try:
-        with contextlib.closing(KafkaAdminClient(bootstrap_servers=servers, **CLIENT_OPTIONS)) as admin:
+        with contextlib.closing(
+            KafkaAdminClient(bootstrap_servers=servers, **{**CLIENT_OPTIONS, "bootstrap_timeout_ms": 1_000})
+        ) as admin:
             admin.list_topics()
         return True
+    except KafkaConfigurationError:
+        raise  # a mistake here, and not a broker that still starts
     except (ClientError, OSError, ValueError):
         return False
 
 
-# Short times: the broker is near. The client has no metrics, and it sends nothing to others.
-CLIENT_OPTIONS: Dict[str, Any] = {"request_timeout_ms": 10_000, "bootstrap_timeout_ms": 5_000, "metrics_enabled": False}
+# Short times: the broker is near.
+CLIENT_OPTIONS: Dict[str, Any] = {"request_timeout_ms": 10_000, "bootstrap_timeout_ms": 5_000}
 
 
 def is_running() -> bool:
@@ -256,6 +269,11 @@ def _remove(container: Optional[Container]) -> None:
 
 def remove_leftovers() -> None:
     """Blocking: remove the broker of an earlier run of this server that did not stop cleanly."""
+    with _lock:  # else it could remove a broker that starts now
+        _remove_leftovers()
+
+
+def _remove_leftovers() -> None:
     label = f"{_LABEL}={docker_executor.server_id()}"
     with contextlib.suppress(DockerException):
         for container in docker.from_env().containers.list(all=True, filters={"label": label}):

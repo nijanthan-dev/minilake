@@ -16,12 +16,16 @@ first run downloads the image of environment 6, about 0.5 GB, and dbt from PyPI.
      ghcr.io/nijanthan-dev/minilake:1.17.0
    ```
 
-2. Make a short name for the command. It sees only the folder that you are in:
+2. Make a short command. It sees only the folder that you are in:
 
    ```bash
-   alias mdbt='docker run --rm -v "$PWD:/project" -w /project --user "$(id -u):$(id -g)" \
-     --network container:minilake ghcr.io/nijanthan-dev/minilake:1.17.0 minilake dbt'
+   mdbt() {
+     docker run --rm -v "$PWD:/project" -w /project --user "$(id -u):$(id -g)" \
+       --network container:minilake ghcr.io/nijanthan-dev/minilake:1.17.0 minilake dbt "$@"
+   }
    ```
+
+   To keep it, put it into `~/.bashrc` or `~/.zshrc`.
 
 3. Make a catalog for the tables:
 

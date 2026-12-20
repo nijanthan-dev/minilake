@@ -4,6 +4,9 @@ Marked serial: these spawn sibling Docker containers and are slow, so running th
 alongside other tests would contend on the Docker socket and the shared data volume.
 """
 
+import asyncio
+import time
+
 import pytest
 
 from minilake.mcp.tools.jobs import _shape_logs
@@ -251,3 +254,23 @@ spark.stop()
     # And minilake's own SQL sees the row Spark inserted through the catalog.
     counted = await mcp.call("run_sql", {"statement": "SELECT COUNT(*) FROM ucspark.sch.pedidos"})
     assert counted["rows"][0][0] == 3
+
+
+@pytest.mark.workflow
+async def test_job_that_starts_by_itself(mcp):
+    """The schedule of a job reaches the trigger list, with the time of the next start."""
+    job = await mcp.call(
+        "create_job",
+        {
+            "name": "nightly",
+            "tasks": [{"task_key": "t", "spark_python_task": {"python_file": "/Shared/t.py"}}],
+            "triggers": [{"schedule": {"quartz_cron_expression": "0 0 2 * * ?", "timezone_id": "UTC"}}],
+        },
+    )
+    trigger = {}
+    end = time.monotonic() + 30
+    while "next_time" not in trigger and time.monotonic() < end:  # the next look at the triggers sets it
+        await asyncio.sleep(0.2)
+        listed = (await mcp.call("list_job_triggers"))["triggers"]
+        (trigger,) = [entry for entry in listed if entry["job_id"] == job["job_id"]]
+    assert trigger["next_time"] % 86_400_000 == 2 * 3_600_000, trigger

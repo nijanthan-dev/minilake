@@ -318,6 +318,16 @@ def use_local_spark():
 
     DatabricksCredentials.__pre_deserialize__ = classmethod(local)
     use_plain_describe()
+    use_no_probe()
+
+
+def use_no_probe():
+    """dbt asks a workspace which kind it is, at an `https` address that MiniLake does not have."""
+    try:
+        from dbt.adapters.databricks.spog import probe
+    except ImportError:
+        return  # An older version, which does not ask.
+    probe.probe_host = lambda host: probe.HostMetadata(host_type=None)
 
 
 def use_plain_describe():
@@ -363,6 +373,8 @@ def main():
     os.chdir(project)
     # dbt sends statistics of its use to its makers, if nothing turns that off.
     os.environ.update(DBT_SEND_ANONYMOUS_USAGE_STATS="false", DO_NOT_TRACK="1", DBT_USE_COLORS="false")
+    # The process ends at once, see `leave`, and Python would warn about that after the output of dbt.
+    os.environ["PYTHONWARNINGS"] = "ignore::UserWarning:multiprocessing.resource_tracker"
     os.environ.update(DBT_PROJECT_DIR=str(project), DBT_PROFILES_DIR=str(profiles(run, project)))
     try:
         from dbt.cli.main import dbtRunner

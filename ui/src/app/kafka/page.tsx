@@ -272,11 +272,11 @@ export default function KafkaPage() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="w-[170px]">Time</TableHead>
-                      <TableHead className="w-[110px]">Partition</TableHead>
-                      <TableHead className="w-[90px]">Offset</TableHead>
+                      <TableHead>Time</TableHead>
+                      <TableHead>Partition</TableHead>
+                      <TableHead>Offset</TableHead>
                       <TableHead>Key</TableHead>
-                      <TableHead>Value</TableHead>
+                      <TableHead className="w-full min-w-40">Value</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>

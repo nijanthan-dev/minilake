@@ -244,8 +244,6 @@ async def lifespan(app: FastAPI):
             await stop_all()
             if serverless_service:
                 await serverless_service.reset()
-            if kafka_service:
-                await kafka_service.stop()
             command_execution = get_service_module("command_execution")
             if command_execution:
                 await command_execution.reset()
@@ -255,6 +253,9 @@ async def lifespan(app: FastAPI):
             mcp_client = getattr(app.state, "mcp_client", None)
             if mcp_client is not None:
                 await mcp_client.aclose()
+            # Last, because Docker takes some seconds. The next start removes a broker that stays.
+            if kafka_service:
+                await kafka_service.stop()
 
 
 def _resolve_ui_dir() -> Path | None:

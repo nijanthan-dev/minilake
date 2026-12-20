@@ -16,7 +16,7 @@ The first start downloads `apache/kafka-native`, about 60 MB. The broker has two
 | Where your program runs | `bootstrap.servers` |
 |---|---|
 | A job, a serverless notebook or a pipeline | `minilake-kafka:9092`, also in the variable `KAFKA_BOOTSTRAP_SERVERS` |
-| A program on your computer | `localhost:9092` |
+| A program on your computer | `127.0.0.1:9092` |
 
 Start the broker before a serverless instance. An instance that runs already does not know the name `minilake-kafka`.
 

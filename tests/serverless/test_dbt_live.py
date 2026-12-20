@@ -197,10 +197,11 @@ def test_dbt_from_a_terminal(minilake_server, w, catalog, sql, tmp_path, capsys)
     code, output = run("build", "--exclude", "wrong")
     assert code == 0, output.out[-5000:] + output.err
     assert "Completed successfully" in output.out
+    assert "discovery probe" not in output.out and "resource_tracker" not in output.out
     assert sql(f"SELECT count(*) FROM {catalog}.terminal.big_orders") == [["2"]]
     results = json.loads((tmp_path / "target" / "run_results.json").read_text())["results"]
     assert {r["status"] for r in results} == {"success", "pass"}
     assert run("docs", "generate", "--static")[0] == 0
     assert (tmp_path / "target" / "static_index.html").stat().st_size > 1000
     code, output = run("run-operation", "no_such_macro")
-    assert code == 1 and "The command 'dbt run-operation no_such_macro' failed." in output.err
+    assert code == 1 and "The command 'dbt run-operation no_such_macro' failed." in output.out

@@ -1498,6 +1498,11 @@ async def _read_kafka(sql: str) -> tuple[str, Dict[str, Any]]:
     changed: List[str] = []
     position, tables = 0, {}
     for i, word in enumerate(words):
+        following = words[i + 1] if i + 1 < len(words) else ""
+        if word.lower() == "offset" and not re.match(r"[\d:?(]", following):
+            # Here it is a column of Kafka, and not the clause after LIMIT. DuckDB reserves the word.
+            changed += [sql[position : tokens[i][1]], f"`{word}`"]
+            position = tokens[i][2]
         if word.lower() != "read_kafka" or words[i + 1 : i + 2] != ["("] or ")" not in words[i:]:
             continue
         close = words.index(")", i)

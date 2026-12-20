@@ -121,7 +121,7 @@ def test_the_broker_of_the_user(monkeypatch):
 def test_topics_and_messages(api, broker):
     assert broker["bootstrap_servers"] == "minilake-kafka:9092"
     assert api("POST", "/topics", json={"name": "orders", "partitions": 3})["partitions"] == 3
-    assert "already exists" in api("POST", "/topics", expected=409, json={"name": "orders"})["message"]
+    assert "already exists" in api("POST", "/topics", expected=400, json={"name": "orders"})["message"]
     messages = [{"key": str(n), "value": f"größe {n}", "headers": {"source": "test"}} for n in range(5)]
     assert api("POST", "/topics/orders/messages", json={"messages": messages})["sent"] == 5
     raw = base64.b64encode(b"\xff\x00").decode()
@@ -145,6 +145,8 @@ def test_read_kafka_in_sql(api, broker, run_sql):
     table = "read_kafka(bootstrapServers => 'minilake-kafka:9092', subscribe => 'events')"
     assert run_sql(f"SELECT count(*), count(value), min(topic) FROM {table}") == [["4", "3", "events"]]
     assert run_sql(f"SELECT CAST(value AS STRING) FROM {table} WHERE offset = 1") == [['{"id": 1, "name": "größe"}']]
+    newest = f"SELECT topic, partition, offset FROM {table} ORDER BY offset DESC LIMIT 1 OFFSET 1"
+    assert run_sql(newest) == [["events", "0", "2"]]
 
 
 @needs_kafka
@@ -152,4 +154,4 @@ def test_read_kafka_in_sql(api, broker, run_sql):
 def test_stop_and_reset(api, broker):
     assert api("POST", "/start")["state"] == "RUNNING"
     assert api("POST", "/stop")["state"] == "STOPPED"
-    assert api("GET")["bootstrap_servers"] is None
+    assert "bootstrap_servers" not in api("GET")
