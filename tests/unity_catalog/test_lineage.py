@@ -1,5 +1,6 @@
 """Data lineage: what SQL, jobs and the Spark engine report, the API, and the system tables."""
 
+import io
 import re
 
 import httpx
@@ -7,6 +8,7 @@ import pytest
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import BadRequest, NotFound
 from databricks.sdk.service import jobs
+from databricks.sdk.service.catalog import VolumeType
 from databricks.sdk.service.workspace import ImportFormat
 
 from minilake import sql_lineage
@@ -88,12 +90,14 @@ def test_the_system_tables(workspace_client: WorkspaceClient, sql):
 
 
 @pytest.mark.workflow
-def test_files_and_gone_tables(workspace_client: WorkspaceClient, sql, tmp_path):
-    (tmp_path / "in.csv").write_text("id,name\n1,a\n")
+def test_files_and_gone_tables(workspace_client: WorkspaceClient, sql):
+    folder = "/Volumes/lin/s/raw"
+    workspace_client.volumes.create("lin", "s", "raw", VolumeType.MANAGED)
+    workspace_client.files.upload(f"{folder}/in.csv", io.BytesIO(b"id,name\n1,a\n"))
     sql(
-        f"COPY INTO customers FROM '{tmp_path}' FILEFORMAT = CSV FORMAT_OPTIONS ('header' = 'true', 'inferSchema' = 'true')"
+        f"COPY INTO customers FROM '{folder}' FILEFORMAT = CSV FORMAT_OPTIONS ('header' = 'true', 'inferSchema' = 'true')"
     )
-    assert tables(workspace_client, "customers")["upstreams"] == [str(tmp_path)]
+    assert tables(workspace_client, "customers")["upstreams"] == [folder]
     sql("CREATE TABLE copy AS SELECT * FROM customers")
     workspace_client.tables.delete("lin.s.copy")
     assert tables(workspace_client, "customers")["downstreams"] == []
