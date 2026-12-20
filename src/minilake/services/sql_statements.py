@@ -1533,11 +1533,41 @@ async def _execute_sql_real_typed(
     Uses UC connection (shared) instead of warehouse-specific connection,
     so that Unity Catalog tables are accessible to all warehouses.
     """
+    tables: Dict[str, Any] = {}
+    if _READ_KAFKA_RE.search(sql):
+        sql, tables = await _read_kafka(sql)
+    async with _temporary_tables(tables):
+        return await _execute_prepared_sql(warehouse_id, sql, catalog, schema_name, include_arrow, row_limit)
+
+
+@contextlib.asynccontextmanager
+async def _temporary_tables(tables: Dict[str, Any]) -> AsyncIterator[None]:
+    """Give one statement rows that are not in DuckDB. Every step of the statement sees them."""
+    if not tables:
+        yield
+        return
+    async with _uc_session(None, None) as conn:
+        for name, table in tables.items():
+            conn.register(name, table)
+    try:
+        yield
+    finally:
+        async with _uc_session(None, None) as conn:
+            for name in tables:
+                conn.unregister(name)
+
+
+async def _execute_prepared_sql(
+    warehouse_id: str,
+    sql: str,
+    catalog: Optional[str],
+    schema_name: Optional[str],
+    include_arrow: bool,
+    row_limit: Optional[int],
+) -> tuple[List[str], List[Optional[str]], List[List[Any]], Optional[Any], bool]:
+    """Run a statement that names only tables which the connection can see."""
     from minilake.services import uc_storage, unity_catalog
 
-    kafka_tables: Dict[str, Any] = {}
-    if _READ_KAFKA_RE.search(sql):
-        sql, kafka_tables = await _read_kafka(sql)
     original_sql = sql
     databricks_sql = sql if settings.sql_dialect == "databricks" else None
     sql = _debacktick_identifiers(sql)
@@ -1585,8 +1615,6 @@ async def _execute_sql_real_typed(
         return columns, [None] * len(columns), rows[:row_limit], None, truncated
 
     async with _uc_session(catalog, schema_name) as conn:
-        for name, table in kafka_tables.items():
-            conn.register(name, table)
         try:
             statements = _translate_databricks_sql(conn, databricks_sql) if databricks_sql is not None else None
             # Execute the SQL. Only the last statement has the result.
@@ -1640,9 +1668,6 @@ async def _execute_sql_real_typed(
             raise DatabricksError(
                 "INVALID_REQUEST", unity_catalog.spark_only_view(sql) or f"SQL execution failed: {str(e)}"
             )
-        finally:
-            for name in kafka_tables:
-                conn.unregister(name)
 
 
 def _as_text(value: Any) -> Optional[str]:

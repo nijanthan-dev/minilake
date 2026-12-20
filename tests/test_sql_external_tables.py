@@ -11,7 +11,7 @@ from deltalake import DeltaTable, write_deltalake
 from minilake import docker_executor
 from minilake.app import create_app
 from minilake.config import settings
-from minilake.services import sql_statements
+from minilake.services import kafka, sql_statements
 
 
 class Lake:
@@ -218,3 +218,17 @@ def test_many_leading_comments_are_fast():
     statement = "/* a note */\n" * 200 + "SELECT 1"
     for pattern in (sql_statements._INSERT_RE, sql_statements._UPDATE_DELETE_RE, sql_statements._DROP_TABLE_RE):
         assert pattern.match(statement) is None
+
+
+@pytest.mark.workflow
+def test_insert_from_kafka(lake, monkeypatch):
+    async def read(options):
+        return pa.table({"value": ["Cy"], "offset": [3]})
+
+    monkeypatch.setattr(kafka, "read_as_table", read)
+    source = "read_kafka(bootstrapServers => 'minilake-kafka:9092', subscribe => 'people')"
+
+    assert lake.sql(f"INSERT INTO lake.s.people SELECT offset, value FROM {source}").status_code == 200
+    assert lake.sql(f"INSERT INTO lake.s.people SELECT no_column FROM {source}").status_code == 400
+    assert lake.rows("SELECT id, name FROM lake.s.people ORDER BY id")[-1] == ["3", "Cy"]
+    assert lake.rows("SELECT count(*) FROM duckdb_views() WHERE starts_with(view_name, '__kafka')") == [["0"]]
