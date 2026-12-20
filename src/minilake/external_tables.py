@@ -35,6 +35,13 @@ def sql_string(value: Any) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def dialect_string(value: str) -> str:
+    """A text in the SQL dialect of the user. Databricks SQL reads '' as two joined texts."""
+    if settings.sql_dialect == "databricks":
+        return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    return sql_string(value)
+
+
 def _quoted(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 

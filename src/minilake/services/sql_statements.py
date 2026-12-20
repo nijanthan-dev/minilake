@@ -11,13 +11,14 @@ import math
 import re
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ValidationError
 
-from minilake import delta_writer, external_tables, table_changes
+from minilake import delta_log, delta_sql, delta_writer, external_tables, table_changes
 from minilake.app import get_duckdb_pool
 from minilake.config import is_in_data_dir, settings
 from minilake.errors import DatabricksError, invalid_fields_error
@@ -1196,6 +1197,14 @@ async def _execute_delta_write(
     if re.match(r"\s*(?:(?:SET|WHERE)\b|;|\Z)", rest, re.IGNORECASE):
         target += " AS `" + _name_parts(match["table"])[-1].replace("`", "``") + "`"
     statement = f"{match['verb']} {target}{rest}"
+    await _run_delta_statement(statement, kind)
+    return [], []
+
+
+async def _run_delta_statement(statement: str, kind: str) -> None:
+    """Run one statement on a Delta table in a Spark container."""
+    from minilake import docker_executor
+
     script = (
         "from pyspark.sql import SparkSession\n"
         "spark = (\n"
@@ -1206,7 +1215,9 @@ async def _execute_delta_write(
         f"spark.sql({statement!r})\n"
         "spark.stop()\n"
     )
-    script_path = scratch_dir / f"delta_write_{run_id}.py"
+    folder = settings.data_dir / "scratch"
+    folder.mkdir(parents=True, exist_ok=True)
+    script_path = folder / f"delta_write_{uuid.uuid4().hex[:8]}.py"
     script_path.write_text(script)
     try:
         result = await docker_executor.run_python_task(
@@ -1221,7 +1232,19 @@ async def _execute_delta_write(
         raise DatabricksError(
             "INVALID_REQUEST", f"Delta {kind.upper()} failed: {result.error or _extract_error_summary(result.logs)}"
         )
-    return [], []
+
+
+async def _restore_delta(table: delta_sql.Table, version: int) -> tuple[List[str], List[List[Any]]]:
+    """`RESTORE`: a new commit that has the files of an old version. Returns the numbers that Databricks gives."""
+    _ensure_delta_tree_writable(table.location)
+    if delta_writer.is_available() and not delta_writer.unsupported_reason(table.location):
+        numbers = await asyncio.to_thread(delta_writer.restore, table.location, version)
+        _ensure_delta_tree_writable(table.location)
+    else:
+        path = table.location.replace("`", "``")
+        await _run_delta_statement(f"RESTORE TABLE delta.`{path}` TO VERSION AS OF {version}", "restore")
+        numbers = next(delta_log.commits(table.folder)).info.get("operationMetrics", {})
+    return list(delta_sql.RESTORE_COLUMNS), [[int(numbers.get(key, 0)) for key in delta_sql.RESTORE_COLUMNS.values()]]
 
 
 @contextlib.asynccontextmanager
@@ -1408,12 +1431,8 @@ def _parameter_literal(parameter: Dict[str, Any]) -> str:
         raise DatabricksError("INVALID_PARAMETER_VALUE", f"Parameter '{parameter['name']}' has type '{type_name}'")
     if value is None:
         return f"CAST(NULL AS {type_name})"
-    text = str(value)
-    if settings.sql_dialect == "databricks":
-        text = text.replace("\\", "\\\\").replace("'", "\\'")
-    else:
-        text = text.replace("'", "''")
-    return f"'{text}'" if type_name.upper() == "STRING" else f"CAST('{text}' AS {type_name})"
+    text = external_tables.dialect_string(str(value))
+    return text if type_name.upper() == "STRING" else f"CAST({text} AS {type_name})"
 
 
 def bind_parameters(sql: str, parameters: List[Dict[str, Any]]) -> str:
@@ -1519,6 +1538,35 @@ async def _read_kafka(sql: str) -> tuple[str, Dict[str, Any]]:
     return "".join([*changed, sql[position:]]), tables
 
 
+def _delta_finder(conn) -> Callable[[str], delta_sql.Table]:
+    namespace = _current_namespace(conn)
+
+    def find(name: str) -> delta_sql.Table:
+        parts = _name_parts(name)
+        external = _find_external_table(parts, namespace)
+        return delta_sql.find_table(name, parts, external[1] if external else None)
+
+    return find
+
+
+def _time_reader(conn) -> Callable[[str], datetime]:
+    """What turns the expression after `TIMESTAMP AS OF` into a time."""
+
+    def moment(expression: str) -> datetime:
+        query = f"SELECT CAST({expression} AS TIMESTAMP)"
+        try:
+            if settings.sql_dialect == "databricks":
+                query = (_translate_databricks_sql(conn, query) or [query])[-1]
+            value = conn.execute(query).fetchone()[0]
+        except Exception as e:
+            raise DatabricksError("INVALID_PARAMETER_VALUE", f"{expression} is not a time: {e}") from e
+        if value is None:
+            raise DatabricksError("INVALID_PARAMETER_VALUE", f"{expression} is NULL, and not a time")
+        return value
+
+    return moment
+
+
 async def _execute_sql_real_typed(
     warehouse_id: str,
     sql: str,
@@ -1536,6 +1584,20 @@ async def _execute_sql_real_typed(
     tables: Dict[str, Any] = {}
     if _READ_KAFKA_RE.search(sql):
         sql, tables = await _read_kafka(sql)
+    if delta_sql.is_about_versions(text := _sql_without_comments(sql)):
+        async with _uc_session(catalog, schema_name) as conn:
+            find, moment = _delta_finder(conn), _time_reader(conn)
+            restored = delta_sql.restore(text, find, moment)
+            history = delta_sql.history(text, find)
+            if history is not None:
+                name = f"__history_{uuid.uuid4().hex[:8]}"
+                tables[name] = delta_log.history_table(history)
+                sql = f"SELECT * FROM {name}"
+            elif restored is None:
+                sql = delta_sql.time_travel(sql, _sql_token_spans(sql), find, moment)
+        if restored is not None:
+            columns, rows = await _restore_delta(*restored)
+            return columns, ["BIGINT"] * len(columns), rows, None, False
     async with _temporary_tables(tables):
         return await _execute_prepared_sql(warehouse_id, sql, catalog, schema_name, include_arrow, row_limit)
 

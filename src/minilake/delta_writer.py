@@ -9,7 +9,7 @@ import logging
 import re
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from minilake.config import is_in_data_dir
 
@@ -97,3 +97,30 @@ def append(location: str, rows: Any, write_id: str) -> None:
         if not any(commit.get(_WRITE_ID) == write_id for commit in new_commits):
             raise
         logger.warning(f"Delta append {write_id} reported an error after its commit")
+
+
+def _file_sizes(location: str) -> Dict[str, int]:
+    from deltalake import DeltaTable
+
+    files = DeltaTable(location).get_add_actions(flatten=True)
+    columns = {name: files.column(name).to_pylist() for name in ("path", "size_bytes")}
+    return dict(zip(columns["path"], columns["size_bytes"]))
+
+
+def restore(location: str, to_version: int) -> Dict[str, int]:
+    """Add a commit with the files of an old version. Returns the numbers under the names that Spark gives them."""
+    from deltalake import DeltaTable
+
+    before = _file_sizes(location)
+    DeltaTable(location).restore(to_version)
+    after = _file_sizes(location)
+    removed = [size for path, size in before.items() if path not in after]
+    restored = [size for path, size in after.items() if path not in before]
+    return {
+        "tableSizeAfterRestore": sum(after.values()),
+        "numOfFilesAfterRestore": len(after),
+        "numRemovedFiles": len(removed),
+        "numRestoredFiles": len(restored),
+        "removedFilesSize": sum(removed),
+        "restoredFilesSize": sum(restored),
+    }

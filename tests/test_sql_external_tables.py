@@ -1,68 +1,13 @@
 """EXTERNAL Delta tables behave like other tables in SQL, whatever the form of the statement."""
 
-import asyncio
 from types import SimpleNamespace
 
-import httpx
 import pyarrow as pa
 import pytest
-from deltalake import DeltaTable, write_deltalake
+from deltalake import DeltaTable
 
 from minilake import docker_executor
-from minilake.app import create_app
-from minilake.config import settings
 from minilake.services import kafka, sql_statements
-
-
-class Lake:
-    """MiniLake in this process. The data folder has an apostrophe in its name."""
-
-    def __init__(self, loop, client, location):
-        self._loop, self._client, self.location = loop, client, location
-
-    def request(self, method: str, path: str, **options) -> httpx.Response:
-        return self._loop.run_until_complete(self._client.request(method, path, **options))
-
-    def sql(self, statement: str, **options) -> httpx.Response:
-        body = {"warehouse_id": self.warehouse, "statement": statement, **options}
-        return self.request("POST", "/api/2.0/sql/statements", json=body)
-
-    def rows(self, statement: str, **options) -> list:
-        reply = self.sql(statement, **options)
-        assert reply.status_code == 200, reply.text
-        return reply.json()["result"]["data_array"]
-
-
-@pytest.fixture(params=["duckdb", "databricks"])
-def lake(request, tmp_path, monkeypatch):
-    data_dir = tmp_path / "o'brien"
-    data_dir.mkdir()
-    monkeypatch.setattr(settings, "data_dir", data_dir)
-    monkeypatch.setattr(settings, "sql_dialect", request.param)
-    monkeypatch.setattr(settings, "persist_state", False)
-    monkeypatch.setattr(settings, "spark_prewarm", False, raising=False)
-    monkeypatch.setattr(settings, "notebook_enabled", False)
-    loop = asyncio.new_event_loop()
-    app = create_app()
-    lifespan = app.router.lifespan_context(app)
-    loop.run_until_complete(lifespan.__aenter__())
-    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://minilake")
-    found = Lake(loop, client, str(data_dir / "delta" / "people"))
-    uc = "/api/2.1/unity-catalog"
-    found.request("POST", f"{uc}/catalogs", json={"name": "lake"})
-    found.request("POST", f"{uc}/schemas", json={"name": "s", "catalog_name": "lake"})
-    found.warehouse = found.request("POST", "/api/2.0/sql/warehouses", json={"name": "w"}).json()["id"]
-    write_deltalake(found.location, pa.table({"id": [1, 2], "name": ["Alice", "Bob"]}))
-    table = {"name": "people", "catalog_name": "lake", "schema_name": "s", "table_type": "EXTERNAL"}
-    table |= {"data_source_format": "DELTA", "storage_location": found.location}
-    assert found.request("POST", f"{uc}/tables", json=table).status_code == 200
-    try:
-        yield found
-    finally:
-        found.request("POST", "/_minilake/reset?full=true")
-        loop.run_until_complete(client.aclose())
-        loop.run_until_complete(lifespan.__aexit__(None, None, None))
-        loop.close()
 
 
 @pytest.mark.workflow
