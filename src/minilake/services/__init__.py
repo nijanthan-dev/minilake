@@ -39,6 +39,7 @@ SERVICE_REGISTRY = {
     "grants": "minilake.services.grants",
     "uc_storage": "minilake.services.uc_storage",
     "uc_tables": "minilake.services.uc_tables",
+    "data_quality": "minilake.services.data_quality",
     "uc_models": "minilake.services.uc_models",
     "uc_governance": "minilake.services.uc_governance",
     "sharing": "minilake.services.sharing",

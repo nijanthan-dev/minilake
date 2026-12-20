@@ -1,8 +1,8 @@
-"""Constraints, summaries and monitors of tables, through the real SDK."""
+"""Constraints and summaries of tables, through the real SDK."""
 
 import pytest
 from databricks.sdk import WorkspaceClient
-from databricks.sdk.errors import BadRequest, NotFound, NotImplemented, ResourceAlreadyExists, ResourceConflict
+from databricks.sdk.errors import BadRequest, NotFound, ResourceAlreadyExists, ResourceConflict
 from databricks.sdk.service import catalog as uc
 
 
@@ -58,16 +58,3 @@ def test_table_summaries(workspace_client: WorkspaceClient, shop: str):
     assert sorted(t.full_name for t in found) == [f"{shop}.customers", f"{shop}.orders"]
     one = workspace_client.tables.list_summaries("shop", table_name_pattern="cust%")
     assert [t.full_name for t in one] == [f"{shop}.customers"]
-
-
-@pytest.mark.crud
-def test_table_monitor_is_a_record(workspace_client: WorkspaceClient, shop: str):
-    api, table = workspace_client.quality_monitors, f"{shop}.orders"
-    made = api.create(table, output_schema_name=shop, assets_dir="/Shared/m", snapshot=uc.MonitorSnapshot())
-    assert made.profile_metrics_table_name == f"{shop}.orders_profile_metrics"
-    assert api.update(table, output_schema_name=shop, snapshot=uc.MonitorSnapshot()).monitor_version == 1
-    with pytest.raises(NotImplemented):
-        api.run_refresh(table)
-    workspace_client.tables.delete(table)
-    with pytest.raises(NotFound):
-        api.get(table)

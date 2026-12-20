@@ -74,7 +74,8 @@ _SERVICE_DISPLAY_NAMES = {
     "unity_catalog": "Unity Catalog",
     "grants": "UC Grants",
     "uc_storage": "UC Storage",
-    "uc_tables": "UC Constraints & Monitors",
+    "uc_tables": "UC Constraints",
+    "data_quality": "Data Quality",
     "uc_models": "UC Models",
     "uc_governance": "UC Governance",
     "sharing": "Delta Sharing",
@@ -228,13 +229,17 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(notebook_server.start())
 
         jobs_service = get_service_module("jobs")
-        triggers = asyncio.create_task(jobs_service.run_triggers()) if jobs_service and settings.job_triggers else None
+        quality_service = get_service_module("data_quality")
+        schedules = []
+        if settings.job_triggers:
+            schedules += [asyncio.create_task(jobs_service.run_triggers())] if jobs_service else []
+            schedules += [asyncio.create_task(quality_service.run_schedules())] if quality_service else []
 
         try:
             yield
         finally:
-            if triggers is not None:
-                triggers.cancel()
+            for task in schedules:
+                task.cancel()
             # `finally`: the server can also cancel this, for example when its HTTPS port is busy.
             # The state comes first, because a supervisor can kill the process while the others stop.
             logger.info("minilake shutting down...")

@@ -203,10 +203,10 @@ def _reject_rename(kind: str, name: str, new_name: Optional[str]) -> None:
 
 def _forget(full_name: str, securable_type: str) -> None:
     """Remove what other services keep about an object that was deleted, and about the objects in it."""
-    from minilake.services import uc_governance, uc_models, uc_tables, vector_search
+    from minilake.services import data_quality, uc_governance, uc_models, uc_tables, vector_search
 
     _delete_grants(full_name, securable_type)
-    for service in (uc_governance, uc_models, uc_tables, vector_search):
+    for service in (data_quality, uc_governance, uc_models, uc_tables, vector_search):
         service.forget(full_name)
 
 
