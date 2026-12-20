@@ -30,6 +30,7 @@ this file records what changed between releases.
 
 - A schema that SQL makes, for example with dbt, now shows in the Unity Catalog API and in the web UI. `DROP SCHEMA` in
   SQL removes it there too, and `CREATE SCHEMA` takes a `COMMENT`.
+- `foreachBatch` works in version 4 of the serverless environment. It failed with "Python worker failed to connect back".
 
 ## [1.18.0] - 2026-12-20
 

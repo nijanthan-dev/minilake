@@ -154,6 +154,10 @@ def engine_command(bind_address):
 def engine_environment():
     # With SPARK_REMOTE, the engine would try to connect to itself.
     env = {k: v for k, v in os.environ.items() if k != "SPARK_REMOTE"}
+    if os.environ.get("MINILAKE_ENVIRONMENT_VERSION") == "4":
+        # The code of `foreachBatch` runs with the Spark client of the engine. That client was made for
+        # protobuf 6, and works with the protobuf 5 of this environment, but refuses it without this.
+        env["TEMPORARILY_DISABLE_PROTOBUF_VERSION_CHECK"] = "true"
     return {**env, "PYSPARK_PYTHON": sys.executable, "PYSPARK_DRIVER_PYTHON": sys.executable}
 
 

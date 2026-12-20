@@ -93,7 +93,7 @@ jobs:
           docker compose -f docker-compose.test.yml run --build test-runner
           pytest -v --tb=short tests/serverless/test_serverless_live.py
           tests/serverless/test_pipelines_live.py tests/serverless/test_dbt_live.py
-          tests/serverless/test_kafka_live.py tests/test_kafka.py tests/mcp_server/test_kafka_tools.py
+          tests/serverless/test_lineage_live.py tests/serverless/test_kafka_live.py tests/test_kafka.py tests/mcp_server/test_kafka_tools.py
 
       - name: Collect logs on failure
         if: failure()
