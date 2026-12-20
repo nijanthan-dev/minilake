@@ -10,11 +10,11 @@ Note on the answered count: `services/permissions.py` registers a single wildcar
 
 | | Count |
 |---|---:|
-| Endpoints the `databricks-sdk` calls | 1261 |
-| Answered by minilake | 750 |
-| Returning `501 NOT_IMPLEMENTED` | 511 |
-| **Coverage** | **59.5%** |
-| Routes registered in `src/minilake/services/` | 698 |
+| Endpoints the `databricks-sdk` calls | 1264 |
+| Answered by minilake | 875 |
+| Returning `501 NOT_IMPLEMENTED` | 389 |
+| **Coverage** | **69.2%** |
+| Routes registered in `src/minilake/services/` | 894 |
 
 ## CLI command groups
 
@@ -34,7 +34,7 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 |---|---:|---|---|
 | `fs` | 5 | - | not probed |
 | `git-credentials` | 5 | `databricks git-credentials list` | ✅ works |
-| `repos` | 8 | `databricks repos list` | 🚫 501 |
+| `repos` | 8 | `databricks repos list` | ✅ works |
 | `secrets` | 10 | `databricks secrets list-scopes` | ✅ works |
 | `workspace` | 11 | - | not probed |
 
@@ -56,16 +56,16 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 | Command group | Subcommands | Probe | Result |
 |---|---:|---|---|
 | `jobs` | 19 | `databricks jobs list` | ✅ works |
-| `pipelines` | 26 | `databricks pipelines list-pipeline-events` | 🚫 501 |
+| `pipelines` | 26 | `databricks pipelines list-pipeline-events` | ⚠️ reaches minilake, errors |
 | `policy-compliance-for-jobs` | 2 | - | not probed |
 
 ### Machine Learning
 
 | Command group | Subcommands | Probe | Result |
 |---|---:|---|---|
-| `experiments` | 41 | `databricks experiments list-artifacts` | 🚫 501 |
+| `experiments` | 41 | `databricks experiments list-artifacts` | ⚠️ reaches minilake, errors |
 | `feature-engineering` | 12 | `databricks feature-engineering list-materialized-features` | 🚫 501 |
-| `model-registry` | 35 | `databricks model-registry list-models` | 🚫 501 |
+| `model-registry` | 35 | `databricks model-registry list-models` | ✅ works |
 
 ### Real-time Serving
 
@@ -83,7 +83,7 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 
 | Command group | Subcommands | Probe | Result |
 |---|---:|---|---|
-| `vector-search-endpoints` | 9 | `databricks vector-search-endpoints list-endpoints` | 🚫 501 |
+| `vector-search-endpoints` | 9 | `databricks vector-search-endpoints list-endpoints` | ✅ works |
 | `vector-search-indexes` | 8 | - | not probed |
 
 ### AI Search
@@ -311,7 +311,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 | API group | Answered | Missing | minilake service |
 |---|---:|---:|---|
-| `/api/2.0/mlflow` | 0 | 74 | - |
 | `/api/2.0/genie` | 0 | 35 | - |
 | `/api/2.0/feature-engineering` | 0 | 33 | - |
 | `/api/2.0/postgres` | 0 | 30 | - |
@@ -319,17 +318,14 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 | `/api/2.0/agents` | 0 | 22 | - |
 | `/api/2.0/clean-rooms` | 0 | 21 | - |
 | `/api/2.0/marketplace-provider` | 0 | 20 | - |
-| `/api/2.0/vector-search` | 0 | 20 | - |
 | `/api/2.1/unity-catalog` | 135 | 20 | `grants`, `sharing`, `uc_governance`, `uc_models`, `uc_storage`, `uc_tables`, `unity_catalog` |
 | `/api/2.1/marketplace-consumer` | 0 | 17 | - |
 | `/api/2.0/serving-endpoints` | 0 | 16 | - |
 | `/api/2.0/apps` | 0 | 15 | - |
 | `/api/2.0/bundle` | 0 | 14 | - |
-| `/api/2.0/ai-search` | 0 | 13 | - |
 | `/api/2.0/feature-store` | 0 | 13 | - |
 | `/api/2.0/lakewatch` | 0 | 13 | - |
 | `/api/2.0/marketplace-exchange` | 0 | 13 | - |
-| `/api/2.0/pipelines` | 0 | 13 | - |
 | `/api/2.0/migrations` | 0 | 12 | - |
 | `/api/2.0/ai-functions` | 0 | 8 | - |
 | `/api/2.0/sandbox-files` | 0 | 7 | - |
@@ -338,8 +334,8 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 | `/api/2.0/identity` | 60 | 6 | `accounts`, `workspace_identity` |
 | `/api/2.0/access-control` | 0 | 5 | - |
 | `/api/2.0/apps-settings` | 0 | 5 | - |
-| `/api/2.0/repos` | 0 | 5 | - |
 | `/api/2.1/data-sharing` | 0 | 4 | - |
+| `/api/2.0/mlflow` | 72 | 3 | `mlflow_issues`, `mlflow_traces`, `mlflow_tracking`, `model_registry`, `uc_mlflow` |
 | `/api/2.0/online-tables` | 0 | 3 | - |
 | `/api/2.0/automl` | 0 | 2 | - |
 | `/api/2.0/domains` | 0 | 2 | - |
@@ -356,6 +352,7 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 | `/api/1.2/commands` | 3 | 0 | `command_execution` |
 | `/api/1.2/contexts` | 3 | 0 | `command_execution` |
 | `/api/2.0/accounts` | 141 | 0 | `accounts` |
+| `/api/2.0/ai-search` | 15 | 0 | `ai_search` |
 | `/api/2.0/alerts` | 5 | 0 | `alerts_v2` |
 | `/api/2.0/data-sharing` | 4 | 0 | `sharing` |
 | `/api/2.0/dbfs` | 10 | 0 | `dbfs` |
@@ -370,10 +367,12 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 | `/api/2.0/lineage-tracking` | 9 | 0 | `uc_governance` |
 | `/api/2.0/notification-destinations` | 5 | 0 | `workspace_admin` |
 | `/api/2.0/permissions` | 72 | 0 | `permissions` |
+| `/api/2.0/pipelines` | 13 | 0 | `pipelines` |
 | `/api/2.0/policies` | 17 | 0 | `cluster_policies`, `compute_policies`, `policy_compliance` |
 | `/api/2.0/policy-families` | 2 | 0 | `policy_compliance` |
 | `/api/2.0/preview` | 51 | 0 | `accounts`, `identity`, `preview_sql`, `scim` |
 | `/api/2.0/quality-monitors` | 5 | 0 | `uc_governance` |
+| `/api/2.0/repos` | 5 | 0 | `repos` |
 | `/api/2.0/secrets` | 11 | 0 | `secrets` |
 | `/api/2.0/serverless-compute` | 1 | 0 | `compute_policies` |
 | `/api/2.0/settings` | 42 | 0 | `workspace_settings` |
@@ -381,6 +380,7 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 | `/api/2.0/token` | 4 | 0 | `tokens` |
 | `/api/2.0/token-management` | 5 | 0 | `tokens` |
 | `/api/2.0/unity-catalog` | 3 | 0 | `unity_catalog` |
+| `/api/2.0/vector-search` | 20 | 0 | `vector_search` |
 | `/api/2.0/workspace` | 6 | 0 | `workspace` |
 | `/api/2.0/workspace-conf` | 2 | 0 | `workspace_admin` |
 | `/api/2.1/accounts` | 16 | 0 | `accounts` |
@@ -393,85 +393,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 | `/api/3.0/workspace` | 1 | 0 | `workspace` |
 
 ## Missing endpoints, by group
-
-<details><summary><code>/api/2.0/mlflow</code>: 74 missing</summary>
-
-- `DELETE /api/2.0/mlflow/__probe__`
-- `DELETE /api/2.0/mlflow/comments/delete`
-- `DELETE /api/2.0/mlflow/logged-models/__probe__`
-- `DELETE /api/2.0/mlflow/logged-models/__probe__/tags/__probe__`
-- `DELETE /api/2.0/mlflow/model-versions/delete`
-- `DELETE /api/2.0/mlflow/model-versions/delete-tag`
-- `DELETE /api/2.0/mlflow/registered-models/delete`
-- `DELETE /api/2.0/mlflow/registered-models/delete-tag`
-- `DELETE /api/2.0/mlflow/registry-webhooks/delete`
-- `DELETE /api/2.0/mlflow/transition-requests/delete`
-- `GET /api/2.0/mlflow/__probe__`
-- `GET /api/2.0/mlflow/artifacts/list`
-- `GET /api/2.0/mlflow/databricks/registered-models/get`
-- `GET /api/2.0/mlflow/experiments/get`
-- `GET /api/2.0/mlflow/experiments/get-by-name`
-- `GET /api/2.0/mlflow/experiments/list`
-- `GET /api/2.0/mlflow/logged-models/__probe__`
-- `GET /api/2.0/mlflow/metrics/get-history`
-- `GET /api/2.0/mlflow/model-versions/get`
-- `GET /api/2.0/mlflow/model-versions/get-download-uri`
-- `GET /api/2.0/mlflow/model-versions/search`
-- `GET /api/2.0/mlflow/registered-models/list`
-- `GET /api/2.0/mlflow/registered-models/search`
-- `GET /api/2.0/mlflow/registry-webhooks/list`
-- `GET /api/2.0/mlflow/runs/get`
-- `GET /api/2.0/mlflow/transition-requests/list`
-- `PATCH /api/2.0/mlflow/__probe__`
-- `PATCH /api/2.0/mlflow/comments/update`
-- `PATCH /api/2.0/mlflow/logged-models/__probe__`
-- `PATCH /api/2.0/mlflow/logged-models/__probe__/tags`
-- `PATCH /api/2.0/mlflow/model-versions/update`
-- `PATCH /api/2.0/mlflow/registered-models/update`
-- `PATCH /api/2.0/mlflow/registry-webhooks/update`
-- `POST /api/2.0/mlflow/__probe__/cancel`
-- `POST /api/2.0/mlflow/__probe__/issues`
-- `POST /api/2.0/mlflow/__probe__/issues:detect`
-- `POST /api/2.0/mlflow/__probe__/issues:search`
-- `POST /api/2.0/mlflow/comments/create`
-- `POST /api/2.0/mlflow/databricks/model-versions/transition-stage`
-- `POST /api/2.0/mlflow/databricks/runs/delete-runs`
-- `POST /api/2.0/mlflow/databricks/runs/restore-runs`
-- `POST /api/2.0/mlflow/experiments/create`
-- `POST /api/2.0/mlflow/experiments/delete`
-- `POST /api/2.0/mlflow/experiments/restore`
-- `POST /api/2.0/mlflow/experiments/search`
-- `POST /api/2.0/mlflow/experiments/set-experiment-tag`
-- `POST /api/2.0/mlflow/experiments/update`
-- `POST /api/2.0/mlflow/logged-models`
-- `POST /api/2.0/mlflow/logged-models/__probe__/params`
-- `POST /api/2.0/mlflow/logged-models/search`
-- `POST /api/2.0/mlflow/model-versions/create`
-- `POST /api/2.0/mlflow/model-versions/set-tag`
-- `POST /api/2.0/mlflow/registered-models/create`
-- `POST /api/2.0/mlflow/registered-models/get-latest-versions`
-- `POST /api/2.0/mlflow/registered-models/rename`
-- `POST /api/2.0/mlflow/registered-models/set-tag`
-- `POST /api/2.0/mlflow/registry-webhooks/create`
-- `POST /api/2.0/mlflow/registry-webhooks/test`
-- `POST /api/2.0/mlflow/runs/create`
-- `POST /api/2.0/mlflow/runs/delete`
-- `POST /api/2.0/mlflow/runs/delete-tag`
-- `POST /api/2.0/mlflow/runs/log-batch`
-- `POST /api/2.0/mlflow/runs/log-inputs`
-- `POST /api/2.0/mlflow/runs/log-metric`
-- `POST /api/2.0/mlflow/runs/log-model`
-- `POST /api/2.0/mlflow/runs/log-parameter`
-- `POST /api/2.0/mlflow/runs/outputs`
-- `POST /api/2.0/mlflow/runs/restore`
-- `POST /api/2.0/mlflow/runs/search`
-- `POST /api/2.0/mlflow/runs/set-tag`
-- `POST /api/2.0/mlflow/runs/update`
-- `POST /api/2.0/mlflow/transition-requests/approve`
-- `POST /api/2.0/mlflow/transition-requests/create`
-- `POST /api/2.0/mlflow/transition-requests/reject`
-
-</details>
 
 <details><summary><code>/api/2.0/genie</code>: 35 missing</summary>
 
@@ -693,31 +614,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 </details>
 
-<details><summary><code>/api/2.0/vector-search</code>: 20 missing</summary>
-
-- `DELETE /api/2.0/vector-search/endpoints/__probe__`
-- `DELETE /api/2.0/vector-search/indexes/__probe__`
-- `DELETE /api/2.0/vector-search/indexes/__probe__/delete-data`
-- `GET /api/2.0/vector-search/endpoints`
-- `GET /api/2.0/vector-search/endpoints/__probe__`
-- `GET /api/2.0/vector-search/indexes`
-- `GET /api/2.0/vector-search/indexes/__probe__`
-- `PATCH /api/2.0/vector-search/endpoints/__probe__`
-- `PATCH /api/2.0/vector-search/endpoints/__probe__/budget-policy`
-- `PATCH /api/2.0/vector-search/endpoints/__probe__/tags`
-- `POST /api/2.0/vector-search/endpoints`
-- `POST /api/2.0/vector-search/endpoints/__probe__/metrics`
-- `POST /api/2.0/vector-search/endpoints/__probe__/start`
-- `POST /api/2.0/vector-search/endpoints/__probe__/stop`
-- `POST /api/2.0/vector-search/indexes`
-- `POST /api/2.0/vector-search/indexes/__probe__/query`
-- `POST /api/2.0/vector-search/indexes/__probe__/query-next-page`
-- `POST /api/2.0/vector-search/indexes/__probe__/scan`
-- `POST /api/2.0/vector-search/indexes/__probe__/sync`
-- `POST /api/2.0/vector-search/indexes/__probe__/upsert-data`
-
-</details>
-
 <details><summary><code>/api/2.1/unity-catalog</code>: 20 missing</summary>
 
 - `DELETE /api/2.1/unity-catalog/__probe__`
@@ -825,24 +721,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 </details>
 
-<details><summary><code>/api/2.0/ai-search</code>: 13 missing</summary>
-
-- `DELETE /api/2.0/ai-search/__probe__`
-- `GET /api/2.0/ai-search/__probe__`
-- `GET /api/2.0/ai-search/__probe__/endpoints`
-- `GET /api/2.0/ai-search/__probe__/indexes`
-- `PATCH /api/2.0/ai-search/__probe__`
-- `POST /api/2.0/ai-search/__probe__/endpoints`
-- `POST /api/2.0/ai-search/__probe__/indexes`
-- `POST /api/2.0/ai-search/__probe__/metrics`
-- `POST /api/2.0/ai-search/__probe__:query`
-- `POST /api/2.0/ai-search/__probe__:removeData`
-- `POST /api/2.0/ai-search/__probe__:scan`
-- `POST /api/2.0/ai-search/__probe__:sync`
-- `POST /api/2.0/ai-search/__probe__:upsertData`
-
-</details>
-
 <details><summary><code>/api/2.0/feature-store</code>: 13 missing</summary>
 
 - `DELETE /api/2.0/feature-store/feature-tables/__probe__/features/__probe__/tags/__probe__`
@@ -894,24 +772,6 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 - `POST /api/2.0/marketplace-exchange/filters`
 - `PUT /api/2.0/marketplace-exchange/exchanges/__probe__`
 - `PUT /api/2.0/marketplace-exchange/filters/__probe__`
-
-</details>
-
-<details><summary><code>/api/2.0/pipelines</code>: 13 missing</summary>
-
-- `DELETE /api/2.0/pipelines/__probe__`
-- `GET /api/2.0/pipelines`
-- `GET /api/2.0/pipelines/__probe__`
-- `GET /api/2.0/pipelines/__probe__/events`
-- `GET /api/2.0/pipelines/__probe__/updates`
-- `GET /api/2.0/pipelines/__probe__/updates/__probe__`
-- `GET /api/2.0/pipelines/__probe__/updates/__probe__/graph/elements`
-- `POST /api/2.0/pipelines`
-- `POST /api/2.0/pipelines/__probe__/clone`
-- `POST /api/2.0/pipelines/__probe__/environment/apply`
-- `POST /api/2.0/pipelines/__probe__/stop`
-- `POST /api/2.0/pipelines/__probe__/updates`
-- `PUT /api/2.0/pipelines/__probe__`
 
 </details>
 
@@ -1010,22 +870,20 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 
 </details>
 
-<details><summary><code>/api/2.0/repos</code>: 5 missing</summary>
-
-- `DELETE /api/2.0/repos/__probe__`
-- `GET /api/2.0/repos`
-- `GET /api/2.0/repos/__probe__`
-- `PATCH /api/2.0/repos/__probe__`
-- `POST /api/2.0/repos`
-
-</details>
-
 <details><summary><code>/api/2.1/data-sharing</code>: 4 missing</summary>
 
 - `GET /api/2.1/data-sharing/providers/__probe__/shares/__probe__`
 - `GET /api/2.1/data-sharing/providers/__probe__/shares/__probe__/asset-global-distribution-statuses`
 - `GET /api/2.1/data-sharing/shares/__probe__/asset-global-distribution-statuses`
 - `GET /api/2.1/data-sharing/shares/__probe__/global-distribution-regions`
+
+</details>
+
+<details><summary><code>/api/2.0/mlflow</code>: 3 missing</summary>
+
+- `GET /api/2.0/mlflow/experiments/__probe__/issue-detection-runs/__probe__`
+- `POST /api/2.0/mlflow/experiments/__probe__/issue-detection-runs/__probe__/cancel`
+- `POST /api/2.0/mlflow/experiments/__probe__/issues:detect`
 
 </details>
 

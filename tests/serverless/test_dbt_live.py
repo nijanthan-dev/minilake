@@ -116,6 +116,7 @@ def dbt(w, *commands, **settings):
     return run.state.result_state.value, f"{output.logs}\n{output.error}", files
 
 
+@pytest.mark.workflow
 def test_a_dbt_project_on_a_warehouse(w, catalog, sql):
     target = {"warehouse_id": sql.warehouse, "catalog": catalog, "schema": "shop"}
     state, output, files = dbt(w, "dbt debug", "dbt build", "dbt docs generate", **target)
@@ -147,6 +148,7 @@ def test_a_dbt_project_on_a_warehouse(w, catalog, sql):
     assert sql(f"SELECT count(*) FROM {catalog}.shop.history") == [["3"]]
 
 
+@pytest.mark.workflow
 def test_a_profile_for_a_real_workspace_stays_local(w, catalog, sql):
     profile = f"""
 shop:
@@ -162,6 +164,7 @@ shop:
     assert sql(f"SELECT count(*) FROM {catalog}.prod.big_orders") == [["2"]]
 
 
+@pytest.mark.error
 def test_a_wrong_model_fails_the_task(w, catalog, sql):
     state, output, files = dbt(
         w,

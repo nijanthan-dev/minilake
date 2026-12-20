@@ -8,6 +8,31 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
+## [1.16.0] - 2026-12-20
+
+MiniLake answers 875 of the 1264 endpoints of the Databricks SDK 0.178.0. Version 1.15.0 answered 750.
+
+### Added
+
+- **Pipelines** run for real, in Python and SQL, on the Declarative Pipelines of open source Spark. `pipeline_task` and
+  pipelines in bundles work. [The guide](docs/pipelines-and-dbt.md) has the limits.
+- **`dbt_task`** runs the real dbt in a serverless container.
+- **Git folders**: `w.repos` clones a repository into the workspace, and a job with a `git_source` runs its files.
+- **MLflow**: experiments, runs, files, logged models, traces, issues, and the registries of the workspace and of Unity
+  Catalog work with the real client. [The guide](docs/mlflow-and-search.md) shows how.
+- **AI Search (Vector Search)**: endpoints, Delta Sync and Direct Access indexes, with vector, keyword and hybrid
+  search. `MINILAKE_AI_EMBEDDING_MODEL` names the model for embeddings.
+- The web UI has a page **Pipelines and ML** with Git folders, pipelines, experiments and AI Search endpoints.
+- Many tests for wrong requests and edge cases of Jobs, SQL statements and Unity Catalog.
+
+### Fixed
+
+- MiniLake answers other requests while a job runs many SQL statements. Before, a `for_each_task` with short queries
+  blocked the server until its end, and a cancel came too late.
+- A cancel of a SQL statement that has ended does not change its status. Before, it became `CANCELED`.
+- The build of a serverless image uses Google's copy of Maven Central when Maven Central refuses the downloads.
+- `jobs/create` with a wrong task in a `for_each_task` gives a clear error. Before, it answered `500`.
+
 ## [1.15.0] - 2026-12-20
 
 ### Added

@@ -23,6 +23,8 @@ know what you need, use the map below.
 | [Podman](podman.md) | MiniLake without Docker, also with Compose and VS Code |
 | [VS Code extension](vscode.md) | The official Databricks extension for VS Code against minilake: connect, deploy, run files |
 | [Terraform](terraform.md) | The `databricks` provider, for a workspace and for an account |
+| [Git folders, pipelines and dbt](pipelines-and-dbt.md) | Clone a repository, run a declarative pipeline, run the real dbt |
+| [MLflow and AI Search](mlflow-and-search.md) | Experiments, runs, models, traces, and vector indexes |
 | [Serverless compute](serverless.md) | Local serverless environments 4, 5 and 6: instances, jobs, tables, differences |
 | [Spark & Delta Lake](spark-and-delta.md) | EXTERNAL Delta tables, the write-with-Spark/read-with-SQL loop, `spark.table()` by name, JupyterLab |
 

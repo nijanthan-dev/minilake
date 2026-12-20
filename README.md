@@ -15,7 +15,8 @@ MiniLake is a local emulator of the Databricks REST API, for developing and test
 
 SQL statements run on DuckDB. EXTERNAL Delta tables are Parquet files with a `_delta_log/`,
 and writes to them go through a generated Spark job. Jobs run `spark-submit` in a sibling
-Docker container. Everything else in the API is either stored and read back, or answers
+Docker container. [Pipelines, dbt and Git folders](https://github.com/nijanthan-dev/minilake/blob/main/docs/pipelines-and-dbt.md) run for real too, and the
+[MLflow and AI Search clients](https://github.com/nijanthan-dev/minilake/blob/main/docs/mlflow-and-search.md) work. Everything else in the API is either stored and read back, or answers
 `501 NOT_IMPLEMENTED`. It is meant for one developer on localhost, not as a shared server.
 
 Website of the original project: <https://dmux.github.io/minilake/>
@@ -31,7 +32,7 @@ Website of the original project: <https://dmux.github.io/minilake/>
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_ACCOUNT_HOSTS=127.0.0.1 \
   -e MINILAKE_SQL_DIALECT=databricks \
-  ghcr.io/nijanthan-dev/minilake:1.15.0
+  ghcr.io/nijanthan-dev/minilake:1.16.0
 
 curl http://localhost:8000/_minilake/health
 ```
@@ -88,7 +89,7 @@ web UI. MiniLake needs the socket of Docker (or [Podman](https://github.com/nija
 ```bash
 docker run -d --name minilake -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.15.0
+  ghcr.io/nijanthan-dev/minilake:1.16.0
 
 docker exec minilake minilake serverless create --version 6
 docker exec -it minilake-serverless-6 python
@@ -180,7 +181,8 @@ MiniLake can still make these connections, and none of them is telemetry:
 
 - **Automatic downloads:** the Spark image at startup, if MiniLake can reach Docker
   (`MINILAKE_SPARK_PREWARM=0` stops it). Outside the image, also DuckDB's `delta` extension.
-- **Connections that you ask for:** the images and libraries of serverless compute, the libraries of a job, a URL in your SQL, and anything that
+- **Connections that you ask for:** the images and libraries of serverless compute, the libraries of a job, dbt and its packages,
+  the repository of a Git folder, your own model server, a URL in your SQL, and anything that
   your own notebook or job code contacts.
 
 How this was checked: a trace of the image's network calls during startup, the web UI, a SQL query,
@@ -200,6 +202,8 @@ cover it.
 - [Terraform](https://github.com/nijanthan-dev/minilake/blob/main/docs/terraform.md)
 - [Spark and Delta Lake](https://github.com/nijanthan-dev/minilake/blob/main/docs/spark-and-delta.md)
 - [Serverless compute](https://github.com/nijanthan-dev/minilake/blob/main/docs/serverless.md)
+- [Git folders, pipelines and dbt](https://github.com/nijanthan-dev/minilake/blob/main/docs/pipelines-and-dbt.md)
+- [MLflow and AI Search](https://github.com/nijanthan-dev/minilake/blob/main/docs/mlflow-and-search.md)
 - [Web UI](https://github.com/nijanthan-dev/minilake/blob/main/docs/ui.md)
 - [MCP server](https://github.com/nijanthan-dev/minilake/blob/main/docs/mcp/index.md): optional, `MINILAKE_MCP=1`, for LLM agents
 - [Testing and development](https://github.com/nijanthan-dev/minilake/blob/main/docs/testing.md)
@@ -240,11 +244,10 @@ These are deliberate. MiniLake targets one developer running it locally.
 - **MANAGED tables that SQL creates are DuckDB tables with no files**, so Spark cannot see them. Use
   EXTERNAL Delta tables, or create the table in serverless Spark.
 - **Single process.** DuckDB is single-writer, so concurrent load serializes on a lock.
-- **Not implemented, returns 501:** Repos, pipelines, MLflow and the older Model Registry, model
-  serving, Vector Search, Genie, Marketplace, clean rooms, apps and Lakebase. Scala and R notebooks,
-  dbt tasks and pipeline tasks do not run.
-- **Uneven test coverage.** `jobs.py`, `sql_statements.py` and `unity_catalog.py` are
-  tested mostly on the happy path.
+- **Pipelines and dbt need Docker or Podman.** They run on open source Spark, without managed connectors.
+- **AI Search is exact, not approximate.** It compares the query with every row.
+- **Not implemented, returns 501:** model serving, feature store, Genie, Marketplace, clean rooms, apps
+  and Lakebase. Scala and R notebooks do not run.
 
 MiniLake does not reproduce every quirk of the real service. Tests here run against the
 real `databricks-sdk`, and the Terraform provider and `databricks bundle` are exercised

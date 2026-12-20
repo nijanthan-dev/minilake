@@ -30,7 +30,7 @@ The `mcp` extra is the agent interface. See [MCP overview](mcp/index.md).
 ### Docker
 
 ```bash
-docker run -p 127.0.0.1:8000:8000 ghcr.io/nijanthan-dev/minilake:1.15.0
+docker run -p 127.0.0.1:8000:8000 ghcr.io/nijanthan-dev/minilake:1.16.0
 ```
 
 The published image already contains the MCP extra: you only need to set the flag.
@@ -42,7 +42,7 @@ containers, and give it a volume so data survives a restart:
 docker run -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.15.0
+  ghcr.io/nijanthan-dev/minilake:1.16.0
 ```
 
 ### Podman

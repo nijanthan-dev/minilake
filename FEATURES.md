@@ -4,8 +4,8 @@
 
 **minilake** is a local Databricks API emulator backed by DuckDB for real SQL execution. This document details all implemented features, APIs, and their current status.
 
-**Coverage:** 750 of the 1261 endpoints that the `databricks-sdk` calls (59.5%). In the API groups that
-MiniLake has, that is 750 of 777 (97%). Measured: see [docs/CLI_COVERAGE.md](docs/CLI_COVERAGE.md) for the
+**Coverage:** 875 of the 1264 endpoints that the `databricks-sdk` calls (69.2%). In the API groups that
+MiniLake has, that is 875 of 905 (97%). Measured: see [docs/CLI_COVERAGE.md](docs/CLI_COVERAGE.md) for the
 generated map and [docs/EMULATION_ROADMAP.md](docs/EMULATION_ROADMAP.md) for what is left.
 
 **Version:** see [CHANGELOG.md](CHANGELOG.md) for what changed between releases. See
@@ -522,8 +522,8 @@ developer, not a server for many users.
 
 **Scope (intentional):**
 
-- The classic `/workspace/import` endpoint only accepts `format=SOURCE`, `language=PYTHON` (Databricks-source `.py` notebooks): other formats/languages return `501 NOT_IMPLEMENTED`, per the project's "fail loudly, don't fake it" philosophy. The raw-bytes `workspace-files/import-file` endpoint has no such restriction (any file type).
-- **Databricks Asset Bundles**: `databricks bundle deploy` + `bundle run` work end-to-end. File sync and workspace state I/O go through the endpoints above; `resources` are created by the Databricks Terraform provider, which drives minilake's real REST APIs. **Jobs** resources deploy and run for real (a `spark_python_task` executes on real Spark in a sibling container: verified via `bundle run`). Dashboards, volumes, schemas and external locations deploy too. Pipelines and model serving depend on APIs minilake doesn't emulate.
+- The classic `/workspace/import` endpoint accepts the formats `SOURCE` (Python only), `AUTO` and `RAW`: other formats/languages return `501 NOT_IMPLEMENTED`, per the project's "fail loudly, don't fake it" philosophy. The raw-bytes `workspace-files/import-file` endpoint has no such restriction (any file type).
+- **Databricks Asset Bundles**: `databricks bundle deploy` + `bundle run` work end-to-end. File sync and workspace state I/O go through the endpoints above; `resources` are created by the Databricks Terraform provider, which drives minilake's real REST APIs. **Jobs** resources deploy and run for real (a `spark_python_task` executes on real Spark in a sibling container: verified via `bundle run`). Pipelines, dashboards, volumes, schemas, external locations, experiments and registered models deploy too. Model serving and apps depend on APIs minilake doesn't emulate.
 
 **Status:** ✅ Complete and tested (`tests/test_workspace.py`, `tests/test_workspace_files.py`)
 
@@ -561,7 +561,9 @@ developer, not a server for many users.
 - ✅ `condition_task`, `for_each_task` and `run_job_task`, with dynamic values such as `{{tasks.a.values.x}}` and `{{job.parameters.p}}` (`minilake/services/job_flow.py`, tests: `tests/test_jobs_flow.py`). A task on the branch that does not run is `EXCLUDED`
 - ✅ `run-now` with `only` runs the named tasks
 - ✅ `environment_key`: the task runs in a [serverless environment](docs/serverless.md), version 4, 5 or 6, with its own engine and the `dependencies` of the environment. `python_wheel_task` runs only there
-- ⚠️ Any other task type (`dbt_task`, `pipeline_task`, ...) is accepted but marked `SKIPPED` at run time, not faked
+- ✅ `pipeline_task` starts an update of a pipeline and waits for its end. `dbt_task` runs the real dbt (sections 17l and 17m)
+- ✅ `git_source`: notebooks, files, SQL and dbt projects come from a Git repository
+- ⚠️ A task type that minilake does not know is accepted but marked `SKIPPED` at run time, not faked
 - ✅ `POST /api/2.2/jobs/runs/submit`: one-shot runs that carry their tasks inline and belong to no job (the path `databricks bundle run` and most CI code take). Reuses the same DAG scheduler as `run-now`, and honours `idempotency_token` so a repeated submit returns the original run
 
 **Real state machine:** `PENDING → RUNNING → TERMINATED`, with `result_state` (`SUCCESS`/`SUCCESS_WITH_FAILURES`/`FAILED`/`TIMEDOUT`/`CANCELED`) derived from the container's actual exit code, not a fixed delay or canned response. A run is `SUCCESS_WITH_FAILURES` if a task failed but all last tasks of the graph succeeded. A cancel or a timeout stops the process or container; a SQL task that already runs finishes first. A task and a job have no time limit unless `timeout_seconds` is set.
@@ -579,7 +581,7 @@ developer, not a server for many users.
 - ✅ The Delta and Unity Catalog connector jars *are* baked in: the image resolves them at build time with `spark-submit` and copies that Ivy cache onto the shared data volume on first use (`docker_executor._seed_ivy_cache`), so `spark-submit --packages` resolves locally. Only extra coordinates you pass yourself (`libraries` on a task, `packages=[...]` on the MCP tool) still need Maven Central
 - ⚠️ Job/run history survives a restart only when `MINILAKE_PERSIST=1` (see Persistence below): running job containers are not resumed, and a run that was active comes back as failed
 
-**Status:** ✅ Complete and tested (`tests/test_jobs.py`, `tests/test_docker_executor.py`: real container/subprocess execution, DAG scheduling, secret injection, `sql_task`)
+**Status:** ✅ Complete and tested (`tests/test_jobs.py`, `tests/test_jobs_edge_cases.py`, `tests/test_docker_executor.py`: real container/subprocess execution, DAG scheduling, secret injection, `sql_task`)
 
 ---
 
@@ -1133,6 +1135,96 @@ tokens of all users
 
 ---
 
+### 17k. **Git Folders (Repos)** ✅
+
+**Modules:** `minilake/services/repos.py`, `minilake/git_folders.py`
+**Endpoints:** `/api/2.0/repos` (create, list, get, update, delete)
+
+**Key Features:**
+
+- ✅ A real clone over HTTPS or HTTP, with a branch, a tag or a commit, and a sparse checkout. `dulwich` is Git in
+  Python, so the image needs no `git`
+- ✅ A private repository works with the token that `/api/2.0/git-credentials` keeps. MiniLake reads no Git settings
+  or passwords of the machine
+- ✅ Jobs with a `git_source` use the same code
+- 🚫 No commit and no push
+
+**Status:** ✅ Complete and tested: `tests/test_repos.py`, with a small Git server on the same machine
+
+---
+
+### 17l. **Pipelines** ✅
+
+**Modules:** `minilake/services/pipelines.py`, `minilake/pipeline_sql.py`, `minilake/launchers/pipeline.py`
+**Endpoints:** `/api/2.0/pipelines` with `updates`, `events`, `stop`, `clone` and `environment/apply`
+
+**Key Features:**
+
+- ✅ An update runs in its own container, on the Declarative Pipelines of open source Spark 4.3, in Python and SQL
+- ✅ `pyspark.pipelines` and `dlt`, expectations, `AUTO CDC`, Auto Loader, `read_files`, parameters, full and partial
+  refreshes, `validate_only`. The results are Delta tables in Unity Catalog
+- ✅ `pipeline_task` in Jobs, and pipelines in bundles
+- ⚠️ An update ends when it has read all data, also in a continuous pipeline
+- 🚫 Managed connectors, gateways and some fields of an update return `501`. [The guide](docs/pipelines-and-dbt.md)
+  has the full list
+
+**Status:** ✅ Complete and tested: `tests/test_pipelines.py`, and `tests/serverless/test_pipelines_live.py` with
+real containers
+
+---
+
+### 17m. **dbt Tasks** ✅
+
+**Modules:** `minilake/dbt_runner.py`, `minilake/launchers/dbt_task.py`
+
+**Key Features:**
+
+- ✅ `dbt_task` runs the real `dbt-databricks` in a serverless container. Models, seeds, snapshots, tests, incremental
+  models and documentation work
+- ✅ The SQL runs on the Spark in that container, and the tables are in Unity Catalog
+- ✅ `get-output` has a link to the files that dbt wrote
+- ⚠️ A profile for a real workspace stays local: the connection always goes to the Spark in the container
+
+**Status:** ✅ Complete and tested: `tests/test_dbt_task.py`, and `tests/serverless/test_dbt_live.py` with real dbt
+
+---
+
+### 17n. **MLflow** ✅
+
+**Modules:** `minilake/services/mlflow_tracking.py`, `mlflow_traces.py`, `mlflow_issues.py`, `model_registry.py`,
+`uc_mlflow.py`, `minilake/mlflow_search.py`
+**Endpoints:** `/api/2.0/mlflow/*`, `/api/3.0/mlflow/traces/*`, `/api/4.0/mlflow/traces/*`, and the registry of Unity
+Catalog
+
+**Key Features:**
+
+- ✅ The real MLflow client works with `MLFLOW_TRACKING_URI=databricks`: experiments, runs, metrics, files, logged
+  models, traces, assessments, issues, and the search language
+- ✅ Models in Unity Catalog and in the workspace registry, with versions, aliases, stages and comments
+- ⚠️ Webhooks are records, and traces stay in an experiment. The lineage of a model is not kept
+- 🚫 The automatic detection of issues returns `501`, because it needs a model of Databricks
+
+**Status:** ✅ Complete and tested: `tests/test_mlflow_tracking.py`, `test_mlflow_traces.py`, `test_mlflow_issues.py`,
+`test_model_registry.py`, `test_uc_mlflow.py`
+
+---
+
+### 17o. **AI Search (Vector Search)** ✅
+
+**Modules:** `minilake/services/vector_search.py`, `ai_search.py`, `minilake/text_search.py`, `minilake/vector_filter.py`
+**Endpoints:** `/api/2.0/vector-search/*`, `/api/2.0/ai-search/*`
+
+**Key Features:**
+
+- ✅ Delta Sync and Direct Access indexes, on standard and storage-optimized endpoints
+- ✅ Vector, keyword and hybrid search, filters, facets, scans and pages. The search is exact
+- ✅ Embeddings from a model server that the user runs (`MINILAKE_AI_URL`)
+- ⚠️ A reranker is accepted and does not change the order. There are no metrics, and no SQL function `vector_search()`
+
+**Status:** ✅ Complete and tested: `tests/test_vector_search.py`, `tests/test_ai_search.py`
+
+---
+
 ### 18. **MCP Server: LLM agent interface** ✅ (optional)
 
 **Modules:** `minilake/mcp/` (`server.py`, `client.py`, `resources.py`,
@@ -1229,6 +1321,7 @@ shadcn/ui. Full documentation in [docs/ui.md](docs/ui.md).
   a workspace browser over `/Workspace`; file browser; and an admin/settings page
 - ✅ Dashboards with the data of each dataset, alerts, the objects of Unity Catalog, users and groups,
   and policies. A record page has an example body for each kind
+- ✅ Git folders, pipelines with a start button, MLflow experiments and AI Search endpoints
 - ✅ Light / dark / system themes
 - ✅ Monaco is bundled into the image, not loaded from a CDN: the container stays
   offline-capable
@@ -1262,13 +1355,13 @@ These APIs return `501 {"error_code": "NOT_IMPLEMENTED", ...}`:
 
 | Category | APIs |
 |----------|---------|
-| **Machine learning** | MLflow and the workspace model registry, feature store and feature engineering, AutoML, model serving, vector search and AI search |
+| **Machine learning** | Feature store and feature engineering, AutoML, model serving |
 | **AI assistants** | Genie, agents, knowledge assistants, supervisor agents, custom LLMs |
-| **Data engineering** | pipelines, online tables |
+| **Data engineering** | online tables |
 | **Databases** | Lakebase (`postgres`, `database`) |
 | **Sharing with others** | marketplace, clean rooms |
 | **Applications** | apps, sandboxes |
-| **Other** | Repos, migrations, Lakewatch |
+| **Other** | migrations, Lakewatch |
 
 The account API has every endpoint (section 17a-2). For each endpoint with its measured result, see
 [docs/CLI_COVERAGE.md](docs/CLI_COVERAGE.md). [docs/EMULATION_ROADMAP.md](docs/EMULATION_ROADMAP.md) says why
@@ -1286,9 +1379,9 @@ each group is missing.
 
 > **Note on `bundles`:** `databricks bundle deploy` + `bundle run` work: the CLI
 > drives the Workspace file-sync endpoints (`workspace-files/import-file` + read)
-> plus minilake's real REST APIs. **Jobs** deploy and run for real, and so do dashboards,
-> volumes, schemas and clusters. Pipelines and model serving depend on APIs minilake
-> doesn't emulate. See the Workspace section above.
+> plus minilake's real REST APIs. **Jobs** and **pipelines** deploy and run for real.
+> Dashboards, volumes, schemas and clusters deploy too. Model serving and apps depend on
+> APIs minilake doesn't emulate. See the Workspace section above.
 
 **Rationale:** Provides clear feedback instead of confusing 404s. Users know they've hit an API that's explicitly out of scope.
 
@@ -1391,7 +1484,7 @@ Running job containers and open SQL statement cursors are not resumable across a
 
 - ✅ **Real DAG scheduling**: `depends_on` + `run_if` evaluated against direct dependencies; independent branches run concurrently
 - ✅ **Every kind of `sql_task` executes for real** via minilake's own SQL engine
-- ⚠️ **`dbt_task` and `pipeline_task` are `SKIPPED`**, and so is a wheel task without an `environment_key`
+- ⚠️ **A wheel task without an `environment_key` is `SKIPPED`**. `dbt_task` and `pipeline_task` need Docker or Podman
 - ✅ **Secrets resolved into real env vars**: `{{secrets/scope/key}}` in the `spark_env_vars` of a task's cluster or shared job cluster
 - ⚠️ **Job history survives restart only with `MINILAKE_PERSIST=1`**: running containers are not resumed, and a run that was active comes back as failed
 - ⚠️ **Requires Docker socket for `notebook_task`/`spark_python_task`**: falls back to a plain-subprocess executor with `MINILAKE_JOB_EXECUTOR=subprocess` if no Docker socket is available
@@ -1402,7 +1495,7 @@ Running job containers and open SQL statement cursors are not resumable across a
 
 #### Workspace
 
-- ⚠️ **`workspace/import` takes SOURCE/PYTHON only**: other formats and languages return `501`. The raw `workspace-files` endpoint takes any file, and jobs run `.ipynb` and SQL notebooks from it
+- ⚠️ **`workspace/import` takes `SOURCE` (Python only), `AUTO` and `RAW`**: other formats and languages return `501`. The raw `workspace-files` endpoint takes any file, and jobs run `.ipynb` and SQL notebooks from it
 
 #### Secrets
 
@@ -1426,7 +1519,7 @@ If your use case actually involves multiple concurrent users or needs real acces
 
 ### What's Tested (Automated)
 
-About 1,700 automated tests run against a real MiniLake with the real `databricks-sdk` client, the official
+About 2,000 automated tests run against a real MiniLake with the real `databricks-sdk` client, the official
 CLI, Terraform and real Spark containers. [docs/testing.md](docs/testing.md) explains how to run them.
 
 | Component | Coverage | Details |
@@ -1446,6 +1539,7 @@ CLI, Terraform and real Spark containers. [docs/testing.md](docs/testing.md) exp
 | **Jobs** | ✅ Automated | CRUD + **real** container execution: success, failure (non-zero exit), SKIPPED unsupported tasks, runtime parameter passing, `sql_task` execution, DAG scheduling (`depends_on`/`run_if`, diamond dependencies, parallel branches) |
 | **Golden path** | ✅ Automated | catalog → schema → table → INSERT → SELECT, end-to-end |
 | **Error handling** | ✅ Automated | 400/404/501 scenarios |
+| **Git folders, pipelines, dbt, MLflow, AI Search** | ✅ Automated | through the SDK; real containers for pipelines and dbt |
 | **Governance, models, sharing, dashboards, alerts v2, settings, identity v2** | ✅ Automated | CRUD, rules and errors of each record, through the SDK |
 | **MCP server** | ✅ Automated | every tool module through the real MCP client |
 | **Web UI** | ✅ Automated | unit tests of its helpers, type check, lint and the static build. No browser tests |
@@ -1455,7 +1549,6 @@ CLI, Terraform and real Spark containers. [docs/testing.md](docs/testing.md) exp
 
 - ❌ No concurrency/stress tests (DuckDB single-writer model under load, see [General limitations](#general), not planned to be fixed)
 - ❌ The optional notebook service (a large image) has no automated test. `tests/test_notebook.py` tests the JupyterLab inside MiniLake
-- ❌ `jobs.py`, `sql_statements.py` and `unity_catalog.py` need more tests of edge cases and error branches
 
 ### How to Test Manually
 

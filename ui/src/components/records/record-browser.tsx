@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Braces, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Braces, Loader2, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -29,7 +29,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/api/client";
-import { createRecord, deleteRecord, listRecords } from "@/lib/api/records";
+import { createRecord, deleteRecord, listRecords, startRecord } from "@/lib/api/records";
 import { type ApiRecord, type RecordKind, cellText, fieldOf, titleOf } from "@/lib/record-kinds";
 
 const asText = (value: unknown) => JSON.stringify(value, null, 2);
@@ -67,6 +67,15 @@ export function RecordBrowser({ title, kinds }: { title: string; kinds: RecordKi
       await refresh();
       setPendingDelete(null);
       toast.success(`Deleted the ${kind.singular}`);
+    },
+    onError,
+  });
+
+  const start = useMutation({
+    mutationFn: (record: ApiRecord) => startRecord(kind, record),
+    onSuccess: async () => {
+      await refresh();
+      toast.success(`Started the ${kind.singular}`);
     },
     onError,
   });
@@ -140,6 +149,18 @@ export function RecordBrowser({ title, kinds }: { title: string; kinds: RecordKi
                     })}
                     <TableCell>
                       <div className="flex justify-end gap-1">
+                        {kind.start ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => start.mutate(record)}
+                            disabled={start.isPending}
+                            aria-label={kind.start.label}
+                            title={kind.start.label}
+                          >
+                            <Play className="size-3.5" />
+                          </Button>
+                        ) : null}
                         <Button variant="ghost" size="sm" onClick={() => setShown(record)} aria-label="Show as JSON">
                           <Braces className="size-3.5" />
                         </Button>

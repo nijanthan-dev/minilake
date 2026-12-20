@@ -12,13 +12,14 @@ ARG ENVIRONMENT=6
 FROM apache/spark:4.3.0-scala2.13-java17-ubuntu AS spark
 USER root
 RUN cd /opt/spark && rm -rf R data examples kubernetes yarn jars/kubernetes-* jars/spark-kubernetes_*
-# Maven Central sometimes refuses a download, so this tries three times.
-RUN for try in 1 2 3; do \
-        /opt/spark/bin/spark-submit --conf spark.jars.ivy=/tmp/ivy \
+# Maven Central sometimes refuses the downloads of a shared address, so the next tries also ask Google's copy of it.
+RUN mirror=''; for try in 1 2 3; do \
+        /opt/spark/bin/spark-submit --conf spark.jars.ivy=/tmp/ivy $mirror \
             --packages io.delta:delta-spark_2.13:4.5.0,io.delta:delta-connect-server_2.13:4.5.0,io.unitycatalog:unitycatalog-spark_4.3_2.13:0.8.0,com.google.protobuf:protobuf-java:4.37.1 \
             --class org.apache.spark.sql.catalyst.util.package \
             local:///dev/null > /tmp/resolve.log 2>&1; \
         ls /tmp/ivy/jars/io.delta_delta-connect-server_2.13-4.5.0.jar /tmp/ivy/jars/io.unitycatalog_unitycatalog-spark_*.jar && exit 0; \
+        mirror='--repositories https://maven-central.storage-download.googleapis.com/maven2'; \
         sleep $((try * 20)); \
     done; cat /tmp/resolve.log; exit 1
 # Only these: Spark has its own versions of the other jars that the download brings.

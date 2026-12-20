@@ -371,12 +371,16 @@ async def get_index(name: str, request: Request) -> Record:
     return _index_view(_INDEXES.get(name), request)
 
 
-@router.get("/endpoints/{endpoint_name}/indexes/{name}", summary="Get an index of an endpoint")
-async def get_index_on(endpoint_name: str, name: str, request: Request) -> Record:
+def _index_on(endpoint_name: str, name: str) -> Record:
     index = _INDEXES.get(name)
     if index["endpoint_name"].lower() != endpoint_name.lower():
         raise not_found(f"Vector search index '{name}' does not exist on the endpoint '{endpoint_name}'.")
-    return _index_view(index, request)
+    return index
+
+
+@router.get("/endpoints/{endpoint_name}/indexes/{name}", summary="Get an index of an endpoint")
+async def get_index_on(endpoint_name: str, name: str, request: Request) -> Record:
+    return _index_view(_index_on(endpoint_name, name), request)
 
 
 @router.patch("/indexes/{name}", summary="Change the settings of an index")
@@ -588,9 +592,12 @@ async def upsert_data(name: str, body: Record = Body(...)) -> Record:
 
 @router.delete("/indexes/{name}/delete-data", summary="Delete rows of a direct access index")
 async def delete_data(name: str, request: Request) -> Record:
+    return await _delete_rows(name, (await _body(request)).get("primary_keys") or [])
+
+
+async def _delete_rows(name: str, keys: List[Any]) -> Record:
     index = _direct(name)
     table, key = _table(index["name"]), quoted(index["primary_key"])
-    keys = (await _body(request)).get("primary_keys") or []
     if not keys:
         raise invalid("primary_keys is required")
 
@@ -656,21 +663,25 @@ async def _query_vector(index: Record, body: Record) -> List[float]:
     return vector
 
 
-def _condition(index: Record, body: Record, columns: Dict[str, str]) -> str:
-    """The filter of a query as SQL. Each type of endpoint has its own form."""
+def _check_filter_form(index: Record, body: Record) -> None:
+    """Each type of endpoint has its own form of a filter."""
     standard = _ENDPOINTS.get(index["endpoint_name"])["endpoint_type"] == "STANDARD"
+    if body.get("filters_json") and not standard:
+        raise invalid("A STORAGE_OPTIMIZED endpoint needs a filter in the form of SQL, not a JSON object")
+    if body.get("filter_string") and standard:
+        raise invalid("A STANDARD endpoint needs a filter in the form of a JSON object, not SQL")
+
+
+def _condition(body: Record, columns: Dict[str, str]) -> str:
+    """The filter of a query as SQL."""
     as_json, as_sql = body.get("filters_json"), body.get("filter_string")
     try:
         if as_json:
-            if not standard:
-                raise ValueError("A STORAGE_OPTIMIZED endpoint needs a filter in the form of SQL, not a JSON object")
             filters = json.loads(as_json) if isinstance(as_json, str) else as_json
             if not isinstance(filters, dict):
                 raise ValueError("filters_json must be a JSON object")
             return vector_filter.from_json(filters, columns)
         if as_sql:
-            if standard:
-                raise ValueError("A STANDARD endpoint needs a filter in the form of a JSON object, not SQL")
             return vector_filter.from_sql(as_sql, columns)
     except ValueError as e:
         raise invalid(f"The filter is not valid: {e}") from e
@@ -748,7 +759,7 @@ async def _search(index: Record, body: Record) -> Tuple[Record, List[List[Any]],
         columns = _columns(conn, f"SELECT * FROM {table}")
         if unknown := [column for column in chosen if column not in columns]:
             raise invalid(f"The index has no column '{unknown[0]}'")
-        where, order = _condition(index, body, columns), _sorting(body, columns)
+        where, order = _condition(body, columns), _sorting(body, columns)
         found: List[List[Any]] = []
         if vector is not None:
             column = quoted(index["vector"])
@@ -809,13 +820,18 @@ def _result_page(manifest: Record, rows: List[List[Any]]) -> Record:
 @router.get("/indexes/{name}/query", summary="Search an index")
 @router.post("/indexes/{name}/query", summary="Search an index")
 async def query_index(name: str, request: Request) -> Record:
-    manifest, rows, facets = await _search(await _ready(name), await _body(request))
-    answer = _result_page(manifest, rows)
-    if facets is not None:
-        names = [{"name": one, "type_text": "string"} for one in ("facet_column", "value", "count")]
-        answer["manifest"] = manifest | {"facet_column_count": len(names), "facet_columns": names}
-        answer["facet_result"] = facets
-    return answer
+    index, body = await _ready(name), await _body(request)
+    _check_filter_form(index, body)
+    manifest, rows, facets = await _search(index, body)
+    return {**_result_page(manifest, rows), **_with_facets(manifest, facets)}
+
+
+def _with_facets(manifest: Record, facets: Optional[Record]) -> Record:
+    if facets is None:
+        return {"manifest": manifest}
+    names = [{"name": one, "type_text": "string"} for one in ("facet_column", "value", "count")]
+    shown = manifest | {"facet_column_count": len(names), "facet_columns": names}
+    return {"manifest": shown, "facet_result": facets}
 
 
 @router.get("/indexes/{name}/query-next-page", summary="Get more results of a search")
@@ -846,8 +862,17 @@ def _value(value: Any) -> Record:
 @router.get("/indexes/{name}/scan", summary="Read the rows of an index by primary key")
 @router.post("/indexes/{name}/scan", summary="Read the rows of an index by primary key")
 async def scan_index(name: str, request: Request) -> Record:
-    index, body = await _ready(name), await _body(request)
-    limit, last = int(body.get("num_results") or 10), body.get("last_primary_key")
+    body = await _body(request)
+    rows = await _scan(name, int(body.get("num_results") or 10), body.get("last_primary_key"))
+    answer: Record = {"data": [_value(row)["struct_value"] for row in rows]}
+    if rows:
+        answer["last_primary_key"] = str(rows[-1][_INDEXES.get(name)["primary_key"]])
+    return answer
+
+
+async def _scan(name: str, limit: int, last: Optional[str]) -> List[Record]:
+    """The rows after the primary key `last`."""
+    index = await _ready(name)
     table, key = _table(index["name"]), quoted(index["primary_key"])
 
     def scan(conn: Any) -> List[Record]:
@@ -857,13 +882,9 @@ async def scan_index(name: str, request: Request) -> Record:
         return [dict(zip(columns, row)) for row in conn.execute(query, [last] if after else []).fetchall()]
 
     try:
-        rows = await _run(scan)
+        return await _run(scan)
     except Exception as e:
         raise invalid(f"The scan failed: {e}") from e
-    answer: Record = {"data": [_value(row)["struct_value"] for row in rows]}
-    if rows:
-        answer["last_primary_key"] = str(rows[-1][index["primary_key"]])
-    return answer
 
 
 async def reset() -> None:

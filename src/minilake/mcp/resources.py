@@ -31,6 +31,10 @@ CAPABILITIES = """\
   the model. Job code reads it with `dbutils.secrets.get`, and a program with the SDK.
 - **Dashboards**: stored, and a refresh runs the query of each dataset. Nothing is drawn.
 - **Commands on a cluster** (`/api/1.2/commands`): a Python process without Spark, or SQL.
+- **Git folders**: a real clone, read only. Jobs can run from a `git_source`.
+- **Pipelines and dbt**: real runs in a serverless container. See `read_docs("pipelines-and-dbt")`.
+- **MLflow**: experiments, runs, files, traces and both model registries, for the real client.
+- **AI Search (Vector Search)**: real indexes and exact search. See `read_docs("mlflow-and-search")`.
 - **Serverless compute**: optional real Spark 4 engines, see `list_serverless_environments`.
 
 ## How to reach all of it
@@ -44,6 +48,10 @@ fields of one, and `call_api` makes it. `read_docs()` lists the guides of minila
 | Run a part of a job again, cancel runs, one-time runs | `jobs.repair_run`, `jobs.cancel_run`, `jobs.submit` |
 | Cluster policies, pools, libraries, commands | `cluster_policies.*`, `instance_pools.*`, `libraries.*`, `command_execution.*` |
 | Grants, tags, constraints, functions, models | `grants.*`, `entity_tag_assignments.*`, `table_constraints.*`, `functions.*`, `registered_models.*` |
+| Git folders and their tokens | `repos.*`, `git_credentials.*` |
+| Pipelines, their updates and events | `pipelines.*` |
+| MLflow experiments, runs, models | `experiments.*`, `model_registry.*` |
+| AI Search endpoints, indexes, queries | `vector_search_endpoints.*`, `vector_search_indexes.*` |
 | Credentials, external locations, connections | `credentials.*`, `storage_credentials.*`, `external_locations.*`, `connections.*` |
 | Shares and recipients | `shares.*`, `recipients.*`, `providers.*` |
 | Users, groups, service principals, tokens | `users.*`, `groups.*`, `service_principals.*`, `tokens.*` |
@@ -60,10 +68,9 @@ fields of one, and `call_api` makes it. `read_docs()` lists the guides of minila
 - **Warehouse start/stop**: state flags; statements execute regardless.
 
 ## Not emulated: these return NOT_IMPLEMENTED, retrying will not help
-Repos and Git folders, pipelines (DLT), ml (MLflow), model_registry (the older one), feature_store,
-serving, vectorsearch, Genie, agentbricks, marketplace, cleanrooms, apps, postgres (Lakebase).
+feature_store, serving, Genie, agentbricks, marketplace, cleanrooms, apps, postgres (Lakebase).
 
-Also unsupported: Scala and R notebooks, dbt and pipeline job tasks.
+Also unsupported: Scala and R notebooks.
 
 ## Known limits worth planning around
 - One process, no HA. DuckDB is single-writer, so concurrent queries serialize on a lock.

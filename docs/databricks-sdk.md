@@ -143,7 +143,8 @@ and independent branches run in parallel.
 | `sql_task` | Runs the file, saved query, alert or dashboard on DuckDB |
 | `alert_task`, `dashboard_task` | Evaluates the alert, or runs the query of each dataset |
 | `condition_task`, `for_each_task`, `run_job_task` | Control the flow, also with values such as `{{tasks.a.values.x}}` |
-| `dbt_task`, `pipeline_task` and others | `SKIPPED`, with a message |
+| `pipeline_task`, `dbt_task` | Runs [a pipeline or the real dbt](pipelines-and-dbt.md) in a serverless container |
+| Others | `SKIPPED`, with a message |
 
 These calls work too:
 

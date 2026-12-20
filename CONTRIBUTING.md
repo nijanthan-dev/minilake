@@ -217,9 +217,10 @@ or use `/data` fail or are skipped. See [docs/testing.md](docs/testing.md).
 
 High-value contributions right now (see `FEATURES.md`'s Roadmap for the full picture):
 
-- **Test coverage for existing modules**: `jobs.py`, `sql_statements.py`, and `unity_catalog.py` are covered mostly on happy paths; edge cases and error branches need more tests.
-- **DBT task / pipeline task execution** in Jobs.
-- **API groups that answer 501**: Repos, pipelines, MLflow, Vector Search. [docs/EMULATION_ROADMAP.md](docs/EMULATION_ROADMAP.md) has the order. Discuss the scope in an issue first.
+- **Refresh of a monitor**: it answers 501. It needs a job that computes the metrics of a table.
+- **The SQL function `vector_search()`** in MiniLake SQL, on top of the search that `services/vector_search.py` has.
+- **Holes in the API groups that exist**, and the groups that answer 501. [docs/EMULATION_ROADMAP.md](docs/EMULATION_ROADMAP.md) has the numbers and the reasons. Discuss the scope in an issue first.
+- **Differences from Databricks**: a request that behaves differently here, with a test that shows it.
 
 ---
 

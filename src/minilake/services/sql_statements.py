@@ -1234,6 +1234,9 @@ async def _uc_session(catalog: Optional[str], schema_name: Optional[str]) -> Asy
     except Exception as e:
         raise DatabricksError("INVALID_REQUEST", f"Failed to get UC connection: {e}") from e
     async with lock:
+        # A statement blocks the server until it ends. Between two statements of a job, the
+        # server answers the other requests, for example the one that cancels the job.
+        await asyncio.sleep(0)
         previous = await _apply_default_namespace(conn, catalog, schema_name)
         try:
             yield conn
@@ -2017,6 +2020,8 @@ async def get_result_chunk_data(statement_id: str, chunk_index: int) -> Response
 async def cancel_statement(statement_id: str) -> dict[str, str]:
     """Cancel a statement. One that has ended keeps its result."""
     stmt = _statement_or_404(statement_id)
+    if stmt["status"] not in (StatementState.PENDING.value, StatementState.RUNNING.value):
+        return {}
     if task := _running.get(statement_id):
         task.cancel()
     logger.info(f"Canceling statement {statement_id}")

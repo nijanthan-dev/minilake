@@ -47,6 +47,7 @@ def search(api, experiment):
     return search
 
 
+@pytest.mark.crud
 def test_save_and_search(api, experiment, save, search):
     save("tr-a", 1, tags={"mlflow.traceName": "chat", "team": "x"}, trace_metadata={"mlflow.sourceRun": "r1"})
     save("tr-b", 2, tags={"mlflow.traceName": "other"}, state="ERROR")
@@ -63,6 +64,7 @@ def test_save_and_search(api, experiment, save, search):
     assert api("GET", f"{V3}/tr-a")["trace"]["trace_info"]["execution_duration"] == "1.5s"
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     "info, message",
     [
@@ -76,12 +78,14 @@ def test_wrong_traces(api, experiment, info, message):
     assert message in api("POST", V3, 400, json={"trace": {"trace_info": info}})["message"]
 
 
+@pytest.mark.error
 def test_wrong_searches(api, search):
     assert "At least one location" in api("POST", f"{V3}/search", 400, json={})["message"]
     body = {"trace": {"trace_info": {"trace_id": "t", "trace_location": location("404")}}}
     assert api("POST", V3, 404, json=body)["error_code"] == "RESOURCE_DOES_NOT_EXIST"
 
 
+@pytest.mark.workflow
 def test_the_spans_of_a_trace(api, save):
     """The client writes the spans to a link, and MiniLake gives them back with the trace."""
     save("tr-a")
@@ -94,6 +98,7 @@ def test_the_spans_of_a_trace(api, save):
     assert [span["name"] for span in found[0]["spans"]] == ["outer"]
 
 
+@pytest.mark.crud
 def test_tags(api, save):
     save("tr-a")
     for version in (V2, V3):
@@ -105,6 +110,7 @@ def test_tags(api, save):
     api("PATCH", f"{V3}/none/tags", 404, json={"key": "k", "value": "v"})
 
 
+@pytest.mark.crud
 def test_assessments(api, save, search):
     save("tr-a")
     url = f"{V3}/tr-a/assessments"
@@ -130,6 +136,7 @@ def test_assessments(api, save, search):
     )
 
 
+@pytest.mark.crud
 def test_delete_traces(api, experiment, save, search):
     for n in range(4):
         save(f"tr-{n}", n)
@@ -143,6 +150,7 @@ def test_delete_traces(api, experiment, save, search):
     assert search() == ["tr-2"]
 
 
+@pytest.mark.workflow
 def test_the_routes_before_mlflow_3(api, experiment):
     body = {"experiment_id": experiment, "timestamp_ms": 1000, "tags": [{"key": "mlflow.traceName", "value": "t"}]}
     started = api("POST", V2, json=body)["trace_info"]
@@ -156,6 +164,7 @@ def test_the_routes_before_mlflow_3(api, experiment):
     assert api("GET", V2, params=query)["traces"] == [ended]
 
 
+@pytest.mark.workflow
 def test_link_traces_to_a_run(api, experiment, save, search):
     save("tr-a")
     run = api("POST", "/api/2.0/mlflow/runs/create", json={"experiment_id": experiment})["run"]["info"]["run_id"]

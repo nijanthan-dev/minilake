@@ -193,12 +193,14 @@ def _validate(settings: Dict[str, Any]) -> List[Task]:
     error = _task_graph_error(tasks)
     try:
         for task in tasks:
-            job_flow.in_git_folder(task, git_folder)
             error = error or job_flow.check_flow_task(
                 task.task_key, task.model_dump(exclude_none=True), git_folder is not None
             )
+            if error:
+                break
+            job_flow.in_git_folder(task, git_folder)
             serverless.check_task(task, environments)
-            if task.for_each_task and not error:
+            if task.for_each_task:
                 serverless.check_task(Task(**task.for_each_task["task"]), environments)
     except serverless.ServerlessError as e:
         error = error or str(e)
@@ -879,8 +881,7 @@ async def _execute_task(task: Task, context: _Context, task_run_id: int, own: Di
         return failed(str(e))
 
     if script_path is None and (task.python_wheel_task is None or environment is None):
-        # Unsupported task type (dbt_task, pipeline_task, a wheel without an
-        # environment, ...): SKIPPED, not faked.
+        # A task type that MiniLake does not know, or a wheel without an environment: SKIPPED, not faked.
         logger.info(f"Task '{task.task_key}' has no executable task type: skipping")
         return ended(None, life_cycle_state="SKIPPED")
 

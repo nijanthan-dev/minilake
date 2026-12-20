@@ -67,14 +67,15 @@ def test_history_includes_failed_statements(workspace_client: WorkspaceClient, w
 
 
 @pytest.mark.crud
-def test_history_reports_canceled_statements(workspace_client: WorkspaceClient, warehouse: str):
-    """Canceling a statement flips its history status too."""
+def test_a_cancel_does_not_change_a_statement_that_has_ended(workspace_client: WorkspaceClient, warehouse: str):
     statement = _run(workspace_client, warehouse, "SELECT 1")
     workspace_client.statement_execution.cancel_execution(statement_id=statement.statement_id)
 
     entry = list(workspace_client.query_history.list().res)[0]
 
-    assert entry.status == QueryStatus.CANCELED
+    assert entry.status == QueryStatus.FINISHED
+    again = workspace_client.statement_execution.get_statement(statement.statement_id)
+    assert again.result.data_array == [["1"]]
 
 
 @pytest.mark.crud

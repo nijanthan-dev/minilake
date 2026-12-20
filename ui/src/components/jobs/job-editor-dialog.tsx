@@ -21,11 +21,10 @@ import type { Job, JobSettings, TaskType } from "@/lib/api/types";
 import { BLANK_TASK, isComplete, isOtherSource, toDrafts, toSettings, type TaskDraft } from "@/lib/job-draft";
 
 /**
- * Only the three task types minilake executes for real are offered.
+ * The three task types that need only a file are offered.
  *
- * `dbt_task`, `pipeline_task` and the rest are accepted by the API but marked
- * SKIPPED at run time, so a form that offered them would promise work that never
- * happens. `sql_task` is file-only here: the form has no picker for a saved query or an
+ * The form keeps the other types, such as `dbt_task` and `pipeline_task`, as they are: they
+ * have many more fields, and a bundle or the API is the better place for them. `sql_task` is file-only here: the form has no picker for a saved query or an
  * alert, but it keeps such a task as it is.
  */
 const TASK_TYPES: { value: TaskType; label: string; hint: string }[] = [

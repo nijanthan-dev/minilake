@@ -85,6 +85,7 @@ def one(sql, **parameters):
     return entry
 
 
+@pytest.mark.workflow
 @pytest.mark.schema
 @pytest.mark.parametrize(
     "sql, expected",
@@ -108,6 +109,7 @@ def test_sql_that_only_databricks_has_changes(sql, expected):
     assert entry["query"].upper() == "SELECT 1"
 
 
+@pytest.mark.workflow
 @pytest.mark.schema
 def test_sql_expectations_parameters_and_live():
     entry = one(
@@ -127,6 +129,7 @@ def test_sql_expectations_parameters_and_live():
     assert [e["query"] for e in entries] == ["SELECT '5; -- no comment'"]
 
 
+@pytest.mark.workflow
 @pytest.mark.schema
 def test_sql_auto_cdc_becomes_arguments():
     entry = one(
@@ -150,6 +153,7 @@ def test_sql_auto_cdc_becomes_arguments():
     assert (short["target"], short["source"], short["column_list"]) == ("t", "s", ["a", "b"])
 
 
+@pytest.mark.workflow
 @pytest.mark.schema
 def test_sql_files_become_views():
     entry = one(

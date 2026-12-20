@@ -82,10 +82,8 @@ resource, neither truncates.
 
 ## `NOT_IMPLEMENTED` on an API Databricks has
 
-Expected, and retrying will not help. Not emulated: Repos and Git folders, pipelines (DLT), MLflow
-and the older model registry, feature store, model serving, vector and AI search, Genie and agents,
-marketplace, clean rooms, apps and Lakebase. Also, Scala and R notebooks, dbt tasks and pipeline tasks
-do not run.
+Expected, and retrying will not help. Not emulated: feature store, model serving,
+Genie and agents, marketplace, clean rooms, apps and Lakebase. Also, Scala and R notebooks do not run.
 
 Check `list_services` first: the instance may also be running a subset via
 `MINILAKE_SERVICES`. `minilake://capabilities` has the authoritative list.

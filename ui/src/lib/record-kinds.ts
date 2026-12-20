@@ -21,6 +21,10 @@ export interface RecordKind {
   template?: ApiRecord;
   /** For the older APIs that delete with a POST and a body. The default is DELETE on path/key. */
   remove?: { path: string; field: string };
+  /** The name of the page token in a list request. The default is `page_token`. */
+  pageParam?: string;
+  /** A button on each row that sends a POST to path/key/`path`. */
+  start?: { label: string; path: string };
   note?: string;
 }
 
@@ -263,6 +267,69 @@ export const POLICIES: RecordKind[] = [
   },
 ];
 
+export const PROJECTS: RecordKind[] = [
+  {
+    id: "repos",
+    label: "Git folders",
+    singular: "Git folder",
+    path: "/api/2.0/repos",
+    itemsKey: "repos",
+    key: "id",
+    title: "path",
+    columns: [{ label: "URL", field: "url" }, { label: "Branch", field: "branch" }],
+    template: { url: "https://github.com/<owner>/<repository>", provider: "gitHub" },
+    pageParam: "next_page_token",
+    note: "The Git folders below /Repos. MiniLake clones the repository from its address. It does not commit or push.",
+  },
+  {
+    id: "pipelines",
+    label: "Pipelines",
+    singular: "pipeline",
+    path: "/api/2.0/pipelines",
+    itemsKey: "statuses",
+    key: "pipeline_id",
+    title: "name",
+    columns: [{ label: "State", field: "state" }, { label: "Newest update", field: "latest_updates.0.state" }],
+    template: {
+      name: "my_pipeline",
+      catalog: "my_catalog",
+      schema: "default",
+      serverless: true,
+      libraries: [{ file: { path: "/Workspace/Shared/my_pipeline/tables.sql" } }],
+    },
+    start: { label: "Start an update", path: "updates" },
+    note: "An update runs on Spark in a container, so it needs Docker or Podman.",
+  },
+  {
+    id: "experiments",
+    label: "Experiments",
+    singular: "experiment",
+    path: "/api/2.0/mlflow/experiments/list",
+    itemsKey: "experiments",
+    key: "experiment_id",
+    title: "name",
+    columns: [{ label: "Experiment ID", field: "experiment_id" }, { label: "Files", field: "artifact_location" }],
+    createPath: "/api/2.0/mlflow/experiments/create",
+    template: { name: "/Shared/my_experiment" },
+    remove: { path: "/api/2.0/mlflow/experiments/delete", field: "experiment_id" },
+    note: "MLflow runs are in the API and in the MLflow client. Models of Unity Catalog are in Catalog objects.",
+  },
+  {
+    id: "search-endpoints",
+    label: "AI Search endpoints",
+    singular: "AI Search endpoint",
+    path: "/api/2.0/vector-search/endpoints",
+    itemsKey: "endpoints",
+    key: "name",
+    columns: [
+      { label: "Type", field: "endpoint_type" },
+      { label: "State", field: "endpoint_status.state" },
+      { label: "Indexes", field: "num_indexes" },
+    ],
+    template: { name: "my-endpoint", endpoint_type: "STANDARD" },
+  },
+];
+
 /** The value of a field. A dot goes one level down: `evaluation.state`. */
 export function fieldOf(record: ApiRecord, field: string): unknown {
   return field
@@ -284,6 +351,12 @@ export function cellText(value: unknown): string {
 export function titleOf(kind: RecordKind, record: ApiRecord): string {
   const title = fieldOf(record, kind.title ?? kind.key);
   return cellText(title || record[kind.key]);
+}
+
+/** The request of the `start` button. */
+export function startRequest(kind: RecordKind, record: ApiRecord): [path: string, options: RequestOptions] {
+  const key = encodeURIComponent(String(record[kind.key]));
+  return [`${kind.path}/${key}/${kind.start?.path}`, { method: "POST", body: {} }];
 }
 
 /** The request that deletes a record. */

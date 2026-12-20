@@ -95,6 +95,7 @@ def test_transition_requests_and_comments(workspace_client: WorkspaceClient, ver
         api.update_comment(comment.id, "x")
 
 
+@pytest.mark.crud
 def test_webhooks_are_records(workspace_client: WorkspaceClient, versions: list):
     api = workspace_client.model_registry
     event = ml.RegistryWebhookEvent.MODEL_VERSION_CREATED

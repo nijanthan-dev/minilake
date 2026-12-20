@@ -16,6 +16,7 @@ from minilake.services import job_flow
 PROJECT = "/Workspace/Users/x/shop"
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     ("dbt", "message"),
     [
@@ -34,12 +35,14 @@ def test_a_wrong_task_is_refused(workspace_client, dbt, message):
         workspace_client.jobs.create(name="dbt", tasks=[task])
 
 
+@pytest.mark.crud
 def test_the_settings_come_back_unchanged(workspace_client):
     dbt = jobs.DbtTask(commands=["dbt deps", "dbt run"], project_directory=PROJECT, warehouse_id="1", schema="s")
     job = workspace_client.jobs.create(name="dbt", tasks=[jobs.Task(task_key="t", dbt_task=dbt)])
     assert workspace_client.jobs.get(job.job_id).settings.tasks[0].dbt_task == dbt
 
 
+@pytest.mark.error
 def test_a_project_that_does_not_exist_fails_the_run(workspace_client):
     dbt = jobs.DbtTask(commands=["dbt run"], project_directory="/Workspace/Users/x/nothing")
     run = workspace_client.jobs.submit(run_name="dbt", tasks=[jobs.SubmitTask(task_key="t", dbt_task=dbt)])
@@ -49,6 +52,7 @@ def test_a_project_that_does_not_exist_fails_the_run(workspace_client):
     assert "nothing" in found.tasks[0].state.state_message
 
 
+@pytest.mark.workflow
 def test_the_project_of_a_git_repository():
     task = Task(task_key="t", dbt_task={"commands": ["dbt run"]})
     assert job_flow.in_git_folder(task, "/folder").dbt_task["project_directory"] == "/folder"
@@ -63,6 +67,7 @@ def test_the_project_of_a_git_repository():
         job_flow.in_git_folder(outside, "/folder")
 
 
+@pytest.mark.workflow
 def test_the_environment_comes_from_the_job_or_the_libraries():
     task = Task(task_key="t", environment_key="e")
     old = [{"environment_key": "e", "spec": {"environment_version": "2", "dependencies": ["dbt-databricks"]}}]
@@ -72,6 +77,7 @@ def test_the_environment_comes_from_the_job_or_the_libraries():
     assert serverless.engine_environment(on_cluster, None).dependencies == ["dbt-databricks==1.10"]
 
 
+@pytest.mark.workflow
 @pytest.mark.asyncio
 async def test_dbt_gets_a_copy_of_the_project(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
@@ -103,6 +109,7 @@ async def test_dbt_gets_a_copy_of_the_project(tmp_path, monkeypatch):
     assert not dbt_runner.artifacts(7).exists()
 
 
+@pytest.mark.error
 def test_artifacts_that_do_not_exist(minilake_server):
     import httpx
 

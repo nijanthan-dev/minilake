@@ -1,16 +1,19 @@
 """A small Git server on this machine, so tests of Git folders need no network."""
 
 import base64
+import os
 import socket
 from contextlib import contextmanager
 from threading import Thread
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
-from conftest import DOCKER_ENV
 from dulwich.objects import Blob, Commit, Tree
 from dulwich.repo import MemoryRepo
 from dulwich.server import DictBackend
 from dulwich.web import make_wsgi_chain
+
+# MiniLake and the tests run in two containers of Docker Compose.
+DOCKER_ENV = os.getenv("MINILAKE_DATA_DIR") == "/data"
 
 
 class GitServer:

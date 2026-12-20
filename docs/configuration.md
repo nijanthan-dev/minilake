@@ -80,6 +80,7 @@ Changes to that service are not saved until a reset.
 | `MINILAKE_SERVERLESS_STRICT` | `1` | `0` allows code in serverless compute that [Databricks refuses](serverless.md#what-serverless-refuses) |
 | `MINILAKE_AI_URL` | unset | OpenAI-compatible model server for [`ai_query`](serverless.md#ai_query), such as `http://host.docker.internal:11434/v1`. Only this machine and private networks |
 | `MINILAKE_AI_MODEL` | unset | Model for every endpoint name. Unset sends the endpoint name as the model |
+| `MINILAKE_AI_EMBEDDING_MODEL` | unset | Model for the embeddings of an [AI Search index](mlflow-and-search.md#ai-search-vector-search), on the same server. Unset sends the name of the embedding endpoint as the model |
 | `MINILAKE_SPARK_PREWARM` | unset | `0` skips the best-effort `docker pull` of the Spark image at startup: worth setting on a machine with no network, where the attempt only costs a timeout. Also silences the "Docker is not reachable" warning on a machine without Docker |
 
 ### TLS
@@ -137,12 +138,14 @@ version that you ask for:
 | **Automatic.** Each start of a `pip` install, until the extension is there. Not in the image | `extensions.duckdb.org`, for the `delta` extension | Set `MINILAKE_DUCKDB_EXTENSION_DIR` |
 | **Automatic.** Each start, if Docker is reachable | The registry of the Spark image (Docker Hub) | `MINILAKE_SPARK_PREWARM=0` |
 | You run a Spark job and the image is not there | The same registry | Pull the image before |
-| You use a serverless environment and its image is not there | `ghcr.io`. If that fails, a build on your machine: Docker Hub, `ghcr.io`, the Ubuntu archive, PyPI and Maven Central | Pull the image before |
+| You use a serverless environment and its image is not there | `ghcr.io`. If that fails, a build on your machine: Docker Hub, `ghcr.io`, the Ubuntu archive, PyPI and Maven Central, or Google's copy of it | Pull the image before |
 | A serverless environment has `dependencies` | PyPI, or what the lines name | Use wheels in `/Workspace` or `/Volumes` |
 | You run a job with libraries | PyPI or your package index, Maven Central | Do not add libraries |
 | You run SQL that reads a URL or needs a DuckDB extension | That URL. In a `pip` install, also `extensions.duckdb.org` | Do not run it |
 | You run code in a notebook or a job | Whatever the code contacts | Your code decides |
-| You use `ai_query` and set `MINILAKE_AI_URL` | That model server, which must be local or in a private network | Leave `MINILAKE_AI_URL` unset |
+| You make or update a Git folder, or run a job with a `git_source` | The address of the repository, with the token that you saved for it | Do not use Git folders |
+| You run a `dbt_task` | PyPI for dbt, and what `dbt deps` names | Use wheels in `/Workspace`, and no `dbt deps` |
+| You set `MINILAKE_AI_URL`, and use `ai_query` or an index that makes its own embeddings | That model server, which must be local or in a private network | Leave `MINILAKE_AI_URL` unset |
 
 `MINILAKE_VERBOSE=1` logs the image and the task of a job, not its command, its parameters or the
 credentials in a package index URL. The output of your own job is not changed. With
@@ -159,7 +162,7 @@ something durable:
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_PERSIST=1 \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.15.0
+  ghcr.io/nijanthan-dev/minilake:1.16.0
 ```
 
 ## Running fewer services
@@ -170,7 +173,7 @@ docker run -p 127.0.0.1:8000:8000 \
 ```bash
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_SERVICES=unity_catalog,sql_statements,sql_warehouses \
-  ghcr.io/nijanthan-dev/minilake:1.15.0
+  ghcr.io/nijanthan-dev/minilake:1.16.0
 ```
 
 The MCP server honours the same filter: the tools of a disabled service are not registered. The admin tools and
@@ -185,7 +188,7 @@ Docker socket:
 ```bash
 docker run -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  ghcr.io/nijanthan-dev/minilake:1.15.0
+  ghcr.io/nijanthan-dev/minilake:1.16.0
 ```
 
 Where no socket is available (restricted CI runners, mostly) `MINILAKE_JOB_EXECUTOR=subprocess`
@@ -208,7 +211,7 @@ nginx in front:
 docker run -p 127.0.0.1:8000:8000 -p 127.0.0.1:8443:8443 \
   -e MINILAKE_TLS=1 \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.15.0
+  ghcr.io/nijanthan-dev/minilake:1.16.0
 ```
 
 Two certificate modes:

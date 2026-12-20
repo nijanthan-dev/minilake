@@ -90,6 +90,7 @@ def ask(w, index="vec.s.idx", columns=("id",), **query):
     return w.vector_search_indexes.query_index(index, list(columns), **query)
 
 
+@pytest.mark.crud
 def test_endpoints(w):
     made = w.vector_search_endpoints.create_endpoint_and_wait("one.two-3", vs.EndpointType.STANDARD, target_qps=50)
     assert made.endpoint_status.state == vs.EndpointStatusState.ONLINE
@@ -111,6 +112,7 @@ def test_endpoints(w):
         w.vector_search_endpoints.get_endpoint("one.two-3")
 
 
+@pytest.mark.workflow
 def test_a_delta_sync_index(w, docs, sql):
     index = delta_index(w)
     assert index.status.ready and index.status.indexed_row_count == 3
@@ -143,6 +145,7 @@ def test_a_delta_sync_index(w, docs, sql):
     assert [t.name for t in w.tables.list("vec", "s")] == ["docs"]
 
 
+@pytest.mark.workflow
 def test_a_continuous_index_has_new_rows_without_a_sync(w, docs, sql):
     delta_index(w, pipeline=vs.PipelineType.CONTINUOUS)
     sql("DELETE FROM vec.s.docs WHERE id = 1")
@@ -151,6 +154,7 @@ def test_a_continuous_index_has_new_rows_without_a_sync(w, docs, sql):
         w.vector_search_indexes.sync_index("vec.s.idx")
 
 
+@pytest.mark.workflow
 def test_chosen_columns(w, docs):
     vector = [vs.EmbeddingVectorColumn(name="emb", embedding_dimension=2)]
     delta_index(w, embedding_vector_columns=vector, columns_to_sync=["kind"])
@@ -159,6 +163,7 @@ def test_chosen_columns(w, docs):
         ask(w, columns=["body"], query_vector=[1.0, 0.0])
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "filters, expected",
     [
@@ -181,6 +186,7 @@ def test_filters_of_a_standard_endpoint(w, docs, filters, expected):
     assert ids(ask(w, query_vector=[1.0, 0.0], filters_json=json.dumps(filters))) == expected
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     "filters, expected",
     [
@@ -199,6 +205,7 @@ def test_filters_of_a_storage_optimized_endpoint(client, w, docs, filters, expec
     assert [row[0] for row in answer["result"]["data_array"]] == expected
 
 
+@pytest.mark.error
 def test_wrong_filters(client, w, docs):
     delta_index(w)
     delta_index(w, "vec.s.other", "big")
@@ -218,6 +225,7 @@ def test_wrong_filters(client, w, docs):
     assert "not a SQL condition" in message("vec.s.other", filter_string="id =")
 
 
+@pytest.mark.workflow
 def test_keyword_and_hybrid_search(w, docs):
     delta_index(w)
     found = ask(w, query_type="FULL_TEXT", query_text="Red car!")
@@ -240,6 +248,7 @@ def test_keyword_and_hybrid_search(w, docs):
     ]
 
 
+@pytest.mark.workflow
 def test_a_full_text_index(w, docs):
     w.vector_search_indexes.create_index(
         "vec.s.words",
@@ -254,6 +263,7 @@ def test_a_full_text_index(w, docs):
         ask(w, "vec.s.words", query_text="pineapple", query_type="ANN")
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     "query, message",
     [
@@ -275,6 +285,7 @@ def test_wrong_queries(w, docs, query, message):
         ask(w, **query)
 
 
+@pytest.mark.workflow
 def test_a_direct_access_index(w, docs, client):
     index = direct_index(w)
     assert index.status.detailed_state == vs.IndexStatus.ONLINE_DIRECT_ACCESS
@@ -308,6 +319,7 @@ def test_a_direct_access_index(w, docs, client):
         w.vector_search_indexes.upsert_data_vector_index("vec.s.direct", "{}")
 
 
+@pytest.mark.workflow
 def test_more_results_than_one_page(w, docs):
     direct_index(w)
     rows = [{"id": f"{n:04}", "emb": [n, 0]} for n in range(1500)]
@@ -321,6 +333,7 @@ def test_more_results_than_one_page(w, docs):
         w.vector_search_indexes.query_next_page("vec.s.direct", page_token=first.next_page_token)
 
 
+@pytest.mark.error
 def test_wrong_indexes(w, docs, sql):
     def refused(message, error=BadRequest, **changes):
         spec = {"source_table": docs, "embedding_vector_columns": [{"name": "emb", "embedding_dimension": 2}]}
@@ -352,6 +365,7 @@ def test_wrong_indexes(w, docs, sql):
     assert [e.num_indexes for e in w.vector_search_endpoints.list_endpoints()] == [0, 0]
 
 
+@pytest.mark.error
 def test_a_copy_that_fails(w, docs, sql):
     """The index keeps its old rows and says what is wrong."""
     wrong = delta_index(
@@ -369,6 +383,7 @@ def test_a_copy_that_fails(w, docs, sql):
     assert ask(w, query_vector=[1.0, 0.0]).result.row_count == 3
 
 
+@pytest.mark.error
 def test_a_stopped_endpoint(client, w, docs):
     delta_index(w)
     assert client.post(f"{API}/endpoints/std/stop").json()["endpoint_status"]["state"] == "STOPPED"
@@ -379,6 +394,7 @@ def test_a_stopped_endpoint(client, w, docs):
     assert ask(w, query_vector=[1.0, 0.0]).result.row_count == 3
 
 
+@pytest.mark.workflow
 def test_a_deleted_table_schema_or_catalog_removes_the_index(w, docs):
     delta_index(w)
     w.tables.delete("vec.s.idx")
@@ -389,6 +405,7 @@ def test_a_deleted_table_schema_or_catalog_removes_the_index(w, docs):
     w.vector_search_endpoints.delete_endpoint("std")
 
 
+@pytest.mark.error
 def test_managed_embeddings_need_a_model_server(w, docs):
     source = vs.EmbeddingSourceColumn(name="body", embedding_model_endpoint_name="databricks-gte-large-en")
     index = delta_index(w, embedding_source_columns=[source])
@@ -396,6 +413,7 @@ def test_managed_embeddings_need_a_model_server(w, docs):
     assert "MINILAKE_AI_URL" in index.status.message
 
 
+@pytest.mark.workflow
 def test_managed_embeddings(monkeypatch, tmp_path):
     """The texts go to the model server of the user. A text that did not change is not sent again."""
     from fastapi.testclient import TestClient
@@ -459,6 +477,7 @@ def test_managed_embeddings(monkeypatch, tmp_path):
     ]
 
 
+@pytest.mark.workflow
 def test_fields_of_a_struct_and_a_map():
     found = vector_filter.from_json({"profile.age": 18, "attrs['it'] <": 9}, ["profile", "attrs"])
     assert found == """coalesce("profile"['age'] = 18, FALSE) AND coalesce("attrs"['it'] < 9, FALSE)"""
@@ -467,6 +486,7 @@ def test_fields_of_a_struct_and_a_map():
         vector_filter.from_json({"a b": 1}, ["a"])
 
 
+@pytest.mark.workflow
 def test_scores_of_keyword_search():
     documents = [(1, "red red car"), (2, "red car with many other words in it"), (3, "boat")]
     found = text_search.bm25("RED", documents)

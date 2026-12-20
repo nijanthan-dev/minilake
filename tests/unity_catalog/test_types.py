@@ -42,6 +42,13 @@ def _create(workspace_client, cat, schema, columns):
         ("DATE", "DATE"),
         ("TIMESTAMP", "TIMESTAMP"),
         ("TIMESTAMP_NTZ", "TIMESTAMP_NTZ"),
+        # Spark and dbt write the type of a timestamp with a time zone in these ways.
+        ("TIMESTAMP_LTZ", "TIMESTAMP"),
+        ("TIMESTAMPTZ", "TIMESTAMP"),
+        ("TIMESTAMP WITH TIME ZONE", "TIMESTAMP"),
+        ("ARRAY<TIMESTAMP_LTZ>", "ARRAY"),
+        ("MAP<STRING,TIMESTAMP_LTZ>", "MAP"),
+        ("STRUCT<a:TIMESTAMP_LTZ,b:INT>", "STRUCT"),
         ("BINARY", "BINARY"),
         ("DECIMAL(10,2)", "DECIMAL"),
         ("ARRAY<INT>", "ARRAY"),

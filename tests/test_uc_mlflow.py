@@ -42,6 +42,7 @@ def version(api, model):
     return api("POST", "/model-versions/create", json=body)["model_version"]
 
 
+@pytest.mark.crud
 def test_models(api, w, model):
     assert (model["name"], model["description"], model["tags"]) == (FULL, "d", [{"key": "team", "value": "a"}])
     assert w.registered_models.get(FULL).comment == "d"
@@ -63,6 +64,7 @@ def test_models(api, w, model):
     api("GET", "/registered-models/get", 404, params={"name": "reg.s.left"})
 
 
+@pytest.mark.workflow
 def test_a_version_is_ready_after_its_files(api, w, version):
     assert (version["version"], version["status"], version["model_id"]) == ("1", "PENDING_REGISTRATION", "m-1")
     path = "/Models/reg/s/churn/1/data/model.pkl"
@@ -78,6 +80,7 @@ def test_a_version_is_ready_after_its_files(api, w, version):
     assert enabled == {"is_databricks_sdk_models_artifact_repository_enabled": True}
 
 
+@pytest.mark.crud
 def test_versions(api, w, version):
     key = {"name": FULL, "version": "1"}
     api("POST", "/model-versions/create", json={"name": FULL, "source": "models:/m-2"})
@@ -96,6 +99,7 @@ def test_versions(api, w, version):
     api("POST", "/model-versions/create", 400, json={"name": FULL})
 
 
+@pytest.mark.crud
 def test_aliases(api, w, version):
     alias = {"name": FULL, "alias": "champion"}
     api("POST", "/registered-models/alias", json=alias | {"version": "1"})
@@ -107,6 +111,7 @@ def test_aliases(api, w, version):
     api("GET", "/registered-models/alias", 404, params=alias)
 
 
+@pytest.mark.workflow
 def test_the_files_of_runs_and_models(workspace_client: WorkspaceClient):
     """The MLflow client writes them below /WorkspaceInternal, and they are the artifacts of the run."""
     w = workspace_client
@@ -126,6 +131,7 @@ def test_the_files_of_runs_and_models(workspace_client: WorkspaceClient):
             w.files.download(f"/WorkspaceInternal/Mlflow/Artifacts/{wrong}/artifacts/a")
 
 
+@pytest.mark.workflow
 def test_the_sdk_learns_the_address_for_files(minilake_server):
     found = httpx.get(f"{minilake_server}/api/2.0/fs/endpoints").json()["endpoints"]
     assert [(one["api"], f"{one['scheme']}://{one['hostname']}") for one in found] == [("FILES_API", minilake_server)]

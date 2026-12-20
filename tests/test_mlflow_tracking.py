@@ -59,6 +59,7 @@ def test_experiment_errors(workspace_client: WorkspaceClient, experiment: str):
         api.get_experiment("1")
 
 
+@pytest.mark.workflow
 def test_search_experiments(workspace_client: WorkspaceClient):
     api = workspace_client.experiments
     for name, team in (("/a", "red"), ("/b", "blue"), ("/c", "red")):
@@ -102,6 +103,7 @@ def test_a_run_from_start_to_end(workspace_client: WorkspaceClient, experiment: 
     assert len(list(api.search_runs(experiment_ids=[experiment]))) == 1
 
 
+@pytest.mark.crud
 def test_delete_and_restore_old_runs(workspace_client: WorkspaceClient, experiment: str):
     api = workspace_client.experiments
     for start in (1, 2, 3):
@@ -112,6 +114,7 @@ def test_delete_and_restore_old_runs(workspace_client: WorkspaceClient, experime
     assert len(list(api.search_runs(experiment_ids=[experiment]))) == 2
 
 
+@pytest.mark.workflow
 @pytest.mark.parametrize(
     ("text", "names"),
     [
@@ -138,6 +141,7 @@ def test_filter_runs(workspace_client: WorkspaceClient, experiment: str, text: s
     assert [r.info.run_name for r in found] == names
 
 
+@pytest.mark.workflow
 def test_the_order_of_runs(workspace_client: WorkspaceClient, experiment: str):
     for name, loss in (("a", 0.5), ("b", 0.1), ("c", 0.9)):
         new_run(workspace_client, experiment, name, loss=loss)
@@ -147,6 +151,7 @@ def test_the_order_of_runs(workspace_client: WorkspaceClient, experiment: str):
         assert [r.info.run_name for r in found] == names
 
 
+@pytest.mark.error
 @pytest.mark.parametrize(
     "text", ["metrics.loss <", "a or b", "status = 'x' or status = 'y'", "status = 'x' and", "nothing = 1", "!", "IN"]
 )

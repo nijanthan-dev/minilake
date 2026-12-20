@@ -21,7 +21,7 @@ otherwise cost several turns and a lot of context.
 
 ## Any API call
 
-Always available. A tool for each of the 750 calls would fill the context of an agent, so these tools find a call,
+Always available. A tool for each of the 875 calls would fill the context of an agent, so these tools find a call,
 describe it and make it. The names are those of the Databricks SDK for Python, such as `alerts_v2.create_alert`.
 Calls of the account API start with `account.`.
 
@@ -66,7 +66,7 @@ Start/stop are state flags; statements execute regardless.
 
 | Tool | Purpose |
 |---|---|
-| `create_job(name, tasks, environments)` | Define a job. These tasks run: `notebook_task`, `spark_python_task`, `sql_task` (file, query, alert, dashboard), `alert_task`, `dashboard_task`, `condition_task`, `for_each_task`, `run_job_task`, and `python_wheel_task` with a serverless environment. The others (dbt, pipeline) report SKIPPED rather than being faked |
+| `create_job(name, tasks, environments)` | Define a job. These tasks run: `notebook_task`, `spark_python_task`, `sql_task` (file, query, alert, dashboard), `alert_task`, `dashboard_task`, `condition_task`, `for_each_task`, `run_job_task`, `pipeline_task`, and `dbt_task` and `python_wheel_task` with a serverless environment. An unknown type reports SKIPPED rather than being faked |
 | `run_job(job_id, python_params, notebook_params)` | Trigger; returns `run_id` immediately |
 | `get_run` `list_runs` `cancel_run` `get_job` `list_jobs` `delete_job` | The rest of the lifecycle |
 | `get_run_output(run_id)` | Real captured stdout/stderr and the error: **untruncated**, unlike `run_python_script` |

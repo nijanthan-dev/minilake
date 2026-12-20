@@ -18,6 +18,7 @@ import {
   Star,
   Users,
   Warehouse,
+  Workflow,
   Zap,
 } from "lucide-react";
 import Link from "next/link";
@@ -62,6 +63,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/warehouses", label: "Warehouses", icon: Warehouse },
       { href: "/jobs", label: "Jobs", icon: PlayCircle },
+      { href: "/projects", label: "Pipelines and ML", icon: Workflow },
       { href: "/serverless", label: "Serverless", icon: Zap },
       { href: "/clusters", label: "Clusters", icon: Server },
     ],

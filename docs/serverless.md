@@ -99,6 +99,7 @@ Use the same job definition as on Databricks:
 - Without `environment_version`, MiniLake takes the newest version.
 - A notebook can have its environment in its source, as a `# /// script` block at the top. The
   environment of the job comes first, and a cluster on the task turns serverless off.
+- [Pipelines and dbt](pipelines-and-dbt.md) run in environment 6.
 - Versions 1 to 3 have no image here. Those tasks run with classic Spark, without the dependencies, and
   the server log says so.
 
@@ -176,6 +177,7 @@ SELECT ai_query('my-endpoint', concat('Summarize: ', text), responseFormat => 'S
 - MiniLake refuses an address outside this machine and private networks, so your data does not go to the
   internet. What the model server does with it is up to that server.
 - It works in Spark on serverless compute, not in MiniLake SQL or classic Spark.
+- The same model server can make the embeddings of an [AI Search index](mlflow-and-search.md#ai-search-vector-search).
 
 ## What serverless refuses
 
@@ -210,7 +212,7 @@ fail in version 4 and work from version 5.
 takes some minutes and needs a network. To prepare a machine that will be offline, pull the image before:
 
 ```bash
-docker pull ghcr.io/nijanthan-dev/minilake:serverless-6-1.15.0
+docker pull ghcr.io/nijanthan-dev/minilake:serverless-6-1.16.0
 ```
 
 Usage data is off in the images for the libraries that send it by default, such as MLflow.

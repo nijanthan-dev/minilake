@@ -45,7 +45,7 @@ To use HTTPS:
    docker run -d --name minilake -p 127.0.0.1:8000:8000 -p 127.0.0.1:8443:8443 \
      -e MINILAKE_TLS=1 \
      -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
-     ghcr.io/nijanthan-dev/minilake:1.15.0
+     ghcr.io/nijanthan-dev/minilake:1.16.0
    ```
 
 2. Use this profile. MiniLake makes its own certificate, so `skip_verify` turns off the certificate check, only for
@@ -74,10 +74,12 @@ you install it. The tests of MiniLake use version 1.28.0.
 | Sharing | `shares`, `recipients`, `providers`. Records only: there is no sharing server |
 | Files | `fs`, `workspace`, `sync`, `secrets` |
 | SQL | `experimental aitools tools query "SELECT 1"`, `queries`, `alerts`, `alerts-v2`, `lakeview` (dashboards) |
+| Git folders and pipelines | `repos`, `pipelines`. [They run for real](pipelines-and-dbt.md) |
+| MLflow and AI Search | `experiments`, `model-registry`, `vector-search-endpoints`, `vector-search-indexes`. [Details](mlflow-and-search.md) |
 | Bundles | `bundle validate`, `plan`, `deploy`, `summary`, `run`, `destroy` |
 
-A command for an API that MiniLake does not have fails with a `501` error, for example `repos` and
-`pipelines list-pipeline-events`. [The coverage map](CLI_COVERAGE.md) lists each API call.
+A command for an API that MiniLake does not have fails with a `501` error, for example `apps` and
+`serving-endpoints`. [The coverage map](CLI_COVERAGE.md) lists each API call.
 
 ## Bundles
 
@@ -118,5 +120,6 @@ databricks bundle run demo
 from the internet first.
 
 Jobs run for real: in [serverless compute](serverless.md) with an `environment_key`, else on Spark 3.5 in
-a container. Catalogs, schemas, volumes, external locations, secret scopes, clusters and SQL warehouses
-are created too. Pipelines, dashboards, apps and model serving need APIs that MiniLake does not have.
+a container. [Pipelines](pipelines-and-dbt.md) run for real too. Catalogs, schemas, volumes, external locations,
+secret scopes, clusters, SQL warehouses, dashboards, experiments and registered models are created. Apps and model
+serving need APIs that MiniLake does not have.

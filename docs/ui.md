@@ -88,6 +88,8 @@ alert is evaluated when a job task runs it.
 credentials, connections, shares, recipients and tag policies. **Access**
 (`/ui/access`): users, groups, service principals and tokens. **Policies and pools**
 (`/ui/policies`): cluster and serverless policies, instance pools and init scripts.
+**Pipelines and ML** (`/ui/projects`): Git folders, pipelines, MLflow experiments and AI
+Search endpoints. The start button of a pipeline starts an update.
 These pages are one generic browser: a list, the JSON of each object, a delete, and a
 create dialog. The dialog starts with an example of the request body.
 

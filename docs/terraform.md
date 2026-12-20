@@ -46,9 +46,8 @@ Resources covered by that test, and therefore known to work:
 | Compute | `databricks_cluster_policy`, `databricks_instance_pool` |
 | Workspace | `databricks_git_credential` |
 
-Resource types that depend on APIs minilake does not emulate (pipelines, model serving, Repos,
-vector search) fail with `501 NOT_IMPLEMENTED` rather than silently
-succeeding.
+Resource types that depend on APIs minilake does not emulate (model serving, apps, Lakebase)
+fail with `501 NOT_IMPLEMENTED` rather than silently succeeding.
 
 ### Account-level resources
 

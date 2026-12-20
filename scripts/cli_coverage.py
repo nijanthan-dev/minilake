@@ -213,7 +213,7 @@ def _with_resource_name(raw: str, source: str, position: int) -> str:
     if not match or re.match(r"\s*def \w+_proxy\(", method):
         return raw
     param = re.search(rf":param {match[1]}: str(.*?)\n        (?::|\"\"\")", method, re.S)
-    form = re.search(r"accounts/\{[^\s`,]+", param[1]) if param else None
+    form = re.search(r"(?:accounts|workspaces|experiments)/\{[^\s`,]+", param[1]) if param else None
     return raw.replace(match[0], "/" + form[0].rstrip("."), 1) if form else raw
 
 

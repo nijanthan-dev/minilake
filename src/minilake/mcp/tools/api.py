@@ -1,6 +1,6 @@
 """MCP tools that reach every call MiniLake serves, and its guides.
 
-The other modules have a tool for the usual work. A tool for each of the 750 calls would fill the
+The other modules have a tool for the usual work. A tool for each of the 875 calls would fill the
 context of an agent, so these find a call, describe it and make it.
 
 `api_index.json` has the names, paths and fields of the calls of the Databricks SDK. Update it
