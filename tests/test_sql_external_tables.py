@@ -1,12 +1,16 @@
 """EXTERNAL Delta tables behave like other tables in SQL, whatever the form of the statement."""
 
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from deltalake import DeltaTable
 
 from minilake import docker_executor
+from minilake.config import settings
 from minilake.services import kafka, sql_statements
 
 
@@ -46,23 +50,24 @@ def test_drop_removes_the_table_and_keeps_the_files(lake):
     assert DeltaTable(lake.location).version() == 0
 
 
+def _spark(monkeypatch, logs: str = "") -> list:
+    """Catch the statements that go to Spark."""
+    sent = []
+
+    async def run_python_task(path, **_options):
+        script = open(path).read()
+        compile(script, "script", "exec")
+        line = next(line for line in script.splitlines() if line.startswith("result = spark.sql("))
+        files = [Path(file) for file in re.findall(r"parquet\.`([^`]*)`", line)]
+        exec(line, {"spark": SimpleNamespace(sql=sent.append)})
+        sent.extend(pq.read_table(file).to_pylist() for file in files)
+        return SimpleNamespace(exit_code=0, error=None, logs=logs)
+
+    monkeypatch.setattr(docker_executor, "run_python_task", run_python_task)
+    return sent
+
+
 @pytest.mark.workflow
-@pytest.mark.parametrize(
-    "statement, options",
-    [
-        ("INSERT INTO Lake.S.People VALUES (3, 'Cy')", {}),
-        ("INSERT INTO people VALUES (3, 'Cy')", {"catalog": "lake", "schema": "s"}),
-        ("INSERT INTO TABLE lake.s.people (`id`, `name`) VALUES (3, 'Cy'); -- end", {}),
-        ("-- a note\nINSERT INTO lake.s.people WITH new AS (SELECT 3 AS id, 'Cy' AS name) SELECT * FROM new", {}),
-        ("INSERT INTO lake.s.people SELECT people.id + 2, 'Cy' FROM lake.s.people WHERE people.id = 1 -- end", {}),
-    ],
-)
-def test_insert(lake, statement, options):
-    assert lake.rows(statement, **options) == [["1"]]
-    assert lake.rows("SELECT id, name FROM lake.s.people ORDER BY id")[-1] == ["3", "Cy"]
-
-
-@pytest.mark.crud
 @pytest.mark.parametrize(
     "statement, sent",
     [
@@ -72,28 +77,59 @@ def test_insert(lake, statement, options):
         ),
         ("UPDATE lake.s.people AS p SET p.id = 5", "UPDATE {target} AS p SET p.id = 5"),
         (
-            '/* note */ delete from `lake`.`s`.`people` WHERE `name` = "Bob"',
-            'delete from {target} AS `people` WHERE `name` = "Bob"',
+            """/* note */ delete from `lake`.`s`.`people` WHERE `name` = "Bob\"""",
+            """/* note */ delete from {target} AS `people` WHERE `name` = "Bob\"""",
         ),
-        ("DELETE FROM lake.s.people;", "DELETE FROM {target} AS `people`;"),
+        ("DELETE FROM lake.s.people;", "DELETE FROM {target} AS `people`"),
+        ("TRUNCATE TABLE lake.s.people", "DELETE FROM {target}"),
+        ("OPTIMIZE lake.s.people ZORDER BY (id)", "OPTIMIZE {target} ZORDER BY (id)"),
+        ("VACUUM lake.s.people RETAIN 200 HOURS DRY RUN", "VACUUM {target} RETAIN 200 HOURS DRY RUN"),
+        ("ALTER TABLE lake.s.people ADD COLUMN x INT", "ALTER TABLE {target} ADD COLUMN x INT"),
+        ("DESCRIBE DETAIL lake.s.people", "DESCRIBE DETAIL {target}"),
+        (
+            "INSERT OVERWRITE TABLE lake.s.people WITH a AS (SELECT * FROM lake.s.people) SELECT * FROM a",
+            "INSERT OVERWRITE TABLE {target} WITH a AS (SELECT * FROM {target} AS `people`) SELECT * FROM a",
+        ),
+        ("INSERT INTO lake.s.people BY NAME SELECT 1 AS id", "INSERT INTO {target} BY NAME SELECT 1 AS id"),
+        (
+            "INSERT INTO lake.s.people REPLACE WHERE id = 1 SELECT 1, 'x'",
+            "INSERT INTO {target} REPLACE WHERE id = 1 SELECT 1, 'x'",
+        ),
     ],
 )
-def test_update_and_delete_send_the_text_of_the_user_to_spark(lake, monkeypatch, statement, sent):
-    scripts = []
+def test_spark_gets_the_text_of_the_user(lake, monkeypatch, statement, sent):
+    caught = _spark(monkeypatch)
 
-    async def run_python_task(path, **_options):
-        scripts.append(open(path).read())
-        return SimpleNamespace(exit_code=0, error=None, logs="")
-
-    monkeypatch.setattr(docker_executor, "run_python_task", run_python_task)
     assert lake.sql(statement).status_code == 200
+    assert caught == [sent.format(target=f"delta.`{lake.location}`")]
 
-    statement_sent = []
-    compile(scripts[0], "script", "exec")
-    session = SimpleNamespace(sql=statement_sent.append)
-    line = next(line for line in scripts[0].splitlines() if line.startswith("spark.sql("))
-    exec(line, {"spark": session})
-    assert statement_sent == [sent.format(target=f"delta.`{lake.location}`")]
+
+@pytest.mark.workflow
+def test_merge_from_a_table_of_duckdb(lake, monkeypatch):
+    caught = _spark(monkeypatch, """a line\nMINILAKE_RESULT [["num_affected_rows"], [[2]]]\n""")
+    lake.rows("CREATE TABLE lake.s.new AS SELECT 2 AS id, 'Bo' AS name")
+    merge = "MERGE INTO people USING new ON people.id = new.id WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *"
+
+    assert lake.rows(merge, catalog="lake", schema="s") == [["2"]]
+    assert caught[0].startswith(f"MERGE INTO delta.`{lake.location}` AS `people` USING parquet.`")
+    assert "` AS `new` ON people.id = new.id WHEN MATCHED" in caught[0]
+    assert caught[1] == [{"id": 2, "name": "Bo"}]
+    assert list((settings.data_dir / "scratch").iterdir()) == []
+
+
+@pytest.mark.error
+@pytest.mark.parametrize(
+    "statement, message",
+    [
+        ("MERGE INTO lake.s.people USING lake.s.none n ON true WHEN MATCHED THEN DELETE", "Failed to prepare the data"),
+        ("UPDATE lake.s.people SET id = ((1 WHERE id = 1", "PARSE_SYNTAX_ERROR"),
+    ],
+)
+def test_wrong_statements_for_spark(lake, statement, message):
+    reply = lake.sql(statement)
+
+    assert reply.status_code == 400
+    assert message in reply.json()["message"]
 
 
 @pytest.mark.error
@@ -161,7 +197,7 @@ def test_legacy_objects(lake):
 @pytest.mark.workflow
 def test_many_leading_comments_are_fast():
     statement = "/* a note */\n" * 200 + "SELECT 1"
-    for pattern in (sql_statements._INSERT_RE, sql_statements._UPDATE_DELETE_RE, sql_statements._DROP_TABLE_RE):
+    for pattern in (sql_statements._INSERT_RE, sql_statements._SPARK_DELTA_RE, sql_statements._DROP_TABLE_RE):
         assert pattern.match(statement) is None
 
 

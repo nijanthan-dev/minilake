@@ -189,3 +189,31 @@ def restore(sql: str, find: Find, moment: Moment) -> Optional[Tuple[Table, int]]
     if match["kind"].upper() == "VERSION":
         return table, delta_log.check_version(table.folder, table.name, _version_number(match["value"]))
     return table, delta_log.version_at(table.folder, table.name, moment(match["value"]))
+
+
+def with_files(sql: str, files_of: Callable[[str], str]) -> str:
+    """The same statement, with files in place of each table name, so that Spark can run it.
+
+    `files_of` gives `delta.`/path`` or `parquet.`/path`` for a name. The text of the user stays as it is.
+    """
+    import sqlglot
+    from sqlglot import exp
+
+    try:
+        tree = sqlglot.parse_one(sql, read="databricks")
+    except sqlglot.errors.SqlglotError as e:
+        raise DatabricksError("INVALID_REQUEST", f"[PARSE_SYNTAX_ERROR] {str(e).splitlines()[0]}") from e
+    queries = {query.alias.lower() for query in tree.find_all(exp.CTE)}
+    target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
+    spans = []
+    for table in tree.find_all(exp.Table):
+        if not isinstance(table.this, exp.Identifier) or (not table.db and table.name.lower() in queries):
+            continue
+        start, end = table.parts[0].meta["start"], table.parts[-1].meta["end"] + 1
+        text = files_of(sql[start:end])
+        if not table.alias and not (table is target and isinstance(tree, exp.Insert)):
+            text += " AS `" + table.name.replace("`", "``") + "`"
+        spans.append((start, end, text))
+    for start, end, text in sorted(spans, reverse=True):
+        sql = sql[:start] + text + sql[end:]
+    return sql

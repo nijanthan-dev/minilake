@@ -203,3 +203,12 @@ def _mismatch(message: str) -> DatabricksError:
     return DatabricksError(
         "INVALID_REQUEST", f"[COPY_INTO_SCHEMA_MISMATCH_WITH_TARGET_TABLE] COPY INTO failed: {message}"
     )
+
+
+def column_definition(name: str, kind: str, for_spark: bool) -> str:
+    """The text of a new column. `kind` is a DuckDB type."""
+    if not for_spark:
+        return '"' + name.replace('"', '""') + f'" {kind}'
+    from sqlglot import exp
+
+    return "`" + name.replace("`", "``") + "` " + exp.DataType.build(kind, dialect="duckdb").sql(dialect="databricks")

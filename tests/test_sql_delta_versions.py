@@ -168,3 +168,16 @@ def test_a_time_without_a_zone_is_utc(versions):
         delta_log.version_at(_folder(versions), T, datetime.fromtimestamp(moment.timestamp(), None).astimezone()) == 1
     )
     assert delta_log.version_at(_folder(versions), T, moment.replace(tzinfo=None)) == 1
+
+
+@pytest.mark.crud
+@pytest.mark.parametrize("columns", ["", "(id BIGINT, name STRING)"])
+def test_register_a_table_with_a_short_name(lake, columns):
+    statement = f"CREATE TABLE again {columns} USING DELTA LOCATION '{{}}'"
+    location = lake.location.replace("o'brien", "other")
+    write_deltalake(location, pa.table({"id": [7], "name": ["Cy"]}))
+
+    assert lake.sql(statement.format(location), **HERE).status_code == 200
+    assert lake.rows("SELECT * FROM lake.s.again") == [["7", "Cy"]]
+    filled = lake.sql(statement.format(location).replace("again", "more") + " AS SELECT 1 AS id", **HERE)
+    assert "cannot fill a table" in filled.json()["message"]

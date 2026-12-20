@@ -146,6 +146,7 @@ If `localhost` does not answer, use "Dev Containers: Attach to Running Container
 
 | Area | What you get |
 |---|---|
+| [Delta SQL](https://github.com/nijanthan-dev/minilake/blob/main/docs/delta-sql.md) | `MERGE`, time travel, `RESTORE`, `OPTIMIZE`, `read_files` and `COPY INTO` |
 | [Kafka](https://github.com/nijanthan-dev/minilake/blob/main/docs/kafka.md) | A real local broker for Spark streams, pipelines and SQL |
 | [Job triggers](https://github.com/nijanthan-dev/minilake/blob/main/docs/job-triggers.md) | Schedules, new files, table updates, continuous jobs, retries |
 | [Pipelines](https://github.com/nijanthan-dev/minilake/blob/main/docs/pipelines-and-dbt.md) | Python and SQL pipelines on open source Spark |
@@ -212,6 +213,7 @@ cover it.
 - [Spark and Delta Lake](https://github.com/nijanthan-dev/minilake/blob/main/docs/spark-and-delta.md)
 - [Serverless compute](https://github.com/nijanthan-dev/minilake/blob/main/docs/serverless.md)
 - [dbt](https://github.com/nijanthan-dev/minilake/blob/main/docs/dbt.md): run your dbt project on local Spark
+- [Delta SQL and files](https://github.com/nijanthan-dev/minilake/blob/main/docs/delta-sql.md)
 - [Kafka streaming](https://github.com/nijanthan-dev/minilake/blob/main/docs/kafka.md)
 - [Job triggers](https://github.com/nijanthan-dev/minilake/blob/main/docs/job-triggers.md): schedules, new files, table updates, continuous jobs
 - [Git folders and pipelines](https://github.com/nijanthan-dev/minilake/blob/main/docs/pipelines-and-dbt.md)
@@ -238,7 +240,7 @@ These are deliberate. MiniLake targets one developer running it locally.
 - **`AccountClient.get_workspace_client()` can leave your machine.** The Python SDK builds the host
   from the deployment name and ignores the local URL. Use `WorkspaceClient(host=...)`.
 - **Databricks SQL is a setting, and it is not complete.** With `MINILAKE_SQL_DIALECT=databricks`,
-  time travel, table history, identity columns, `GRANT`, and some functions fail with an error.
+  identity columns, `GRANT`, and some functions fail with an error.
   A decimal division can return more digits. Without the setting, the dialect is DuckDB's: most
   Spark-only syntax fails, and `arr[0]`, `ORDER BY` with NULLs, and `split` give other results.
 - **External locations and storage credentials are records.** MiniLake checks names, overlaps and use, as Databricks
@@ -253,7 +255,8 @@ These are deliberate. MiniLake targets one developer running it locally.
 - **Notebook jobs run Python and SQL.** `%scala` and `%r` cells fail the task with a message. `dbutils`
   has no `fs.mount` and no `credentials`.
 - **The built-in JupyterLab has `dbutils` but no Spark.** `%sql` cells work in notebook jobs, not there.
-- **MANAGED tables that SQL creates are DuckDB tables with no files**, so Spark cannot see them. Use
+- **MANAGED tables that SQL creates are DuckDB tables with no files**, so they have no versions and Spark cannot see
+  them. Use
   EXTERNAL Delta tables, or create the table in serverless Spark.
 - **Single process.** DuckDB is single-writer, so concurrent load serializes on a lock.
 - **Pipelines, dbt and Kafka need Docker or Podman.** Pipelines run on open source Spark, without managed connectors.

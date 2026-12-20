@@ -146,8 +146,8 @@ data in and out, by path is fewer moving parts.
 
 ## Writing with SQL
 
-`INSERT`, `UPDATE` and `DELETE` on an EXTERNAL Delta table run as a generated Spark job, so each
-statement takes seconds.
+A statement that changes an EXTERNAL Delta table, such as `INSERT`, `MERGE` or `OPTIMIZE`, runs as a generated Spark
+job, so it takes seconds. [Delta SQL and files](delta-sql.md) shows them all.
 
 The optional extra `delta-writer` adds [delta-rs](https://github.com/delta-io/delta-rs), about 150 MB
 on disk. An `INSERT` then needs no container and takes milliseconds. Build an image with it:
@@ -181,10 +181,8 @@ interactively.
 micro-batch appends to manufacture a small-files problem, `OPTIMIZE` (including `ZORDER BY`)
 to compact it, and `VACUUM` to reclaim the tombstoned files. Every measurement (file
 counts, and a replay of the `_delta_log` itself) runs through minilake's SQL API, so the
-effect of each Delta operation is visible from the Databricks side. `OPTIMIZE`, `VACUUM`,
-`DESCRIBE HISTORY` and `VERSION AS OF` are Delta protocol operations and run in Spark; they
-are not part of minilake's DuckDB SQL dialect, and the notebook says so rather than hiding
-it.
+effect of each Delta operation is visible from the Databricks side. The same statements also
+work in [SQL](delta-sql.md).
 
 `dbutils` is ready in each notebook, for files, secrets and widgets.
 

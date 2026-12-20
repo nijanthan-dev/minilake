@@ -60,7 +60,7 @@ logger = logging.getLogger(__name__)
 
 # INSERT/UPDATE/DELETE against an EXTERNAL Delta table: DuckDB's delta
 # extension is read-only, so these are detected here and executed for real
-# via a generated Spark job instead (see _execute_delta_write).
+# via a generated Spark job instead (see _run_on_delta).
 # Atomic, or else many comments before another statement take exponential time.
 _LEADING_COMMENTS = r"\A(?>(?:\s|--[^\n]*(?:\n|\Z)|/\*.*?\*/)*)"
 _NAME_PART = r'(?:"(?:[^"]|"")+"|`(?:[^`]|``)+`|\w+)'
@@ -70,14 +70,18 @@ _INSERT_RE = re.compile(
     r"(?P<payload>(?:VALUES|SELECT|WITH|FROM|TABLE)\b.*)\Z",
     re.IGNORECASE | re.DOTALL,
 )
-_UPDATE_DELETE_RE = re.compile(
-    rf"{_LEADING_COMMENTS}(?P<verb>UPDATE|DELETE\s+FROM)\s+{_TABLE_NAME}(?P<rest>[\s;].*)?\Z",
-    re.IGNORECASE | re.DOTALL,
-)
 # A statement that changes the data of a table, for the jobs that a table update starts.
 _WRITE_RE = re.compile(
     rf"{_LEADING_COMMENTS}(?:INSERT\s+(?:INTO|OVERWRITE)(?:\s+TABLE)?|UPDATE|DELETE\s+FROM|MERGE\s+INTO|TRUNCATE(?:\s+TABLE)?"
     rf"|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE(?:\s+IF\s+NOT\s+EXISTS)?|COPY\s+INTO)\s+{_TABLE_NAME}(?=[\s;(]|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
+# The statements on a Delta table that only Spark can run. The other INSERT statements go to `_INSERT_RE`.
+_SPARK_DELTA_RE = re.compile(
+    rf"{_LEADING_COMMENTS}(?P<verb>MERGE\s+(?:WITH\s+SCHEMA\s+EVOLUTION\s+)?INTO|UPDATE|DELETE\s+FROM|TRUNCATE\s+TABLE"
+    r"|INSERT\s+OVERWRITE(?:\s+TABLE)?|OPTIMIZE|VACUUM|ALTER\s+TABLE|DESC(?:RIBE)?\s+DETAIL"
+    rf"|INSERT\s+INTO(?:\s+TABLE)?(?=\s+{_TABLE_NAME.replace('?P<table>', '?:')}\s+(?:BY\s+NAME|REPLACE)\b))"
+    rf"\s+{_TABLE_NAME}(?=[\s;(]|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
 _DROP_RE = re.compile(
@@ -481,7 +485,7 @@ def _strip_databricks_ddl_clauses(sql: str) -> str:
 _CREATE_USING_RE = re.compile(
     r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"
     r"(?P<name>[\w.\"`]+(?:\s*\.\s*[\w.\"`]+)*)\s*"
-    r"\((?P<columns>.*)\)\s*"
+    r"(?:\((?P<columns>.*)\)\s*)?"
     r"USING\s+(?P<format>\w+)"
     r"(?P<tail>.*)\Z",
     re.IGNORECASE | re.DOTALL,
@@ -512,13 +516,11 @@ def _classify_create_external(sql: str):
         # tail is stripped.
         return None
 
-    parts = [p.strip().strip('"').strip("`") for p in match.group("name").split(".")]
-    if len(parts) != 3:
+    if re.search(r"\bAS\s+(?:SELECT|WITH|\()", match.group("tail")[location.end() :], re.IGNORECASE):
         raise DatabricksError(
-            "INVALID_REQUEST", "CREATE TABLE ... USING DELTA LOCATION requires a three-part name: catalog.schema.table"
+            "NOT_IMPLEMENTED", "MiniLake cannot fill a table at a LOCATION in the same statement. Use a Spark job"
         )
-
-    return parts, _parse_ddl_columns(match.group("columns")), location.group("path")
+    return _name_parts(match.group("name")), _parse_ddl_columns(match.group("columns") or ""), location.group("path")
 
 
 def _parse_ddl_columns(columns_sql: str) -> List[dict]:
@@ -940,15 +942,13 @@ def _name_parts(table: str) -> List[str]:
     return [p[1:-1].replace(p[0] * 2, p[0]) if p[0] in '"`' else p for p in parts]
 
 
-def _classify_external_write(sql: str, namespace: Optional[tuple[str, str]] = None):
-    """If `sql` is an INSERT/UPDATE/DELETE against a registered EXTERNAL table,
-    return (kind, entry of the table, match): else None."""
-    match = _INSERT_RE.match(sql) or _UPDATE_DELETE_RE.match(sql)
+def _classify_external_insert(sql: str, namespace: Optional[tuple[str, str]] = None):
+    """The (entry of the table, match) of an INSERT into a registered EXTERNAL table, else None."""
+    match = _INSERT_RE.match(sql)
     external = _find_external_table(_name_parts(match["table"]), namespace) if match else None
     if not external:
         return None
-    kind = match["verb"].split()[0].lower() if match.re is _UPDATE_DELETE_RE else "insert"
-    return kind, external[1], match
+    return external[1], match
 
 
 def _extract_error_summary(logs: str, limit: int = 3000) -> str:
@@ -1053,18 +1053,13 @@ def _insert_select(
     return f"SELECT {select_exprs} FROM ({source}) AS t({', '.join(col_names)})"
 
 
-async def _execute_parquet_write(
-    kind: str,
+async def _insert_into_parquet(
     table: Dict[str, Any],
     match: "re.Match",
     catalog: Optional[str] = None,
     schema_name: Optional[str] = None,
 ) -> tuple[List[str], List[List[Any]]]:
     """INSERT into an EXTERNAL Parquet table: DuckDB writes one new file into its folder."""
-    if kind != "insert":
-        raise DatabricksError(
-            "INVALID_REQUEST", f"{kind.upper()} works only on Delta tables, and this is a Parquet table"
-        )
     folder = external_tables.parquet_insert_dir(table)
     async with _uc_session(catalog, schema_name) as conn:
         try:
@@ -1084,18 +1079,14 @@ async def _execute_parquet_write(
     return ["num_affected_rows"], [[count]]
 
 
-async def _execute_delta_write(
-    kind: str,
+async def _insert_into_delta(
     storage_location: str,
     match: "re.Match",
     catalog: Optional[str] = None,
     schema_name: Optional[str] = None,
 ) -> tuple[List[str], List[List[Any]]]:
-    """Execute a real INSERT/UPDATE/DELETE against an EXTERNAL Delta table via
-    a generated Spark job: DuckDB's delta extension can't write, so this is
-    the honest way to support DML on real Delta tables rather than faking it.
-    A plain append can skip Spark, see `delta_writer.py`.
-    """
+    """Append to an EXTERNAL Delta table. DuckDB runs the query, and delta-rs or a Spark job writes
+    the rows, see `delta_writer.py`: DuckDB's delta extension can't write."""
     from minilake import docker_executor
 
     _ensure_delta_tree_writable(storage_location)
@@ -1104,119 +1095,168 @@ async def _execute_delta_write(
     scratch_dir.mkdir(parents=True, exist_ok=True)
     run_id = uuid.uuid4().hex[:8]
 
-    if kind == "insert":
-        payload = _insert_payload(match)
-        pool = get_duckdb_pool()
-        if not pool:
-            raise DatabricksError("INVALID_STATE", "DuckDB pool not initialized", status_code=500)
+    payload = _insert_payload(match)
+    pool = get_duckdb_pool()
+    if not pool:
+        raise DatabricksError("INVALID_STATE", "DuckDB pool not initialized", status_code=500)
 
-        # Note: filenames must NOT start with `_` (or `.`): Spark's Hadoop-based
-        # file listing treats leading-underscore files as hidden (the same
-        # convention as `_SUCCESS` markers) and silently excludes them, which
-        # surfaces as a confusing "UNABLE_TO_INFER_SCHEMA" error, not a clear
-        # "file not found".
-        tmp_table = f"delta_write_{run_id}"
-        native = delta_writer.is_available()
-        if native and (reason := delta_writer.unsupported_reason(storage_location)):
-            logger.info(f"Delta INSERT runs as a Spark job: {reason}")
-            native = False
-        parquet_path = scratch_dir / f"{tmp_table}.parquet"
-        conn = await pool.get_uc_connection()
-        async with await pool.get_uc_lock():
-            previous = await _apply_default_namespace(conn, catalog, schema_name)
-            try:
-                try:
-                    # Read the existing Delta table's real schema (name + type) via
-                    # delta_scan (read-only, fine for inspection) so the appended
-                    # data's types are CAST to match exactly: DuckDB's literal type
-                    # inference (e.g. a bare integer -> INTEGER) commonly doesn't
-                    # match the real table's type (e.g. pandas/Spark int64 -> BIGINT),
-                    # and Delta's writer rejects mismatched types rather than
-                    # silently truncating. A first-ever write (no existing data) has
-                    # no schema to conform to, so falls back to no casting.
-                    try:
-                        schema_rows = conn.execute(
-                            f"DESCRIBE SELECT * FROM delta_scan({_sql_string(storage_location)})"
-                        ).fetchall()
-                        target_schema = [(row[0], row[1]) for row in schema_rows]
-                    except Exception:
-                        target_schema = None
-
-                    select = _insert_select(conn, payload, match["columns"], target_schema, fill_missing=native)
-                    conn.execute(f"CREATE TEMP TABLE {tmp_table} AS {select}")
-                    row_count = conn.execute(f"SELECT COUNT(*) FROM {tmp_table}").fetchone()[0]
-                    if native:
-                        rows = conn.execute(f"FROM {tmp_table}").fetch_record_batch(_CHUNK_SIZE)
-                        # Not in a thread: a cancelled request would release the connection too early.
-                        delta_writer.append(storage_location, rows, run_id)
-                    else:
-                        conn.execute(f"COPY {tmp_table} TO {_sql_string(parquet_path)} (FORMAT PARQUET)")
-                except DatabricksError:
-                    raise
-                except Exception as e:
-                    raise DatabricksError("INVALID_REQUEST", f"Failed to prepare INSERT data: {e}")
-                finally:
-                    conn.execute(f"DROP TABLE IF EXISTS {tmp_table}")
-            finally:
-                _restore_default_namespace(conn, previous)
-
-        if native:
-            # The new files belong to this process, and a Spark job has to write next to them.
-            _ensure_delta_tree_writable(storage_location)
-            return ["num_affected_rows"], [[row_count]]
-
-        script = (
-            "from pyspark.sql import SparkSession\n"
-            "spark = (\n"
-            '    SparkSession.builder.appName("minilake-delta-insert")\n'
-            f"{_delta_config_lines()}"
-            "    .getOrCreate()\n"
-            ")\n"
-            f"df = spark.read.parquet({str(parquet_path)!r})\n"
-            f'df.write.format("delta").mode("append").save({storage_location!r})\n'
-            "spark.stop()\n"
-        )
-        script_path = scratch_dir / f"{tmp_table}.py"
-        script_path.write_text(script)
+    # Note: filenames must NOT start with `_` (or `.`): Spark's Hadoop-based
+    # file listing treats leading-underscore files as hidden (the same
+    # convention as `_SUCCESS` markers) and silently excludes them, which
+    # surfaces as a confusing "UNABLE_TO_INFER_SCHEMA" error, not a clear
+    # "file not found".
+    tmp_table = f"delta_write_{run_id}"
+    native = delta_writer.is_available()
+    if native and (reason := delta_writer.unsupported_reason(storage_location)):
+        logger.info(f"Delta INSERT runs as a Spark job: {reason}")
+        native = False
+    parquet_path = scratch_dir / f"{tmp_table}.parquet"
+    conn = await pool.get_uc_connection()
+    async with await pool.get_uc_lock():
+        previous = await _apply_default_namespace(conn, catalog, schema_name)
         try:
-            result = await docker_executor.run_python_task(
-                str(script_path),
-                packages=[docker_executor.DEFAULT_DELTA_PACKAGE],
-                timeout_seconds=300,
-            )
+            try:
+                # Read the existing Delta table's real schema (name + type) via
+                # delta_scan (read-only, fine for inspection) so the appended
+                # data's types are CAST to match exactly: DuckDB's literal type
+                # inference (e.g. a bare integer -> INTEGER) commonly doesn't
+                # match the real table's type (e.g. pandas/Spark int64 -> BIGINT),
+                # and Delta's writer rejects mismatched types rather than
+                # silently truncating. A first-ever write (no existing data) has
+                # no schema to conform to, so falls back to no casting.
+                try:
+                    schema_rows = conn.execute(
+                        f"DESCRIBE SELECT * FROM delta_scan({_sql_string(storage_location)})"
+                    ).fetchall()
+                    target_schema = [(row[0], row[1]) for row in schema_rows]
+                except Exception:
+                    target_schema = None
+
+                select = _insert_select(conn, payload, match["columns"], target_schema, fill_missing=native)
+                conn.execute(f"CREATE TEMP TABLE {tmp_table} AS {select}")
+                row_count = conn.execute(f"SELECT COUNT(*) FROM {tmp_table}").fetchone()[0]
+                if native:
+                    rows = conn.execute(f"FROM {tmp_table}").fetch_record_batch(_CHUNK_SIZE)
+                    # Not in a thread: a cancelled request would release the connection too early.
+                    delta_writer.append(storage_location, rows, run_id)
+                else:
+                    conn.execute(f"COPY {tmp_table} TO {_sql_string(parquet_path)} (FORMAT PARQUET)")
+            except DatabricksError:
+                raise
+            except Exception as e:
+                raise DatabricksError("INVALID_REQUEST", f"Failed to prepare INSERT data: {e}")
+            finally:
+                conn.execute(f"DROP TABLE IF EXISTS {tmp_table}")
         finally:
-            script_path.unlink(missing_ok=True)
-            parquet_path.unlink(missing_ok=True)
+            _restore_default_namespace(conn, previous)
 
-        if result.exit_code != 0:
-            raise DatabricksError(
-                "INVALID_REQUEST", f"Delta INSERT failed: {result.error or _extract_error_summary(result.logs)}"
-            )
+    if native:
+        # The new files belong to this process, and a Spark job has to write next to them.
+        _ensure_delta_tree_writable(storage_location)
         return ["num_affected_rows"], [[row_count]]
-
-    # DELETE / UPDATE: Spark runs the statement of the user on the path of the table.
-    rest = match["rest"] or ""
-    path = storage_location.replace("`", "``")
-    target = f"delta.`{path}`"
-    if re.match(r"\s*(?:(?:SET|WHERE)\b|;|\Z)", rest, re.IGNORECASE):
-        target += " AS `" + _name_parts(match["table"])[-1].replace("`", "``") + "`"
-    statement = f"{match['verb']} {target}{rest}"
-    await _run_delta_statement(statement, kind)
-    return [], []
-
-
-async def _run_delta_statement(statement: str, kind: str) -> None:
-    """Run one statement on a Delta table in a Spark container."""
-    from minilake import docker_executor
 
     script = (
         "from pyspark.sql import SparkSession\n"
         "spark = (\n"
-        f'    SparkSession.builder.appName("minilake-delta-{kind}")\n'
+        '    SparkSession.builder.appName("minilake-delta-insert")\n'
         f"{_delta_config_lines()}"
         "    .getOrCreate()\n"
         ")\n"
-        f"spark.sql({statement!r})\n"
+        f"df = spark.read.parquet({str(parquet_path)!r})\n"
+        f'df.write.format("delta").mode("append").save({storage_location!r})\n'
+        "spark.stop()\n"
+    )
+    script_path = scratch_dir / f"{tmp_table}.py"
+    script_path.write_text(script)
+    try:
+        result = await docker_executor.run_python_task(
+            str(script_path),
+            packages=[docker_executor.DEFAULT_DELTA_PACKAGE],
+            timeout_seconds=300,
+        )
+    finally:
+        script_path.unlink(missing_ok=True)
+        parquet_path.unlink(missing_ok=True)
+
+    if result.exit_code != 0:
+        raise DatabricksError(
+            "INVALID_REQUEST", f"Delta INSERT failed: {result.error or _extract_error_summary(result.logs)}"
+        )
+    return ["num_affected_rows"], [[row_count]]
+
+
+async def _run_on_delta(
+    sql: str, match: "re.Match", catalog: Optional[str], schema_name: Optional[str]
+) -> tuple[List[str], List[List[Any]]]:
+    """Let Spark run a statement on an EXTERNAL Delta table, such as MERGE, UPDATE or OPTIMIZE.
+
+    Spark gets the text of the user, with files in place of the names. It cannot see a table of
+    DuckDB, so such a table goes to Spark as a Parquet file.
+    """
+    run_id, exported = uuid.uuid4().hex[:8], []
+    folder = settings.data_dir / "scratch"
+    folder.mkdir(parents=True, exist_ok=True)
+    verb = " ".join(match["verb"].upper().split())
+
+    async with _uc_session(catalog, schema_name) as conn:
+        namespace = _current_namespace(conn)
+
+        def files_of(name: str) -> str:
+            parts = _name_parts(name)
+            if len(parts) == 2 and parts[0].lower() in ("delta", "parquet") and "/" in parts[1]:
+                return name
+            external = _find_external_table(parts, namespace)
+            if external and not external_tables.is_parquet(external[1]):
+                location = external[1]["storage_location"]
+                return "delta.`" + location.replace("`", "``") + "`"
+            path = folder / f"delta_{run_id}_{len(exported)}.parquet"
+            exported.append(path)
+            query = _rewrite_sql_for_duckdb("SELECT * FROM " + ".".join(map(external_tables._quoted, parts)), conn)
+            conn.execute(f"COPY ({query}) TO {_sql_string(path)} (FORMAT PARQUET)")
+            return "parquet.`" + str(path).replace("`", "``") + "`"
+
+        try:
+            target = files_of(match["table"])
+            if verb.split()[0] in ("MERGE", "INSERT", "UPDATE", "DELETE"):
+                statement = delta_sql.with_files(sql, files_of)
+            else:
+                # The open source Delta has no TRUNCATE. It is a DELETE of all rows.
+                start = match.start("verb") if verb == "TRUNCATE TABLE" else match.start("table")
+                new = f"DELETE FROM {target}" if verb == "TRUNCATE TABLE" else target
+                statement = sql[:start] + new + sql[match.end("table") :]
+        except Exception as e:
+            for path in exported:
+                path.unlink(missing_ok=True)
+            if isinstance(e, DatabricksError):
+                raise
+            raise DatabricksError("INVALID_REQUEST", f"Failed to prepare the data for {verb}: {e}") from e
+        location = _find_external_table(_name_parts(match["table"]), namespace)[1]["storage_location"]
+    _ensure_delta_tree_writable(location)
+    try:
+        return await _run_delta_statement(statement.rstrip().rstrip(";"), verb)
+    finally:
+        for path in exported:
+            path.unlink(missing_ok=True)
+
+
+_SPARK_RESULT = "MINILAKE_RESULT "
+
+
+async def _run_delta_statement(statement: str, kind: str) -> tuple[List[str], List[List[Any]]]:
+    """Run one statement on a Delta table in a Spark container. Returns its columns and rows."""
+    from minilake import docker_executor
+
+    script = (
+        "import json\n"
+        "from pyspark.sql import SparkSession\n"
+        "spark = (\n"
+        f'    SparkSession.builder.appName("minilake-delta-{kind.lower()}")\n'
+        f"{_delta_config_lines()}"
+        "    .getOrCreate()\n"
+        ")\n"
+        f"result = spark.sql({statement!r})\n"
+        "rows = result.collect() if result.columns else []\n"
+        f"print({_SPARK_RESULT!r} + json.dumps([result.columns, rows], default=str))\n"
         "spark.stop()\n"
     )
     folder = settings.data_dir / "scratch"
@@ -1236,6 +1276,11 @@ async def _run_delta_statement(statement: str, kind: str) -> None:
         raise DatabricksError(
             "INVALID_REQUEST", f"Delta {kind.upper()} failed: {result.error or _extract_error_summary(result.logs)}"
         )
+    for line in reversed(result.logs.splitlines()):
+        if _SPARK_RESULT in line:
+            columns, rows = json.loads(line.split(_SPARK_RESULT, 1)[1])
+            return columns, rows
+    return [], []
 
 
 async def _restore_delta(table: delta_sql.Table, version: int) -> tuple[List[str], List[List[Any]]]:
@@ -1344,15 +1389,6 @@ async def _register_external_delta(
         )
     )
     return [], []
-
-
-async def _validate_special_statement_namespace(catalog: Optional[str], schema_name: Optional[str]) -> None:
-    """Validate an explicit statement namespace before special SQL paths write data."""
-    if catalog is None and schema_name is None:
-        return
-
-    async with _uc_session(catalog, schema_name):
-        pass
 
 
 async def _execute_sql_real(
@@ -1651,6 +1687,10 @@ async def _copy_into(
         wants_metadata = copy.select is not None and "_metadata" in "".join(copy.select).lower()
         rows = _read(sql_files.query, conn, files, copy.file_format, options, metadata=wants_metadata, is_copy=True)
     name = f"__files_{uuid.uuid4().hex[:8]}"
+
+    async def run(statement: str) -> List[List[Any]]:
+        return (await _execute_prepared_sql(warehouse_id, statement, catalog, schema_name, False, None))[2]
+
     async with _temporary_tables({name: rows}):
         source = f"(SELECT * FROM {name})"
         if copy.select:
@@ -1660,16 +1700,16 @@ async def _copy_into(
         async with _uc_session(catalog, schema_name) as conn:
             found = _describe(conn, f"SELECT * FROM {source}")
             pairs, new = copy_into.match_columns(copy, list(target), list(found))
-            if new and not copy.validate:
-                _add_columns(conn, copy, namespace, {column: found[column] for column in new})
+        if new and not copy.validate:
+            for_spark = settings.sql_dialect == "databricks" or _find_external_table(parts, namespace) is not None
+            for column in new:
+                definition = copy_into.column_definition(column, found[column], for_spark)
+                await run(f"ALTER TABLE {copy.target} ADD COLUMN {definition}")
         if copy.validate:
             limit = "" if copy.preview_rows is None else f" LIMIT {copy.preview_rows}"
             return await _execute_prepared_sql(
                 warehouse_id, f"SELECT * FROM {source}{limit}", catalog, schema_name, False, None
             )
-
-        async def run(statement: str) -> List[List[Any]]:
-            return (await _execute_prepared_sql(warehouse_id, statement, catalog, schema_name, False, None))[2]
 
         columns = ", ".join(_dialect_name(column) for column, _ in pairs)
         values = ", ".join(_dialect_name(column) for _, column in pairs)
@@ -1696,17 +1736,6 @@ def _describe(conn, query: str) -> Dict[str, str]:
         raise
     except Exception as e:
         raise DatabricksError("INVALID_REQUEST", f"COPY INTO failed: {e}") from e
-
-
-def _add_columns(conn, copy: copy_into.Statement, namespace: tuple[str, str], columns: Dict[str, str]) -> None:
-    if _find_external_table(_name_parts(copy.target), namespace):
-        raise DatabricksError(
-            "NOT_IMPLEMENTED",
-            f"mergeSchema adds no columns to the files of '{copy.target}' here. Add them with Spark: {', '.join(columns)}",
-        )
-    table = ".".join(external_tables._quoted(part) for part in _name_parts(copy.target))
-    for name, kind in columns.items():
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {external_tables._quoted(name)} {kind}")
 
 
 @contextlib.asynccontextmanager
@@ -1758,8 +1787,11 @@ async def _execute_prepared_sql(
 
     create_external = _classify_create_external(sql)
     if create_external is not None:
-        await _validate_special_statement_namespace(catalog, schema_name)
-        columns, rows = await _register_external_delta(*create_external)
+        async with _uc_session(catalog, schema_name) as conn:
+            namespace = _current_namespace(conn)
+        parts, declared, location = create_external
+        parts = [*namespace[: 3 - len(parts)], *parts]
+        columns, rows = await _register_external_delta(parts, declared, location)
         return columns, [None] * len(columns), rows, None, False
 
     if databricks_sql is None:
@@ -1767,7 +1799,8 @@ async def _execute_prepared_sql(
 
     namespace = None
     dropped = _DROP_TABLE_RE.match(sql)
-    if unity_catalog._state["external_tables"] and (dropped or _INSERT_RE.match(sql) or _UPDATE_DELETE_RE.match(sql)):
+    for_spark = _SPARK_DELTA_RE.match(original_sql)
+    if unity_catalog._state["external_tables"] and (dropped or for_spark or _INSERT_RE.match(sql)):
         async with _uc_session(catalog, schema_name) as conn:
             namespace = _current_namespace(conn)
 
@@ -1775,20 +1808,25 @@ async def _execute_prepared_sql(
         await unity_catalog.delete_table(external[0])
         return [], [], [], None, False
 
-    external_write = _classify_external_write(sql, namespace)
-    if external_write is not None:
-        kind, table, match = external_write
-        if kind != "insert":
-            # Spark runs the text of the user, with its backticks.
-            match = _UPDATE_DELETE_RE.match(original_sql) or match
-        if databricks_sql is not None and kind == "insert":
-            # DuckDB runs the query of an INSERT. Spark runs UPDATE and DELETE, so those stay as they are.
+    if for_spark and (external := _find_external_table(_name_parts(for_spark["table"]), namespace)):
+        if external_tables.is_parquet(external[1]):
+            raise DatabricksError(
+                "INVALID_REQUEST",
+                f"{for_spark['verb'].upper()} works only on Delta tables, and this is a Parquet table",
+            )
+        columns, rows = await _run_on_delta(original_sql, for_spark, catalog, schema_name)
+        return columns, [None] * len(columns), rows[:row_limit], None, row_limit is not None and len(rows) > row_limit
+
+    external_insert = _classify_external_insert(sql, namespace)
+    if external_insert is not None:
+        table, match = external_insert
+        if databricks_sql is not None:
             translated = await _translate_insert(databricks_sql, catalog, schema_name)
-            kind, table, match = _classify_external_write(translated, namespace) or external_write
+            table, match = _classify_external_insert(translated, namespace) or external_insert
         if external_tables.is_parquet(table):
-            columns, rows = await _execute_parquet_write(kind, table, match, catalog, schema_name)
+            columns, rows = await _insert_into_parquet(table, match, catalog, schema_name)
         else:
-            columns, rows = await _execute_delta_write(kind, table["storage_location"], match, catalog, schema_name)
+            columns, rows = await _insert_into_delta(table["storage_location"], match, catalog, schema_name)
         truncated = row_limit is not None and len(rows) > row_limit
         return columns, [None] * len(columns), rows[:row_limit], None, truncated
 

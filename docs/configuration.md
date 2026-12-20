@@ -35,11 +35,12 @@ Databricks `CREATE TABLE` clauses removed.
 - **Meaning:** `arr[0]` is the first item, NULLs sort first, `1/0` is an error, a timestamp is in
   UTC, and an unnamed column gets its Databricks name, such as `count(1)`.
 - **Statements:** `INSERT OVERWRITE`, `MERGE`, `CLONE`, SQL functions, `ALTER TABLE`,
-  `SHOW TABLES` and `SHOW SCHEMAS`. `OPTIMIZE`, `VACUUM` and `ANALYZE` only check that the table exists.
+  `SHOW TABLES` and `SHOW SCHEMAS`. On a DuckDB table, `OPTIMIZE`, `VACUUM` and `ANALYZE` only check
+  that the table exists.
 
 These differ from Databricks:
 
-- **Not available, and fail with an error:** time travel, `DESCRIBE HISTORY`, identity and generated
+- **Not available, and fail with an error:** identity and generated
   columns, `INSERT OVERWRITE ... PARTITION`, `GRANT`, `array_sort` with a comparator, `split`
   with a limit, `xxhash64`.
 - `hash()` returns other numbers than Databricks does.
@@ -48,7 +49,7 @@ These differ from Databricks:
 - An `INSERT` of a decimal value into an integer column rounds it: `1.5` becomes 2. Databricks
   cuts the fraction, so use `CAST(1.5 AS INT)`, which cuts it here too.
 - An unnamed column with a long expression can get a slightly different name. Use `AS`.
-- `UPDATE` and `DELETE` on an EXTERNAL Delta table run in real Spark, so they need no translation.
+- The [statements that change a Delta table](delta-sql.md) run in real Spark, so they need no translation.
 - A view keeps the translated SQL. Do not change the setting for a data folder that has views.
 
 ### Persistence

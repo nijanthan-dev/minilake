@@ -37,15 +37,17 @@ ARG FORMAT_PACKAGES=org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3,org.apache.
 ARG NOT_NEEDED=org.apache.hadoop:hadoop-client-runtime,org.apache.hadoop:hadoop-client-api,org.lz4:lz4-java,org.xerial.snappy:snappy-java,org.slf4j:slf4j-api,com.google.code.findbugs:jsr305,commons-logging:commons-logging
 
 # Maven Central sometimes refuses a download, so this tries three times, each time from an empty folder.
-RUN echo 'pass' > /tmp/warmup.py && \
+# The next tries also ask Google's copy of it.
+RUN echo 'pass' > /tmp/warmup.py && mirror='' && \
     for try in 1 2 3; do \
         rm -rf /opt/ivy && mkdir -p /opt/ivy/cache /opt/ivy/jars && \
         /opt/spark/bin/spark-submit \
             --packages "${DELTA_PACKAGE},${UC_PACKAGE},${FORMAT_PACKAGES}" \
             --exclude-packages "${NOT_NEEDED}" \
-            --conf spark.jars.ivy=/opt/ivy \
+            --conf spark.jars.ivy=/opt/ivy $mirror \
             /tmp/warmup.py && \
         ls /opt/ivy/jars/*.jar > /dev/null && exit 0; \
+        mirror='--repositories https://maven-central.storage-download.googleapis.com/maven2'; \
         sleep $((try * 20)); \
     done; exit 1
 

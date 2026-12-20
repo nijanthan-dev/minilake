@@ -82,29 +82,45 @@ Also unsupported: Scala and R notebooks.
   survive.
 """
 
-DATABRICKS_SQL_DIALECT = """\
+_DELTA_SQL = """\
+## Delta tables and files
+- A table with a LOCATION, or one that Spark writes, is a real Delta table. A plain `CREATE TABLE` makes a DuckDB table
+  without versions.
+- Read old versions: `VERSION AS OF 1`, `TIMESTAMP AS OF '...'`, `@v1`, `DESCRIBE HISTORY`. Go back with `RESTORE TABLE`.
+- `MERGE`, `UPDATE`, `DELETE`, `TRUNCATE TABLE`, `INSERT OVERWRITE`, `INSERT ... BY NAME`, `INSERT ... REPLACE WHERE`,
+  `OPTIMIZE`, `VACUUM`, `ALTER TABLE` and `DESCRIBE DETAIL` on a Delta table run in a Spark container, so each costs
+  seconds. Batch the rows into one statement. `UPDATE` and `DELETE` take no subquery: use `MERGE`.
+- `SELECT * FROM read_files('/Volumes/c/s/v/folder', format => 'csv', header => true)` reads CSV, JSON, Parquet, text and
+  binary files. `COPY INTO t FROM '/Volumes/...' FILEFORMAT = JSON` loads each file once.
+
+"""
+
+DATABRICKS_SQL_DIALECT = (
+    """\
 # SQL dialect in minilake: Databricks SQL, translated to DuckDB
 
 This server has `MINILAKE_SQL_DIALECT=databricks`. Write Databricks SQL. minilake translates each
 statement and runs it on DuckDB. Do not write DuckDB SQL: `arr[0]` is the first item here.
 
 ## Does not work, and fails with an error
-- Time travel (`VERSION AS OF`, `@v1`), `DESCRIBE HISTORY`, `RESTORE`.
 - Identity and generated columns, `INSERT OVERWRITE ... PARTITION`, `GRANT`.
 - `array_sort` with a comparator, `split` with a limit, `xxhash64`.
 
 ## Different
 - `date - date` is a number of days. `hash()` gives other numbers.
-- `OPTIMIZE`, `VACUUM` and `ANALYZE` only check that the table exists.
-- `INSERT`/`UPDATE`/`DELETE` against an EXTERNAL Delta table runs as a real Spark job, so it costs
-  seconds. Batch the rows into one statement, and prefer run_python_script for anything bulk.
+- On a DuckDB table, `OPTIMIZE`, `VACUUM` and `ANALYZE` only check that the table exists.
 
+"""
+    + _DELTA_SQL
+    + """
 ## When a query fails
 The error is from DuckDB and shows the translated SQL. A function that "does not exist" has no
 translation yet: write the expression in another way.
 """
+)
 
-SQL_DIALECT = """\
+SQL_DIALECT = (
+    """\
 # SQL dialect in minilake: DuckDB, not Spark SQL
 
 Statements execute on DuckDB. minilake rewrites only three things before handing SQL over:
@@ -126,15 +142,16 @@ fails with a DuckDB parser/binder error.
 - `LATERAL VIEW` / `explode()`: use DuckDB's `unnest()`.
 - Spark-specific functions: `date_format`, `from_unixtime`, `collect_list`, `array_contains`
   (DuckDB has `strftime`, `to_timestamp`, `list`, `list_contains`).
-- Hive-style hints, `OPTIMIZE`, `VACUUM`, `DESCRIBE HISTORY`, time travel (`VERSION AS OF`).
-- `INSERT`/`UPDATE`/`DELETE` against an EXTERNAL Delta table works, but not through DuckDB:
-  minilake runs it as a real Spark job, so it costs seconds, not milliseconds. Batch the
-  rows into one statement, and prefer run_python_script for anything bulk.
+- Hive-style hints.
 
+"""
+    + _DELTA_SQL
+    + """
 ## When a query fails
 Read the DuckDB error literally: it names the unrecognized token or function. Translate to
 the DuckDB equivalent rather than assuming minilake is broken.
 """
+)
 
 PYSPARK_GUIDE = """\
 # Writing PySpark that runs in minilake

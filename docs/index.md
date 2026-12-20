@@ -24,6 +24,7 @@ know what you need, use the map below.
 | [VS Code extension](vscode.md) | The official Databricks extension for VS Code against minilake: connect, deploy, run files |
 | [Terraform](terraform.md) | The `databricks` provider, for a workspace and for an account |
 | [dbt](dbt.md) | Run your dbt project on local Spark: from a terminal, in a job, with a bundle |
+| [Delta SQL and files](delta-sql.md) | `MERGE`, time travel, `OPTIMIZE`, `read_files` and `COPY INTO` |
 | [Kafka streaming](kafka.md) | A local Kafka broker for jobs, notebooks, pipelines and SQL |
 | [Job triggers](job-triggers.md) | Schedules, new files, table updates, continuous jobs, retries and the queue |
 | [Git folders and pipelines](pipelines-and-dbt.md) | Clone a repository, run a declarative pipeline |
