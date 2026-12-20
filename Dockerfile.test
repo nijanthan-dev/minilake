@@ -6,13 +6,18 @@ USER root
 ARG DELTA_PACKAGE=io.delta:delta-spark_2.12:3.2.1
 ARG UC_PACKAGE=io.unitycatalog:unitycatalog-spark_2.12:0.2.1
 
-RUN mkdir -p /opt/ivy/cache /opt/ivy/jars && \
-    echo 'pass' > /tmp/warmup.py && \
-    /opt/spark/bin/spark-submit \
-        --packages "${DELTA_PACKAGE},${UC_PACKAGE}" \
-        --conf spark.jars.ivy=/opt/ivy \
-        /tmp/warmup.py && \
-    ls /opt/ivy/jars/*.jar > /dev/null
+# As in Dockerfile: three tries, and the next tries also ask Google's copy of Maven Central.
+RUN echo 'pass' > /tmp/warmup.py && mirror='' && \
+    for try in 1 2 3; do \
+        rm -rf /opt/ivy && mkdir -p /opt/ivy/cache /opt/ivy/jars && \
+        /opt/spark/bin/spark-submit \
+            --packages "${DELTA_PACKAGE},${UC_PACKAGE}" \
+            --conf spark.jars.ivy=/opt/ivy $mirror \
+            /tmp/warmup.py && \
+        ls /opt/ivy/jars/*.jar > /dev/null && exit 0; \
+        mirror='--repositories https://maven-central.storage-download.googleapis.com/maven2'; \
+        sleep $((try * 20)); \
+    done; exit 1
 
 
 FROM python:3.14-slim
