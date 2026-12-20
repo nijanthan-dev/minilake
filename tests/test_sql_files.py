@@ -222,9 +222,11 @@ def test_copy_into_loads_each_file_one_time(files, table):
 
 
 @pytest.mark.workflow
-def test_a_new_table_loads_all_files_again(files):
-    files.add("a.json", '{"id": 1}\n')
-    copy = f"COPY INTO t FROM '{V}' FILEFORMAT = JSON"
+def test_a_new_table_loads_all_files_again(files, tmp_path):
+    folder = tmp_path / "in"  # not in a volume, because DROP SCHEMA deletes that
+    folder.mkdir()
+    (folder / "a.json").write_text('{"id": 1}\n')
+    copy = f"COPY INTO t FROM '{folder}' FILEFORMAT = JSON"
     here = {"catalog": "lake", "schema": "s"}
 
     for drop in ("DROP TABLE t", "DROP SCHEMA lake.s CASCADE", "DROP SCHEMA lake.s CASCADE"):

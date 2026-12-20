@@ -203,10 +203,10 @@ def _reject_rename(kind: str, name: str, new_name: Optional[str]) -> None:
 
 def _forget(full_name: str, securable_type: str) -> None:
     """Remove what other services keep about an object that was deleted, and about the objects in it."""
-    from minilake.services import data_quality, uc_governance, uc_models, uc_tables, vector_search
+    from minilake.services import data_quality, lineage, uc_governance, uc_models, uc_tables, vector_search
 
     _delete_grants(full_name, securable_type)
-    for service in (data_quality, uc_governance, uc_models, uc_tables, vector_search):
+    for service in (data_quality, lineage, uc_governance, uc_models, uc_tables, vector_search):
         service.forget(full_name)
 
 
@@ -644,8 +644,13 @@ async def create_schema(req: CreateSchemaRequest) -> SchemaInfo:
         except Exception as e:
             logger.warning(f"Failed to create schema in DuckDB: {e}")
 
+    return _schema_info(_add_schema(catalog_name, req))
+
+
+def _add_schema(catalog_name: str, req: CreateSchemaRequest) -> dict:
     now_ms = int(time.time() * 1000)
-    schema = {
+    full_name = f"{catalog_name}.{req.name}"
+    schema = _state["schemas"][full_name] = {
         **req.model_dump(exclude_none=True),
         "catalog_name": catalog_name,
         "full_name": full_name,
@@ -655,9 +660,14 @@ async def create_schema(req: CreateSchemaRequest) -> SchemaInfo:
         "created_at": now_ms,
         "updated_at": now_ms,
     }
-    _state["schemas"][full_name] = schema
+    return schema
 
-    return _schema_info(schema)
+
+def register_sql_schema(catalog: str, name: str, comment: Optional[str]) -> None:
+    """Show a schema that SQL made, for example with dbt, like one that the API made."""
+    catalog = _stored_name("catalogs", catalog)
+    if catalog in _state["catalogs"] and _stored_name("schemas", f"{catalog}.{name}") not in _state["schemas"]:
+        _add_schema(catalog, CreateSchemaRequest(name=name, catalog_name=catalog, comment=comment))
 
 
 @router.get("/schemas", response_model=None)
@@ -883,7 +893,7 @@ async def _create_view(req: CreateTableRequest, catalog_name: str, schema_name: 
     Spark always reads the stored query. DuckDB gets a translation of it, and some queries have
     none. Then only Spark can read the view, and `sql_error` has the reason.
     """
-    from minilake.services import sql_statements
+    from minilake.services import lineage, sql_statements
 
     if not req.view_definition:
         raise DatabricksError("INVALID_PARAMETER_VALUE", "A VIEW needs view_definition")
@@ -893,10 +903,12 @@ async def _create_view(req: CreateTableRequest, catalog_name: str, schema_name: 
     context = [properties.get(f"{_VIEW_CONTEXT}.part.{i}") for i in (0, 1)]
     name = ".".join(_quoted(part) for part in (catalog_name, schema_name, req.name))
     names = f" ({', '.join(_quoted(column['name']) for column in columns)})" if columns else ""
+    statement, namespace = (
+        f"CREATE VIEW {name}{names} AS {req.view_definition}",
+        (context[0] or catalog_name, context[1] or schema_name),
+    )
     try:
-        await sql_statements.create_native_view(
-            f"CREATE VIEW {name}{names} AS {req.view_definition}", context[0] or catalog_name, context[1] or schema_name
-        )
+        await sql_statements.create_native_view(statement, *namespace)
         sql_error = None
     except DatabricksError as e:
         sql_error = e.message
@@ -910,6 +922,7 @@ async def _create_view(req: CreateTableRequest, catalog_name: str, schema_name: 
         made_by_spark=True,
     )
     _state["tables"][record["full_name"]] = record
+    await lineage.after_statement(statement, *namespace, dialect="databricks")
     return await _table_info(record)
 
 

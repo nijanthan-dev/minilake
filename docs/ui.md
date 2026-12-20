@@ -47,7 +47,9 @@ left, results below, saved queries and recent queries as their own views.
 **Data catalog** (`/ui/catalog`): searchable tree down to columns, listing each
 schema's volumes alongside its tables, with a table detail view (MANAGED vs
 EXTERNAL, data source format, storage location, constraints, tags, columns), *Preview
-table*, and *Generate table DDL*. A volume's contents are files: browse them on
+table*, and *Generate table DDL*. The tab *Lineage* shows what a table or a column comes
+from and what uses it. The tab *Quality* starts a monitor and shows its refreshes, see
+[Data lineage and data quality](lineage-and-quality.md). A volume's contents are files: browse them on
 the Files page.
 
 Catalogs, schemas, MANAGED tables and volumes can be created and dropped from the

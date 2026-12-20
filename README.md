@@ -32,7 +32,7 @@ Website of the original project: <https://dmux.github.io/minilake/>
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_ACCOUNT_HOSTS=127.0.0.1 \
   -e MINILAKE_SQL_DIALECT=databricks \
-  ghcr.io/nijanthan-dev/minilake:1.18.0
+  ghcr.io/nijanthan-dev/minilake:1.19.0
 
 curl http://localhost:8000/_minilake/health
 ```
@@ -89,7 +89,7 @@ web UI. MiniLake needs the socket of Docker (or [Podman](https://github.com/nija
 ```bash
 docker run -d --name minilake -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.18.0
+  ghcr.io/nijanthan-dev/minilake:1.19.0
 
 docker exec minilake minilake serverless create --version 6
 docker exec -it minilake-serverless-6 python
@@ -151,6 +151,8 @@ If `localhost` does not answer, use "Dev Containers: Attach to Running Container
 | [Job triggers](https://github.com/nijanthan-dev/minilake/blob/main/docs/job-triggers.md) | Schedules, new files, table updates, continuous jobs, retries |
 | [Pipelines](https://github.com/nijanthan-dev/minilake/blob/main/docs/pipelines-and-dbt.md) | Python and SQL pipelines on open source Spark |
 | [dbt](https://github.com/nijanthan-dev/minilake/blob/main/docs/dbt.md) | The real dbt, from a terminal, a job or a bundle |
+| [Lineage](https://github.com/nijanthan-dev/minilake/blob/main/docs/lineage-and-quality.md) | The tables and columns that SQL, serverless jobs and pipelines read and write |
+| [Data quality](https://github.com/nijanthan-dev/minilake/blob/main/docs/lineage-and-quality.md#data-quality) | Monitors that compute the metrics and the drift of a table |
 
 ## Account-level resources
 
@@ -217,6 +219,7 @@ cover it.
 - [Kafka streaming](https://github.com/nijanthan-dev/minilake/blob/main/docs/kafka.md)
 - [Job triggers](https://github.com/nijanthan-dev/minilake/blob/main/docs/job-triggers.md): schedules, new files, table updates, continuous jobs
 - [Git folders and pipelines](https://github.com/nijanthan-dev/minilake/blob/main/docs/pipelines-and-dbt.md)
+- [Data lineage and data quality](https://github.com/nijanthan-dev/minilake/blob/main/docs/lineage-and-quality.md)
 - [MLflow and AI Search](https://github.com/nijanthan-dev/minilake/blob/main/docs/mlflow-and-search.md)
 - [Web UI](https://github.com/nijanthan-dev/minilake/blob/main/docs/ui.md)
 - [MCP server](https://github.com/nijanthan-dev/minilake/blob/main/docs/mcp/index.md): optional, `MINILAKE_MCP=1`, for LLM agents

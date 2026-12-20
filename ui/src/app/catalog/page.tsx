@@ -13,13 +13,17 @@ import {
 } from "@/components/catalog/catalog-dialogs";
 import { CatalogTree } from "@/components/catalog/catalog-tree";
 import { DdlDialog } from "@/components/catalog/ddl-dialog";
+import { TableLineage } from "@/components/catalog/table-lineage";
+import { TableQuality } from "@/components/catalog/table-quality";
 import { WorkspaceShell } from "@/components/layout/workspace-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCatalogMutations } from "@/hooks/use-catalog-mutations";
-import { listTableTags } from "@/lib/api/catalog";
+import { getTable, listTableTags } from "@/lib/api/catalog";
+import { errorMessage } from "@/lib/api/client";
 import type { Table as TableModel, TableConstraint } from "@/lib/api/types";
 import { previewStatement } from "@/lib/sql-identifier";
 import { useEditorTabsStore } from "@/stores/editor-tabs";
@@ -39,6 +43,14 @@ export default function CatalogPage() {
       sql: previewStatement(table.catalog_name, table.schema_name, table.name),
     });
     router.push("/");
+  }
+
+  async function open(fullName: string) {
+    try {
+      setSelected(await getTable(fullName));
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
   }
 
   function drop(target: DropTarget) {
@@ -80,8 +92,10 @@ export default function CatalogPage() {
         <ResizablePanel defaultSize="72%" className="min-w-0">
           {selected ? (
             <TableDetails
+              key={`${selected.catalog_name}.${selected.schema_name}.${selected.name}`}
               table={selected}
               onPreview={preview}
+              onOpenTable={open}
               onGenerateDdl={() => setDdlTable(selected)}
               onDrop={() =>
                 drop({
@@ -131,11 +145,13 @@ function constraintText({ primary_key_constraint: primary, foreign_key_constrain
 function TableDetails({
   table,
   onPreview,
+  onOpenTable,
   onGenerateDdl,
   onDrop,
 }: {
   table: TableModel;
   onPreview: (table: TableModel) => void;
+  onOpenTable: (fullName: string) => void;
   onGenerateDdl: () => void;
   onDrop: () => void;
 }) {
@@ -196,38 +212,69 @@ function TableDetails({
         />
       </dl>
 
-      <Table>
-        <TableHeader className="sticky top-0 bg-background">
-          <TableRow>
-            <TableHead className="w-[60px]">#</TableHead>
-            <TableHead>Column</TableHead>
-            <TableHead className="w-[200px]">Type</TableHead>
-            <TableHead className="w-[100px]">Nullable</TableHead>
-            <TableHead>Comment</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {(table.columns ?? []).length === 0 ? (
-            <TableRow>
-              <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                No column metadata.
-              </TableCell>
-            </TableRow>
-          ) : (
-            (table.columns ?? []).map((column, index) => (
-              <TableRow key={column.name}>
-                <TableCell className="text-xs text-muted-foreground tabular-nums">
-                  {column.position ?? index}
-                </TableCell>
-                <TableCell className="font-medium">{column.name}</TableCell>
-                <TableCell className="font-mono text-xs">{column.type_text ?? column.type_name ?? "-"}</TableCell>
-                <TableCell className="text-xs">{column.nullable === false ? "NOT NULL" : "YES"}</TableCell>
-                <TableCell className="text-xs text-muted-foreground">{column.comment ?? "-"}</TableCell>
+      <Tabs defaultValue="columns" className="flex-col gap-0">
+        <div className="border-b px-3 py-1.5">
+          <TabsList variant="line">
+            <TabsTrigger value="columns">Columns</TabsTrigger>
+            <TabsTrigger value="lineage">Lineage</TabsTrigger>
+            <TabsTrigger value="quality">Quality</TabsTrigger>
+          </TabsList>
+        </div>
+        <TabsContent value="columns">
+          <Table>
+            <TableHeader className="sticky top-0 bg-background">
+              <TableRow>
+                <TableHead className="w-[60px]">#</TableHead>
+                <TableHead>Column</TableHead>
+                <TableHead className="w-[200px]">Type</TableHead>
+                <TableHead className="w-[100px]">Nullable</TableHead>
+                <TableHead>Comment</TableHead>
               </TableRow>
-            ))
-          )}
-        </TableBody>
-      </Table>
+            </TableHeader>
+            <TableBody>
+              {(table.columns ?? []).length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
+                    No column metadata.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                (table.columns ?? []).map((column, index) => (
+                  <TableRow key={column.name}>
+                    <TableCell className="text-xs text-muted-foreground tabular-nums">
+                      {column.position ?? index}
+                    </TableCell>
+                    <TableCell className="font-medium">{column.name}</TableCell>
+                    <TableCell className="font-mono text-xs">{column.type_text ?? column.type_name ?? "-"}</TableCell>
+                    <TableCell className="text-xs">{column.nullable === false ? "NOT NULL" : "YES"}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{column.comment ?? "-"}</TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </TabsContent>
+        <TabsContent value="lineage">
+          <TableLineage
+            fullName={fullName}
+            columns={(table.columns ?? []).map((column) => column.name)}
+            onOpenTable={onOpenTable}
+          />
+        </TabsContent>
+        <TabsContent value="quality">
+          <TableQuality
+            fullName={fullName}
+            schemaName={`${table.catalog_name}.${table.schema_name}`}
+            onPreview={async (name) => {
+              try {
+                onPreview(await getTable(name));
+              } catch (error) {
+                toast.error(errorMessage(error));
+              }
+            }}
+          />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

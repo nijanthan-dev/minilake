@@ -76,6 +76,7 @@ _SERVICE_DISPLAY_NAMES = {
     "uc_storage": "UC Storage",
     "uc_tables": "UC Constraints",
     "data_quality": "Data Quality",
+    "lineage": "Data Lineage",
     "uc_models": "UC Models",
     "uc_governance": "UC Governance",
     "sharing": "Delta Sharing",

@@ -89,6 +89,16 @@ _DROP_RE = re.compile(
     rf"{_LEADING_COMMENTS}DROP\s+(?P<kind>TABLE|SCHEMA|DATABASE)\s+(?:IF\s+EXISTS\s+)?{_TABLE_NAME}(?=[\s;]|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
+_CREATE_SCHEMA_RE = re.compile(
+    rf"{_LEADING_COMMENTS}CREATE\s+(?:SCHEMA|DATABASE)\s+(?P<exists>IF\s+NOT\s+EXISTS\s+)?{_TABLE_NAME}"
+    r"(?:\s+COMMENT\s+'(?P<comment>(?:[^']|'')*)')?\s*;?\s*\Z",
+    re.IGNORECASE | re.DOTALL,
+)
+_DROP_SCHEMA_RE = re.compile(
+    rf"{_LEADING_COMMENTS}DROP\s+(?:SCHEMA|DATABASE)\s+(?:IF\s+EXISTS\s+)?{_TABLE_NAME}"
+    r"(?:\s+(?P<mode>CASCADE|RESTRICT))?\s*;?\s*\Z",
+    re.IGNORECASE | re.DOTALL,
+)
 _DROP_TABLE_RE = re.compile(
     rf"{_LEADING_COMMENTS}DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?{_TABLE_NAME}\s*;?\s*\Z", re.IGNORECASE | re.DOTALL
 )
@@ -1618,17 +1628,38 @@ async def _execute_sql_real_typed(
     include_arrow: bool = False,
     row_limit: Optional[int] = None,
 ) -> tuple[List[str], List[Optional[str]], List[List[Any]], Optional[Any], bool]:
+    """Run a statement as `_execute_statement_text` does, and then keep its lineage."""
+    from minilake.services import lineage
+
+    answer = await _execute_statement_text(warehouse_id, sql, catalog, schema_name, include_arrow, row_limit)
+    await lineage.after_statement(sql, catalog, schema_name)
+    return answer
+
+
+async def _execute_statement_text(
+    warehouse_id: str,
+    sql: str,
+    catalog: Optional[str],
+    schema_name: Optional[str],
+    include_arrow: bool,
+    row_limit: Optional[int],
+) -> tuple[List[str], List[Optional[str]], List[List[Any]], Optional[Any], bool]:
     """Execute SQL against DuckDB and return columns, types, rows, optional Arrow data, and
     whether `row_limit` cut the result.
 
     Uses UC connection (shared) instead of warehouse-specific connection,
     so that Unity Catalog tables are accessible to all warehouses.
     """
+    from minilake.services import lineage
+
     if copy_into.is_copy_into(text := _sql_without_comments(sql)):
         return await _copy_into(warehouse_id, copy_into.parse(text, _sql_token_spans(text)), catalog, schema_name)
     tables: Dict[str, Any] = {}
+    if lineage.MAYBE_SYSTEM_TABLE.search(sql):
+        sql = await lineage.replace_system_tables(sql, _sql_token_spans(sql), tables)
     if _READ_KAFKA_RE.search(sql):
-        sql, tables = await _read_kafka(sql)
+        sql, messages = await _read_kafka(sql)
+        tables |= messages
     if delta_sql.is_about_versions(text):
         async with _uc_session(catalog, schema_name) as conn:
             find, moment = _delta_finder(conn), _time_reader(conn)
@@ -1776,7 +1807,7 @@ async def _execute_prepared_sql(
     row_limit: Optional[int],
 ) -> tuple[List[str], List[Optional[str]], List[List[Any]], Optional[Any], bool]:
     """Run a statement that names only tables which the connection can see."""
-    from minilake.services import uc_storage, unity_catalog
+    from minilake.services import lineage, uc_storage, unity_catalog
 
     original_sql = sql
     databricks_sql = sql if settings.sql_dialect == "databricks" else None
@@ -1799,6 +1830,22 @@ async def _execute_prepared_sql(
 
     if databricks_sql is None:
         sql = _strip_databricks_ddl_clauses(sql)
+
+    schema_made = _CREATE_SCHEMA_RE.match(sql)
+    if schema_made:
+        # DuckDB has no comment here, and DATABASE is something else there. Unity Catalog keeps the comment.
+        sql = f"CREATE SCHEMA {schema_made['exists'] or ''}{schema_made['table']}"
+        databricks_sql = databricks_sql and sql
+
+    if schema_gone := _DROP_SCHEMA_RE.match(sql):
+        async with _uc_session(catalog, schema_name) as conn:
+            parts = _name_parts(schema_gone["table"])
+            full_name = ".".join([*_current_namespace(conn)[: 2 - len(parts)], *parts])
+        # Unity Catalog also has the volumes and the external tables of the schema, and what belongs to them.
+        if unity_catalog._stored_name("schemas", full_name) in unity_catalog._state["schemas"]:
+            unity_catalog.forget_copied_files(full_name)
+            await unity_catalog.delete_schema(full_name, (schema_gone["mode"] or "").upper() == "CASCADE")
+            return [], [], [], None, False
 
     namespace = None
     dropped = _DROP_TABLE_RE.match(sql)
@@ -1872,6 +1919,11 @@ async def _execute_prepared_sql(
                 length = 3 if gone["kind"].upper() == "TABLE" else 2
                 full = [*_current_namespace(conn)[: length - len(names)], *names] if len(names) < length else names
                 unity_catalog.forget_copied_files(".".join(full))
+                lineage.forget(".".join(full))
+            if schema_made:
+                names = _name_parts(schema_made["table"])
+                names = [*_current_namespace(conn)[: 2 - len(names)], *names]
+                unity_catalog.register_sql_schema(*names, (schema_made["comment"] or "").replace("''", "'") or None)
             if written := _WRITE_RE.match(original_sql):
                 names = _name_parts(written["table"])
                 table_changes.note(".".join([*_current_namespace(conn)[: 3 - len(names)], *names]))
@@ -2157,6 +2209,9 @@ async def _run_statement(
     statement_id: str, req: ExecuteStatementRequest, request: Request, disposition: str, fmt: str
 ) -> ExecuteStatementResponse:
     """Run a statement to its end, and keep its result for the later requests."""
+    from minilake.services import lineage
+
+    lineage.statement.set(statement_id)
     now_ms = int(time.time() * 1000)
     try:
         columns, column_types, rows, arrow_table, truncated = await _execute_sql_real_typed(

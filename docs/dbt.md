@@ -13,7 +13,7 @@ first run downloads the image of environment 6, about 0.5 GB, and dbt from PyPI.
    ```bash
    docker run -d --name minilake -p 127.0.0.1:8000:8000 \
      -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
-     ghcr.io/nijanthan-dev/minilake:1.18.0
+     ghcr.io/nijanthan-dev/minilake:1.19.0
    ```
 
 2. Make a short command. It sees only the folder that you are in:
@@ -21,7 +21,7 @@ first run downloads the image of environment 6, about 0.5 GB, and dbt from PyPI.
    ```bash
    mdbt() {
      docker run --rm -v "$PWD:/project" -w /project --user "$(id -u):$(id -g)" \
-       --network container:minilake ghcr.io/nijanthan-dev/minilake:1.18.0 minilake dbt "$@"
+       --network container:minilake ghcr.io/nijanthan-dev/minilake:1.19.0 minilake dbt "$@"
    }
    ```
 

@@ -60,7 +60,7 @@ from minilake.models.jobs import (
 )
 from minilake.notebook_source import UnsupportedNotebookError
 from minilake.serverless_image.dbruntime import find_notebook
-from minilake.services import identity, job_flow, job_triggers, workspace
+from minilake.services import identity, job_flow, job_triggers, lineage, workspace
 
 logger = logging.getLogger(__name__)
 
@@ -908,6 +908,21 @@ async def _execute_with_retries(
         show(shown("RUNNING"))
 
 
+def _lineage_origin(task: Task) -> Dict[str, Any]:
+    """What the lineage of this task says about where it comes from."""
+    run = _current_run.get() or {}
+    notebook = task.notebook_task and _find_notebook_id(task.notebook_task.notebook_path)
+    job = {"job_id": str(run.get("job_id")), "job_run_id": str(run.get("run_id"))}
+    return lineage.entity("JOB", run.get("job_id"), run.get("run_id"), job_info=job, notebook_id=notebook)
+
+
+def _find_notebook_id(path: str) -> Optional[str]:
+    try:
+        return str(workspace._object_id(workspace._normalize(path)))
+    except DatabricksError:
+        return None
+
+
 async def _execute_task(task: Task, context: _Context, task_run_id: int, own: Dict[str, Any]) -> RunTaskInfo:
     """Execute a single task for real. Returns its terminal RunTaskInfo.
 
@@ -923,6 +938,7 @@ async def _execute_task(task: Task, context: _Context, task_run_id: int, own: Di
         _store_output(task_run_id, None, message)
         return ended(RunResultState.FAILED, message)
 
+    lineage.origin.set(_lineage_origin(task))
     task = _on_its_cluster(task, context.job_clusters)
     task, run_argv = _with_run_parameters(task, context.job_defaults, context.params)
     argv = context.argv + run_argv

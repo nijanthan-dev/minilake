@@ -13,7 +13,7 @@ from fastapi import APIRouter, Body, Depends
 
 from minilake.errors import DatabricksError
 from minilake.models.workspace import DeleteWorkspaceRequest, ObjectType
-from minilake.services import identity, workspace
+from minilake.services import identity, lineage, workspace
 from minilake.services.accounts.store import Record, invalid, new_id, not_found, now_iso, require_version_etag
 from minilake.services.accounts.store import version_etag as etag_of
 from minilake.services.paging import Page
@@ -326,6 +326,7 @@ async def refresh(dashboard_id: str, warehouse_id: Optional[str] = None) -> Dict
     from minilake.services import sql_statements
 
     record = _dashboard(dashboard_id)
+    lineage.origin.set(lineage.entity("DASHBOARD_V3", dashboard_id, dashboard_id=dashboard_id))
     warehouse = warehouse_id or record.get("warehouse_id") or ""
     results: Dict[str, Any] = {}
     for dataset in _datasets(record["serialized_dashboard"]):

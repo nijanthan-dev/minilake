@@ -1081,16 +1081,17 @@ tokens of all users
 
 ### 17g. **Unity Catalog: Governance, Models and Delta Sharing** ✅
 
-**Modules:** `minilake/services/uc_governance.py`, `uc_tables.py`, `uc_models.py`, `sharing.py`
+**Modules:** `minilake/services/uc_governance.py`, `uc_tables.py`, `uc_models.py`, `sharing.py`, `data_quality.py`, `lineage.py`
 **Endpoints** (below `/api/2.1/unity-catalog` unless the path says more):
 
 | Area | Records |
 |---|---|
-| Tables | `constraints`, `table-summaries`, `tables/{name}/monitor` and its refreshes |
+| Tables | `constraints`, `table-summaries` |
 | Models | `models`, `models/{name}/versions`, `models/{name}/aliases` |
 | Governance | `connections`, `policies`, `bindings`, `workspace-bindings`, `artifact-allowlists`, `resource-quotas`, `secrets`, `metastores`, `systemschemas` |
 | Tags | `/api/2.0/entity-tag-assignments`, `/api/2.1/tag-policies` |
-| Quality and lineage | `/api/2.0/quality-monitors`, `/api/2.0/lineage-tracking` |
+| Data quality | `tables/{name}/monitor` and its refreshes, `/api/data-quality/v1/monitors`, `/api/2.0/quality-monitors` |
+| Lineage | `/api/2.0/lineage-tracking`, `/api/2.0/lineage-tracking/external-lineage`, `system.access.table_lineage`, `system.access.column_lineage` |
 | Access requests | `/api/3.0/rfa` |
 | Delta Sharing | `shares`, `recipients`, `providers`, `/api/2.0/data-sharing` |
 
@@ -1099,13 +1100,18 @@ tokens of all users
 - ✅ The rules of Databricks for names, duplicates, parents and deletes. A rename or a delete of a table
   takes its constraints, tags and grants with it
 - ✅ A model version has a real folder in the data directory, for the files of the model
-- ⚠️ These are records. A policy hides no row, a connection is never opened, and a primary key is not
+- ✅ A refresh of a monitor computes the profile and the drift of each column, by hand or on a schedule
+- ✅ SQL, serverless jobs and pipelines report the tables and the columns that they read and write
+- ⚠️ A classic Spark job reports no lineage, and `log_loss`, `roc_auc_score`, fairness and custom metrics stay empty
+- ⚠️ Databricks does not publish the answers of its lineage API. The fields for jobs, pipelines, dashboards and
+  files are a guess
+- ⚠️ The rest are records. A policy hides no row, a connection is never opened, and a primary key is not
   checked (Databricks does not check it either)
-- 🚫 A refresh of a monitor returns `501`, because MiniLake computes no metrics. There is no server for
-  Delta Sharing, so a recipient cannot read a share
+- 🚫 There is no server for Delta Sharing, so a recipient cannot read a share
 
 **Status:** ✅ Complete and tested: `tests/unity_catalog/test_uc_governance.py`, `test_uc_tables.py`,
-`test_uc_models.py`, `tests/test_sharing.py`
+`test_uc_models.py`, `test_data_quality.py`, `test_lineage.py`, `tests/test_sharing.py`, and
+`tests/serverless/test_lineage_live.py` with real Spark. [The guide](docs/lineage-and-quality.md) has examples.
 
 ---
 
@@ -1511,7 +1517,7 @@ Running job containers and open SQL statement cursors are not resumable across a
 
 - ✅ **Real per-catalog isolation**: each catalog is its own `ATTACH`ed DuckDB database file, native `catalog.schema.table` addressing, no cross-catalog transactions (DuckDB `ATTACH` databases don't share transactions), but this now matches Databricks' own catalog-isolation semantics rather than being a shared-namespace workaround
 - ⚠️ **Limited SQL semantics**: MiniLake translates Spark SQL to DuckDB. The README names the functions that differ
-- ⚠️ **Records only**: lineage that you add, monitors, tags and policies are stored. MiniLake computes no lineage and no quality metrics
+- ⚠️ **Records only**: lineage that you add by hand, tags and policies are stored
 - ✅ **EXTERNAL Delta tables support real writes**: all statements of section 2a run for real, through a generated Spark job
 - ✅ **Spark finds tables by name** through the Unity Catalog protocol, see section 7
 

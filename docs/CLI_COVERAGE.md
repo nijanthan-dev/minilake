@@ -14,7 +14,7 @@ Note on the answered count: `services/permissions.py` registers a single wildcar
 | Answered by minilake | 875 |
 | Returning `501 NOT_IMPLEMENTED` | 389 |
 | **Coverage** | **69.2%** |
-| Routes registered in `src/minilake/services/` | 894 |
+| Routes registered in `src/minilake/services/` | 916 |
 
 ## CLI command groups
 
@@ -236,7 +236,7 @@ What `databricks --help` exposes, under the CLI's own section headers. The statu
 
 | Command group | Subcommands | Probe | Result |
 |---|---:|---|---|
-| `data-quality` | 4 | `databricks data-quality list-monitor` | 🚫 501 |
+| `data-quality` | 4 | `databricks data-quality list-monitor` | ✅ works |
 
 ### Database Instances
 
@@ -318,7 +318,7 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 | `/api/2.0/agents` | 0 | 22 | - |
 | `/api/2.0/clean-rooms` | 0 | 21 | - |
 | `/api/2.0/marketplace-provider` | 0 | 20 | - |
-| `/api/2.1/unity-catalog` | 135 | 20 | `grants`, `sharing`, `uc_governance`, `uc_models`, `uc_storage`, `uc_tables`, `unity_catalog` |
+| `/api/2.1/unity-catalog` | 135 | 20 | `data_quality`, `grants`, `sharing`, `uc_governance`, `uc_models`, `uc_storage`, `uc_tables`, `unity_catalog` |
 | `/api/2.1/marketplace-consumer` | 0 | 17 | - |
 | `/api/2.0/serving-endpoints` | 0 | 16 | - |
 | `/api/2.0/apps` | 0 | 15 | - |
@@ -364,7 +364,7 @@ Ordered by number of missing endpoints. `-` means no minilake service owns the g
 | `/api/2.0/instance-profiles` | 4 | 0 | `workspace_admin` |
 | `/api/2.0/ip-access-lists` | 6 | 0 | `workspace_admin` |
 | `/api/2.0/libraries` | 4 | 0 | `libraries` |
-| `/api/2.0/lineage-tracking` | 9 | 0 | `uc_governance` |
+| `/api/2.0/lineage-tracking` | 9 | 0 | `lineage`, `uc_governance` |
 | `/api/2.0/notification-destinations` | 5 | 0 | `workspace_admin` |
 | `/api/2.0/permissions` | 72 | 0 | `permissions` |
 | `/api/2.0/pipelines` | 13 | 0 | `pipelines` |

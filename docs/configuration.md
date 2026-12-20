@@ -177,7 +177,7 @@ something durable:
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_PERSIST=1 \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.18.0
+  ghcr.io/nijanthan-dev/minilake:1.19.0
 ```
 
 ## Running fewer services
@@ -188,7 +188,7 @@ docker run -p 127.0.0.1:8000:8000 \
 ```bash
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_SERVICES=unity_catalog,sql_statements,sql_warehouses \
-  ghcr.io/nijanthan-dev/minilake:1.18.0
+  ghcr.io/nijanthan-dev/minilake:1.19.0
 ```
 
 The MCP server honours the same filter: the tools of a disabled service are not registered. The admin tools and
@@ -203,7 +203,7 @@ Docker socket:
 ```bash
 docker run -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  ghcr.io/nijanthan-dev/minilake:1.18.0
+  ghcr.io/nijanthan-dev/minilake:1.19.0
 ```
 
 Where no socket is available (restricted CI runners, mostly) `MINILAKE_JOB_EXECUTOR=subprocess`
@@ -226,7 +226,7 @@ nginx in front:
 docker run -p 127.0.0.1:8000:8000 -p 127.0.0.1:8443:8443 \
   -e MINILAKE_TLS=1 \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.18.0
+  ghcr.io/nijanthan-dev/minilake:1.19.0
 ```
 
 Two certificate modes:

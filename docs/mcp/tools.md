@@ -127,6 +127,17 @@ instance. [More about serverless](../serverless.md).
 
 [More about Kafka](../kafka.md).
 
+## Lineage and data quality
+
+| Tool | Purpose |
+|---|---|
+| `get_lineage(full_name, column)` | What a table or a column comes from, and what uses it |
+| `create_table_monitor(full_name, output_schema_name, timestamp_column, granularity, slicing_exprs)` | Compute the metrics of each column |
+| `refresh_table_monitor(full_name)` | Compute them again |
+| `get_table_monitor(full_name)` `delete_table_monitor(full_name)` | The monitor with its refreshes |
+
+[More about lineage and data quality](../lineage-and-quality.md).
+
 ## Admin
 
 | Tool | Purpose |

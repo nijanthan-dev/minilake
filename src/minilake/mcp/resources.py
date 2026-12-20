@@ -34,6 +34,8 @@ CAPABILITIES = """\
 - **Git folders**: a real clone, read only. Jobs can run from a `git_source`.
 - **Pipelines and dbt**: real runs in a serverless container. See `read_docs("pipelines-and-dbt")` and `read_docs("dbt")`.
 - **Kafka**: a real local broker, off until `start_kafka`. See `read_docs("kafka")`.
+- **Lineage**: `get_lineage`, and the system tables `system.access.table_lineage` and `column_lineage` in SQL.
+- **Data quality**: `create_table_monitor` computes the metrics of a table. See `read_docs("lineage-and-quality")`.
 - **Job triggers**: schedules, new files, table updates and continuous jobs start by themselves. See
   `read_docs("job-triggers")`.
 - **MLflow**: experiments, runs, files, traces and both model registries, for the real client.

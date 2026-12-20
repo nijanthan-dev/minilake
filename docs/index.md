@@ -28,6 +28,7 @@ know what you need, use the map below.
 | [Kafka streaming](kafka.md) | A local Kafka broker for jobs, notebooks, pipelines and SQL |
 | [Job triggers](job-triggers.md) | Schedules, new files, table updates, continuous jobs, retries and the queue |
 | [Git folders and pipelines](pipelines-and-dbt.md) | Clone a repository, run a declarative pipeline |
+| [Data lineage and data quality](lineage-and-quality.md) | Where the data of a table comes from, and monitors that compute its metrics |
 | [MLflow and AI Search](mlflow-and-search.md) | Experiments, runs, models, traces, and vector indexes |
 | [Serverless compute](serverless.md) | Local serverless environments 4, 5 and 6: instances, jobs, tables, differences |
 | [Spark & Delta Lake](spark-and-delta.md) | EXTERNAL Delta tables, the write-with-Spark/read-with-SQL loop, `spark.table()` by name, JupyterLab |
@@ -40,7 +41,7 @@ It has its own section:
 | Page | What's in it |
 |---|---|
 | [MCP overview](mcp/index.md) | What it is, enabling it, registering with an agent, security |
-| [Tool reference](mcp/tools.md) | All 84 tools, grouped, with the four composites called out |
+| [Tool reference](mcp/tools.md) | All 89 tools, grouped, with the four composites called out |
 | [Resources & prompts](mcp/resources-and-prompts.md) | The context an agent should load before acting |
 | [Examples](mcp/examples.md) | Complete walkthroughs, from a seeded table to a real Spark job |
 | [Troubleshooting](mcp/troubleshooting.md) | The mistakes agents actually make here, and the errors they produce |

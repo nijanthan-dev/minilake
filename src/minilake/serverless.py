@@ -248,7 +248,10 @@ async def run_task(
     handle: Optional[docker_executor.StopHandle],
 ) -> docker_executor.ExecutionResult:
     """Run `script <file> ...` or `wheel <package> <entry point> ...` in its own container."""
+    from minilake.services import lineage
+
     handle = handle or docker_executor.StopHandle()
+    env = {**lineage.for_engine(), **(env or {})}
     return await docker_executor._run_in_thread(handle, _run_task_sync, environment, command, timeout_seconds, env)
 
 

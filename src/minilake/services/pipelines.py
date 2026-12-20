@@ -21,7 +21,7 @@ from minilake.config import settings
 from minilake.errors import DatabricksError
 from minilake.models.unity_catalog import CreateSchemaRequest
 from minilake.serverless_image import dbruntime
-from minilake.services import identity, unity_catalog, workspace
+from minilake.services import identity, lineage, unity_catalog, workspace
 from minilake.services.records import (
     Page,
     Record,
@@ -356,6 +356,8 @@ def _take_graph(pipeline: Record, update: _Update) -> None:
 
 async def _run(pipeline: Record, update: _Update) -> None:
     record, run_folder = update.record, update.folder
+    ids = {"dlt_pipeline_id": record["pipeline_id"], "dlt_update_id": record["update_id"]}
+    lineage.origin.set(lineage.entity("PIPELINE", *ids.values(), dlt_pipeline_info=ids))
     state, error = "FAILED", None
     follow = asyncio.create_task(_follow(pipeline, update))
     try:

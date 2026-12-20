@@ -4,7 +4,8 @@ from uuid import uuid4
 
 import pytest
 from databricks.sdk import WorkspaceClient
-from databricks.sdk.errors import DatabricksError
+from databricks.sdk.errors import BadRequest, DatabricksError
+from databricks.sdk.service.catalog import VolumeType
 
 
 @pytest.mark.crud
@@ -172,3 +173,28 @@ def test_schema_update_comment(catalog, workspace_client: WorkspaceClient):
 def test_no_registered_models(catalog, workspace_client: WorkspaceClient):
     """The Terraform provider lists them before it deletes a schema with `force_destroy`."""
     assert list(workspace_client.registered_models.list(catalog_name=catalog.name, schema_name="default")) == []
+
+
+@pytest.mark.workflow
+def test_a_schema_that_sql_makes_is_a_schema_of_unity_catalog(workspace_client: WorkspaceClient):
+    """dbt makes its schemas with SQL."""
+    workspace_client.catalogs.create(name="sqlmade")
+    warehouse = workspace_client.warehouses.create(name="sqlmade", cluster_size="Small").id
+
+    def sql(statement: str):
+        answer = workspace_client.statement_execution.execute_statement(statement, warehouse, catalog="sqlmade")
+        assert answer.status.error is None, answer.status.error
+
+    sql("CREATE SCHEMA IF NOT EXISTS Raw COMMENT 'it''s raw'")
+    sql("CREATE SCHEMA IF NOT EXISTS raw")
+    sql("CREATE DATABASE sqlmade.other")
+    made = {s.name: s.comment for s in workspace_client.schemas.list("sqlmade") if s.name != "default"}
+    assert made == {"Raw": "it's raw", "other": None}
+
+    workspace_client.volumes.create("sqlmade", "raw", "files", VolumeType.MANAGED)
+    with pytest.raises(BadRequest):
+        sql("DROP SCHEMA raw")
+    sql("DROP SCHEMA raw CASCADE")
+    sql("DROP SCHEMA sqlmade.other")
+    sql("DROP SCHEMA IF EXISTS other")
+    assert [s.name for s in workspace_client.schemas.list("sqlmade")] == ["default"]

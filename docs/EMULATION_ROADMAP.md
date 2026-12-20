@@ -25,7 +25,8 @@ them back. `FEATURES.md` says so for each of them.
 
 | Area | What is missing | Notes |
 |---|---|---|
-| Refresh of a monitor | It returns 501 | Needs a job that computes the metrics of a table |
+| Lineage of classic Spark jobs | Only serverless jobs report it | The classic images have Spark 3.5, and need their own listener |
+| Custom metrics of a monitor | The refresh says that it skips them | They are Spark expressions with templates |
 | Commit and push in a Git folder | Databricks has no public API for it | The web UI would need it |
 | SQL function `vector_search()` | MiniLake SQL and Spark do not have it | The search itself is there |
 | Metrics of an AI Search endpoint | The lists are empty | |

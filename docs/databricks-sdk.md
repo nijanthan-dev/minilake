@@ -247,7 +247,7 @@ effect on your machine:
 
 | Area | Calls |
 |---|---|
-| Unity Catalog | `registered_models`, `model_versions`, `connections`, `credentials`, `storage_credentials`, `external_locations`, `metastores`, `table_constraints`, `quality_monitors`, `entity_tag_assignments`, `tag_policies`, `policies`, `workspace_bindings`, `resource_quotas` |
+| Unity Catalog | `registered_models`, `model_versions`, `connections`, `credentials`, `storage_credentials`, `external_locations`, `metastores`, `table_constraints`, `entity_tag_assignments`, `tag_policies`, `policies`, `workspace_bindings`, `resource_quotas` |
 | Delta Sharing | `shares`, `recipients`, `providers` |
 | Access | `users`, `groups`, `service_principals`, `tokens`, `token_management`, `permissions`, `grants` |
 | Workspace | `settings`, `workspace_conf`, `ip_access_lists`, `git_credentials`, `global_init_scripts`, `cluster_policies`, `policy_compliance_for_clusters`, `policy_compliance_for_jobs`, `instance_pools` |

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { deleteCatalog, deleteSchema, deleteTable, deleteVolume, getTable } from "../api/catalog";
+import { nodeName, nodePrograms } from "../api/lineage";
+import { getMonitor, listMonitorRefreshes } from "../api/monitors";
 import { saveQuery } from "../api/saved-queries";
 
 function stubFetch(...replies: [status: number, body: object][]) {
@@ -43,5 +45,29 @@ describe("saveQuery", () => {
     const calls = stubFetch([500, { message: "broken" }]);
     await expect(saveQuery("old", { query_text: "select 1" })).rejects.toThrow("broken");
     expect(calls()).toEqual(["PATCH sql/queries/old"]);
+  });
+});
+
+describe("monitors", () => {
+  it("say null for a table without a monitor, and report every other error", async () => {
+    const calls = stubFetch([404, { message: "none" }], [500, { message: "broken" }]);
+    expect(await getMonitor("c.s.t")).toBeNull();
+    await expect(getMonitor("c.s.t")).rejects.toThrow("broken");
+    expect(calls()[0]).toBe("GET unity-catalog/tables/c.s.t/monitor");
+  });
+
+  it("list the newest refresh first", async () => {
+    stubFetch([200, { refreshes: [{ refresh_id: 1 }, { refresh_id: 3 }, { refresh_id: 2 }] }]);
+    expect((await listMonitorRefreshes("c.s.t")).map((refresh) => refresh.refresh_id)).toEqual([3, 2, 1]);
+  });
+});
+
+describe("lineage nodes", () => {
+  it("show a table, a path or only a program", () => {
+    const tableInfo = { name: "t", catalog_name: "c", schema_name: "s", table_type: "TABLE" };
+    expect(nodeName({ tableInfo })).toBe("c.s.t");
+    expect(nodeName({ fileInfo: { path: "/data/in" } })).toBe("/data/in");
+    expect(nodeName({ jobInfos: [{ job_id: "7" }] })).toBeNull();
+    expect(nodePrograms({ jobInfos: [{ job_id: "7" }], pipelineInfos: [{ pipeline_id: "p" }] })).toEqual(["Job 7", "Pipeline p"]);
   });
 });

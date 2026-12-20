@@ -8,6 +8,29 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
+## [1.19.0] - 2026-12-20
+
+### Added
+
+- **Data lineage**: SQL statements, serverless jobs and pipelines report the tables and columns that they read and
+  write. The lineage API, the system tables `system.access.table_lineage` and `system.access.column_lineage`, and the
+  web UI show it. [The guide](docs/lineage-and-quality.md) has examples.
+- **Data quality**: a refresh of a table monitor computes the profile and the drift of each column, by hand or on a
+  schedule. The newer API `w.data_quality` shows the same monitors.
+- The page of a table in the web UI has the tabs *Lineage* and *Quality*.
+- MCP tools: `get_lineage`, `create_table_monitor`, `refresh_table_monitor`, `get_table_monitor` and
+  `delete_table_monitor`.
+
+### Changed
+
+- A container of a serverless job stops its engine in order, which can take some seconds more.
+- `DROP SCHEMA` in SQL also checks the volumes and the external tables of the schema, and needs `CASCADE` if it has any.
+
+### Fixed
+
+- A schema that SQL makes, for example with dbt, now shows in the Unity Catalog API and in the web UI. `DROP SCHEMA` in
+  SQL removes it there too, and `CREATE SCHEMA` takes a `COMMENT`.
+
 ## [1.18.0] - 2026-12-20
 
 ### Added

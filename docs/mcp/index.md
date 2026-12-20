@@ -12,7 +12,7 @@ the rules an agent needs before acting, and **5 prompts** that front-load them.
 Every call that minilake serves is reachable. The usual work has tools of its own, and three tools
 find, describe and make each of the other calls: see [any API call](tools.md#any-api-call).
 
-- [Tool reference](tools.md): all 84, grouped
+- [Tool reference](tools.md): all 89, grouped
 - [Resources & prompts](resources-and-prompts.md): the context layer
 - [Examples](examples.md): complete walkthroughs
 - [Troubleshooting](troubleshooting.md): what goes wrong and why
@@ -28,7 +28,7 @@ MINILAKE_MCP=1 minilake --port 8000
 With Docker the extra is already in the image:
 
 ```bash
-docker run -p 127.0.0.1:8000:8000 -e MINILAKE_MCP=1 ghcr.io/nijanthan-dev/minilake:1.18.0
+docker run -p 127.0.0.1:8000:8000 -e MINILAKE_MCP=1 ghcr.io/nijanthan-dev/minilake:1.19.0
 ```
 
 Confirm it is listening:

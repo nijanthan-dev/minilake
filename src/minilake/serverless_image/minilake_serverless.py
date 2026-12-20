@@ -11,6 +11,7 @@ MiniLake sets these variables:
     MINILAKE_DATA_DIR      the folder that MiniLake and its containers share
     MINILAKE_DEPENDENCIES  JSON: the lines of a requirements file
     MINILAKE_ENGINE_PORT   the port of the engine, if 15002 can be in use
+    MINILAKE_LINEAGE_ORIGIN  JSON: the job or the pipeline that the lineage of this engine names
 """
 
 import hashlib
@@ -30,6 +31,7 @@ PORT = int(os.environ.get("MINILAKE_ENGINE_PORT") or 15002)
 READY = "MiniLake serverless engine is ready"
 ENGINE_LOG = Path("/tmp/engine.log")
 START_TIMEOUT_SECONDS = 180
+STOP_TIMEOUT_SECONDS = 10
 
 SPARK_CONF = {
     "spark.master": "local[*]",
@@ -41,6 +43,7 @@ SPARK_CONF = {
     # An error is the message of Spark, without 80 lines of Java after it.
     "spark.sql.connect.serverStacktrace.enabled": "false",
     "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension,io.minilake.MiniLakeExtensions",
+    "spark.extraListeners": "io.minilake.LineageListener",
     "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
     # As on Databricks: Delta is the default format, and the time zone is UTC.
     "spark.sql.sources.default": "delta",
@@ -155,7 +158,7 @@ def engine_environment():
 
 
 def start_engine():
-    """Start the engine in the background, and wait until it takes connections."""
+    """Start the engine in the background, and wait until it takes connections. Returns its process."""
     with ENGINE_LOG.open("wb") as log:
         process = subprocess.Popen(
             engine_command("127.0.0.1"), env=engine_environment(), stdout=log, stderr=subprocess.STDOUT
@@ -164,10 +167,19 @@ def start_engine():
     while time.monotonic() < deadline and process.poll() is None:
         if READY in ENGINE_LOG.read_text(errors="replace"):
             with socket.create_connection(("127.0.0.1", PORT), timeout=5):
-                return
+                return process
         time.sleep(0.1)
     sys.stderr.write(ENGINE_LOG.read_text(errors="replace")[-8000:])
     sys.exit("The Spark engine did not start.")
+
+
+def stop_engine(process):
+    """Let the engine end by itself, because it still sends the lineage of the last queries."""
+    process.terminate()
+    try:
+        process.wait(STOP_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
 
 
 # The code of a task
@@ -198,10 +210,11 @@ def main():
     install_dependencies(json.loads(os.environ.get("MINILAKE_DEPENDENCIES") or "[]"))
     if mode == "engine":
         sys.exit(subprocess.run(engine_command("0.0.0.0"), env=engine_environment()).returncode)
-    start_engine()
+    engine_process = start_engine()
     os.environ["SPARK_REMOTE"] = f"sc://localhost:{PORT}"
     command = [sys.executable, *(["-c", _WHEEL_LAUNCHER] if mode == "wheel" else []), *arguments]
     code = subprocess.run(command).returncode
+    stop_engine(engine_process)
     sys.exit(code if code >= 0 else 128 - code)
 
 
