@@ -193,6 +193,23 @@ def _rewrite_type(node: exp.DataType) -> Optional[exp.Expression]:
     return None
 
 
+def duckdb_type(kind: exp.DataType) -> str:
+    """The DuckDB name of a Databricks type."""
+    kind = kind.copy()
+    for part in kind.find_all(exp.DataType):
+        _rewrite_type(part)
+    return kind.sql(dialect="duckdb")
+
+
+def duckdb_date_format(java: str) -> str:
+    """`yyyy-MM-dd` as `%Y-%m-%d`."""
+    call = sqlglot.parse_one(
+        f"to_timestamp(x, {exp.Literal.string(java).sql(dialect='databricks')})", read="databricks"
+    )
+    _rewrite_format(call)
+    return sqlglot.parse_one(call.sql(dialect="duckdb"), read="duckdb").find(exp.Literal).name
+
+
 def _rewrite_cast(node: exp.Cast) -> Optional[exp.Expression]:
     if node.to.this in (exp.DataType.Type.TIMESTAMP, *_TIMESTAMPS) and _literal_number(node.this) is not None:
         return _call("timestamp_seconds", node.this)

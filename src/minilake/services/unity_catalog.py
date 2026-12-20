@@ -65,6 +65,7 @@ _state: Dict[str, Any] = {
     "volumes": {},
     "functions": {},
     "external_tables": {},
+    "copied_files": {},  # full name of a table -> the files that COPY INTO loaded
 }
 
 
@@ -369,9 +370,17 @@ def _is_in_duckdb(record: dict) -> bool:
     return record["table_type"] != "EXTERNAL" and not record.get("sql_error")
 
 
+def forget_copied_files(dropped: str) -> None:
+    """COPY INTO loads all files again into a new table. `dropped` is the name of a table or of a schema."""
+    for name in list(_state["copied_files"]):
+        if f"{name}.".startswith(f"{dropped.lower()}."):
+            del _state["copied_files"][name]
+
+
 def _forget_table(full_name: str) -> None:
     _state["tables"].pop(full_name, None)
     _state["external_tables"].pop(full_name, None)
+    forget_copied_files(full_name)
     _forget(full_name, "TABLE")
 
 
@@ -1592,4 +1601,5 @@ async def reset() -> None:
         "volumes": {},
         "functions": {},
         "external_tables": {},
+        "copied_files": {},
     }

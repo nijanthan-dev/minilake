@@ -18,7 +18,7 @@ from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ValidationError
 
-from minilake import delta_log, delta_sql, delta_writer, external_tables, table_changes
+from minilake import copy_into, delta_log, delta_sql, delta_writer, external_tables, sql_files, table_changes
 from minilake.app import get_duckdb_pool
 from minilake.config import is_in_data_dir, settings
 from minilake.errors import DatabricksError, invalid_fields_error
@@ -78,6 +78,10 @@ _UPDATE_DELETE_RE = re.compile(
 _WRITE_RE = re.compile(
     rf"{_LEADING_COMMENTS}(?:INSERT\s+(?:INTO|OVERWRITE)(?:\s+TABLE)?|UPDATE|DELETE\s+FROM|MERGE\s+INTO|TRUNCATE(?:\s+TABLE)?"
     rf"|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE(?:\s+IF\s+NOT\s+EXISTS)?|COPY\s+INTO)\s+{_TABLE_NAME}(?=[\s;(]|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
+_DROP_RE = re.compile(
+    rf"{_LEADING_COMMENTS}DROP\s+(?P<kind>TABLE|SCHEMA|DATABASE)\s+(?:IF\s+EXISTS\s+)?{_TABLE_NAME}(?=[\s;]|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
 _DROP_TABLE_RE = re.compile(
@@ -1581,10 +1585,12 @@ async def _execute_sql_real_typed(
     Uses UC connection (shared) instead of warehouse-specific connection,
     so that Unity Catalog tables are accessible to all warehouses.
     """
+    if copy_into.is_copy_into(text := _sql_without_comments(sql)):
+        return await _copy_into(warehouse_id, copy_into.parse(text, _sql_token_spans(text)), catalog, schema_name)
     tables: Dict[str, Any] = {}
     if _READ_KAFKA_RE.search(sql):
         sql, tables = await _read_kafka(sql)
-    if delta_sql.is_about_versions(text := _sql_without_comments(sql)):
+    if delta_sql.is_about_versions(text):
         async with _uc_session(catalog, schema_name) as conn:
             find, moment = _delta_finder(conn), _time_reader(conn)
             restored = delta_sql.restore(text, find, moment)
@@ -1598,25 +1604,135 @@ async def _execute_sql_real_typed(
         if restored is not None:
             columns, rows = await _restore_delta(*restored)
             return columns, ["BIGINT"] * len(columns), rows, None, False
+    if sql_files.MAYBE_READ_FILES.search(text):
+        if _CREATE_VIEW_RE.match(text):
+            raise DatabricksError("NOT_IMPLEMENTED", "MiniLake keeps no view on read_files. Create a table from it")
+        async with _uc_session(catalog, schema_name) as conn:
+            sql = sql_files.replace_calls(sql, _sql_token_spans(sql), lambda call: _files_table(conn, call, tables))
     async with _temporary_tables(tables):
         return await _execute_prepared_sql(warehouse_id, sql, catalog, schema_name, include_arrow, row_limit)
 
 
+def _files_table(conn, call: sql_files.Call, tables: Dict[str, Any]) -> str:
+    options = {name.lower(): value for name, value in call.options.items()}
+    files = sql_files.find_files(call.path, options.get("filenamepattern", options.get("pathglobfilter")))
+    name = f"__files_{uuid.uuid4().hex[:8]}"
+    tables[name] = _read(sql_files.query, conn, files, None, options, metadata=call.wants_metadata, is_copy=False)
+    return name
+
+
+def _read(function: Callable[..., Any], *arguments: Any, **options: Any) -> Any:
+    """Run something that looks into files of the user, with a clear error if DuckDB cannot read them."""
+    try:
+        return function(*arguments, **options)
+    except DatabricksError:
+        raise
+    except Exception as e:
+        raise DatabricksError("INVALID_REQUEST", f"MiniLake cannot read the files: {e}") from e
+
+
+async def _copy_into(
+    warehouse_id: str, copy: copy_into.Statement, catalog: Optional[str], schema_name: Optional[str]
+) -> tuple[List[str], List[Optional[str]], List[List[Any]], Optional[Any], bool]:
+    from minilake.services import unity_catalog
+
+    files = sql_files.find_files(copy.path, copy.pattern, copy.names)
+    async with _uc_session(catalog, schema_name) as conn:
+        namespace = _current_namespace(conn)
+        parts = _name_parts(copy.target)
+        key = ".".join([*namespace[: 3 - len(parts)], *parts]).lower()
+        target = _describe(conn, f"SELECT * FROM {copy.target}")
+        loaded = set(unity_catalog._state["copied_files"].get(key, []))
+        if not copy.force and not copy.validate:
+            files = {path: shown for path, shown in files.items() if shown not in loaded}
+        if not files:
+            return copy_into.RESULT_COLUMNS, ["BIGINT"] * 3, [[0, 0, 0]], None, False
+        options = dict(copy.format_options)
+        wants_metadata = copy.select is not None and "_metadata" in "".join(copy.select).lower()
+        rows = _read(sql_files.query, conn, files, copy.file_format, options, metadata=wants_metadata, is_copy=True)
+    name = f"__files_{uuid.uuid4().hex[:8]}"
+    async with _temporary_tables({name: rows}):
+        source = f"(SELECT * FROM {name})"
+        if copy.select:
+            # The path stands in the FROM of the user. The name of the view takes its place.
+            text = "".join([copy.select[0], name, copy.select[1]])
+            source = f"({sql_files.hide_metadata(text, _sql_token_spans(text), name) if wants_metadata else text})"
+        async with _uc_session(catalog, schema_name) as conn:
+            found = _describe(conn, f"SELECT * FROM {source}")
+            pairs, new = copy_into.match_columns(copy, list(target), list(found))
+            if new and not copy.validate:
+                _add_columns(conn, copy, namespace, {column: found[column] for column in new})
+        if copy.validate:
+            limit = "" if copy.preview_rows is None else f" LIMIT {copy.preview_rows}"
+            return await _execute_prepared_sql(
+                warehouse_id, f"SELECT * FROM {source}{limit}", catalog, schema_name, False, None
+            )
+
+        async def run(statement: str) -> List[List[Any]]:
+            return (await _execute_prepared_sql(warehouse_id, statement, catalog, schema_name, False, None))[2]
+
+        columns = ", ".join(_dialect_name(column) for column, _ in pairs)
+        values = ", ".join(_dialect_name(column) for _, column in pairs)
+        count = int((await run(f"SELECT count(*) FROM {source}"))[0][0])
+        await run(f"INSERT INTO {copy.target} ({columns}) SELECT {values} FROM {source}")
+    unity_catalog._state["copied_files"][key] = sorted(loaded | set(files.values()))
+    return copy_into.RESULT_COLUMNS, ["BIGINT"] * 3, [[count, count, 0]], None, False
+
+
+def _dialect_name(name: str) -> str:
+    if settings.sql_dialect == "databricks":
+        return "`" + name.replace("`", "``") + "`"
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _describe(conn, query: str) -> Dict[str, str]:
+    """The columns of a query in the dialect of the user, with their DuckDB types."""
+    try:
+        if settings.sql_dialect == "databricks":
+            query = (_translate_databricks_sql(conn, query) or [query])[-1]
+        query = _rewrite_sql_for_duckdb(_debacktick_identifiers(query), conn)
+        return {name: str(kind) for name, kind, *_ in conn.execute(f"SELECT * FROM ({query}) LIMIT 0").description}
+    except DatabricksError:
+        raise
+    except Exception as e:
+        raise DatabricksError("INVALID_REQUEST", f"COPY INTO failed: {e}") from e
+
+
+def _add_columns(conn, copy: copy_into.Statement, namespace: tuple[str, str], columns: Dict[str, str]) -> None:
+    if _find_external_table(_name_parts(copy.target), namespace):
+        raise DatabricksError(
+            "NOT_IMPLEMENTED",
+            f"mergeSchema adds no columns to the files of '{copy.target}' here. Add them with Spark: {', '.join(columns)}",
+        )
+    table = ".".join(external_tables._quoted(part) for part in _name_parts(copy.target))
+    for name, kind in columns.items():
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {external_tables._quoted(name)} {kind}")
+
+
 @contextlib.asynccontextmanager
 async def _temporary_tables(tables: Dict[str, Any]) -> AsyncIterator[None]:
-    """Give one statement rows that are not in DuckDB. Every step of the statement sees them."""
+    """Give one statement rows that are not in DuckDB: Arrow data, or the text of a query.
+
+    Every step of the statement sees them.
+    """
     if not tables:
         yield
         return
     async with _uc_session(None, None) as conn:
         for name, table in tables.items():
-            conn.register(name, table)
+            if isinstance(table, str):
+                conn.execute(f"CREATE TEMP VIEW {name} AS {table}")
+            else:
+                conn.register(name, table)
     try:
         yield
     finally:
         async with _uc_session(None, None) as conn:
-            for name in tables:
-                conn.unregister(name)
+            for name, table in tables.items():
+                if isinstance(table, str):
+                    conn.execute(f"DROP VIEW IF EXISTS temp.{name}")
+                else:
+                    conn.unregister(name)
 
 
 async def _execute_prepared_sql(
@@ -1710,6 +1826,11 @@ async def _execute_prepared_sql(
             logger.debug(f"SQL execution returned {len(rows)} rows")
             if _CREATE_VIEW_RE.match(original_sql):
                 _register_view(original_sql, *_current_namespace(conn))
+            if gone := _DROP_RE.match(original_sql):
+                names = _name_parts(gone["table"])
+                length = 3 if gone["kind"].upper() == "TABLE" else 2
+                full = [*_current_namespace(conn)[: length - len(names)], *names] if len(names) < length else names
+                unity_catalog.forget_copied_files(".".join(full))
             if written := _WRITE_RE.match(original_sql):
                 names = _name_parts(written["table"])
                 table_changes.note(".".join([*_current_namespace(conn)[: 3 - len(names)], *names]))
