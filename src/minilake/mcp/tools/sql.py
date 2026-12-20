@@ -1,5 +1,6 @@
 """MCP tools for SQL execution (POST /api/2.0/sql/statements)."""
 
+import asyncio
 from typing import Any, Optional
 
 from mcp.server.fastmcp.exceptions import ToolError
@@ -68,9 +69,9 @@ def register(mcp: Any, client: MinilakeClient) -> None:
         resolved_warehouse = warehouse_id or await ensure_warehouse(client)
 
         try:
-            body = await client.post(
-                f"{_SQL_PREFIX}/statements",
-                json={
+            body = await execute(
+                client,
+                {
                     "statement": statement,
                     "warehouse_id": resolved_warehouse,
                     "catalog": catalog,
@@ -90,12 +91,26 @@ def register(mcp: Any, client: MinilakeClient) -> None:
 
     @mcp.tool()
     async def cancel_statement(statement_id: str) -> dict[str, Any]:
-        """Cancel a statement.
+        """Cancel a statement that has not ended, such as a MERGE or an OPTIMIZE that runs in Spark.
 
-        Note: minilake executes statements synchronously, so by the time you can call this
-        the statement has already finished: this only marks the record as cancelled.
+        A statement that has ended keeps its result. `GET /api/2.0/sql/history/queries` (with call_api) gives the id.
         """
         return await client.post(f"{_SQL_PREFIX}/statements/{statement_id}/cancel")
+
+
+_POLL_SECONDS = 0.5
+
+
+async def execute(client: MinilakeClient, body: dict[str, Any]) -> dict[str, Any]:
+    """Run a statement to its end. The API answers RUNNING for one that takes long, such as a job in Spark."""
+    answer = await client.post(f"{_SQL_PREFIX}/statements", json=body)
+    while (status := answer["status"])["state"] in ("PENDING", "RUNNING"):
+        await asyncio.sleep(_POLL_SECONDS)
+        answer = await client.get(f"{_SQL_PREFIX}/statements/{answer['statement_id']}")
+    if status["state"] != "SUCCEEDED":
+        error = status.get("error") or {}
+        raise ToolError(f"{error.get('error_code', status['state'])}: {error.get('message', 'The statement ended')}")
+    return answer
 
 
 # Name of the warehouse auto-provisioned for agent use. Reused across calls so an agent

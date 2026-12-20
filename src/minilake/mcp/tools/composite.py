@@ -12,11 +12,10 @@ from mcp.server.fastmcp.exceptions import ToolError
 from minilake.config import settings
 from minilake.errors import DatabricksError
 from minilake.mcp.client import MinilakeClient, url_name
-from minilake.mcp.tools.sql import ensure_warehouse
+from minilake.mcp.tools.sql import ensure_warehouse, execute
 from minilake.uc_types import validate_identifier
 
 _UC = "/api/2.1/unity-catalog"
-_SQL = "/api/2.0/sql"
 
 
 def register(mcp: Any, client: MinilakeClient) -> None:
@@ -167,7 +166,7 @@ def register(mcp: Any, client: MinilakeClient) -> None:
 
 async def _run_sql(client: MinilakeClient, warehouse_id: str, statement: str) -> dict[str, Any]:
     """Execute a statement through minilake's SQL endpoint."""
-    return await client.post(f"{_SQL}/statements", json={"statement": statement, "warehouse_id": warehouse_id})
+    return await execute(client, {"statement": statement, "warehouse_id": warehouse_id})
 
 
 async def _validate_seed_replacement(

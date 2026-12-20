@@ -4,6 +4,7 @@ import asyncio
 import base64
 import contextlib
 import csv
+import functools
 import io
 import json
 import logging
@@ -1252,6 +1253,8 @@ async def _run_delta_statement(statement: str, kind: str) -> tuple[List[str], Li
         "spark = (\n"
         f'    SparkSession.builder.appName("minilake-delta-{kind.lower()}")\n'
         f"{_delta_config_lines()}"
+        # VACUUM lists the files in this number of tasks. The default is 10000, which takes 20 seconds on one machine.
+        "    .config('spark.sql.sources.parallelPartitionDiscovery.parallelism', '8')\n"
         "    .getOrCreate()\n"
         ")\n"
         f"result = spark.sql({statement!r})\n"
@@ -2092,7 +2095,11 @@ def _within_bytes(rows: List[List[Any]], arrow_table: Optional[Any], limit: int)
     return rows, None, False
 
 
-# Statements that a client started with `wait_timeout: "0s"`. A task needs a reference until it ends.
+# How long a call waits for the end of a statement when the client does not say it: the longest time that Databricks
+# allows, so a program that never asks again gets its result in most cases. The SDK ends a connection after 60 seconds.
+_DEFAULT_WAIT_SECONDS = 50.0
+
+# The statements that have not ended. A task needs a reference until it ends.
 _running: Dict[str, "asyncio.Task[Any]"] = {}
 
 
@@ -2118,26 +2125,32 @@ async def execute_statement(req: ExecuteStatementRequest, request: Request) -> R
         raise DatabricksError(
             "INVALID_REQUEST", f"Format '{fmt}' requires disposition=EXTERNAL_LINKS (INLINE only supports JSON_ARRAY)"
         )
-    wait = re.fullmatch(r"(\d+)s", req.wait_timeout or "10s")
-    if wait is None or not (wait[1] == "0" or 5 <= int(wait[1]) <= 50):
+    wait = re.fullmatch(r"(\d+)s", req.wait_timeout) if req.wait_timeout else None
+    if req.wait_timeout and (wait is None or not (wait[1] == "0" or 5 <= int(wait[1]) <= 50)):
         raise DatabricksError("INVALID_PARAMETER_VALUE", "wait_timeout is 0s, or a value from 5s to 50s")
+    seconds = float(wait[1]) if wait else _DEFAULT_WAIT_SECONDS
 
+    # The record exists before the work, so a client can ask for the state of the statement, or cancel it.
     statement_id = str(uuid.uuid4())
-    if int(wait[1]) > 0:
-        return _reply(await _run_statement(statement_id, req, request, disposition, fmt))
+    state = StatementState.RUNNING if seconds else StatementState.PENDING
+    _record_failure(statement_id, req, disposition, fmt, int(time.time() * 1000), None, None, state)
+    task = asyncio.create_task(_run_statement(statement_id, req, request, disposition, fmt))
+    _running[statement_id] = task
+    task.add_done_callback(functools.partial(_ended, statement_id))
+    if seconds:
+        await asyncio.wait({task}, timeout=seconds)
+        if task.done() and not task.cancelled():
+            return _reply(task.result())
+        if req.on_wait_timeout == "CANCEL":
+            await cancel_statement(statement_id)
+    state = StatementState(_state["statements"][statement_id]["status"])
+    return _reply(ExecuteStatementResponse(statement_id=statement_id, status=StatementStatus(state=state)))
 
-    # The client asks for the answer before the work. It reads the state of the statement later.
-    _record_failure(statement_id, req, disposition, fmt, int(time.time() * 1000), None, None, StatementState.PENDING)
-    _running[statement_id] = asyncio.create_task(_run_in_background(statement_id, req, request, disposition, fmt))
-    _running[statement_id].add_done_callback(lambda _task: _running.pop(statement_id, None))
-    return _reply(
-        ExecuteStatementResponse(statement_id=statement_id, status=StatementStatus(state=StatementState.PENDING))
-    )
 
-
-async def _run_in_background(statement_id: str, *args: Any) -> None:
-    with contextlib.suppress(DatabricksError):  # it is in the record of the statement
-        await _run_statement(statement_id, *args)
+def _ended(statement_id: str, task: "asyncio.Task[Any]") -> None:
+    _running.pop(statement_id, None)
+    if not task.cancelled():
+        task.exception()  # It is in the record of the statement. Without this call, Python logs it as lost.
 
 
 async def _run_statement(

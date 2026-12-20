@@ -61,7 +61,7 @@ developer, not a server for many users.
 - ✅ **Result Formatting**: `JSON_ARRAY`, `ARROW_STREAM`, and `CSV` formats; `INLINE` and `EXTERNAL_LINKS` disposition
 - ✅ **Values are text**, as in Databricks: `42` is `"42"`, and a `STRUCT`, `MAP` or `ARRAY` is JSON text. The header `X-MiniLake-Values: typed` gives JSON numbers
 - ✅ **Catalog/Schema Support**: Can target specific UC catalogs/schemas
-- ✅ **`wait_timeout`**: the call waits for the result. With `0s` it returns `PENDING`, and the statement runs in the background
+- ✅ **`wait_timeout`** and **`on_wait_timeout`**: the call waits for the result, for 50 seconds if the client gives no time. Then it returns `RUNNING`, and the statement goes on, or stops with `CANCEL`. With `0s` it returns `PENDING` at once
 - ✅ **`parameters`**: named markers such as `:id`, with a type
 - ✅ **Error Handling**: Proper Databricks error responses
 

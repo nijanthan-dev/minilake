@@ -8,7 +8,9 @@ import json
 import httpx
 import pyarrow as pa
 import pytest
+from fastapi import Request
 
+from minilake.errors import DatabricksError
 from minilake.models.sql import ExecuteStatementRequest
 from minilake.services import sql_statements, sql_warehouses
 
@@ -186,3 +188,52 @@ def test_a_cancel_stops_a_statement_that_has_not_ended(monkeypatch):
         assert (record["status"], ended, statement_id in sql_statements._running) == ("CANCELED", [True], False)
     finally:
         sql_statements._state["statements"].pop(statement_id, None)
+
+
+@pytest.mark.workflow
+@pytest.mark.parametrize("on_timeout, state", [(None, "RUNNING"), ("CONTINUE", "RUNNING"), ("CANCEL", "CANCELED")])
+def test_a_long_statement_answers_before_its_end(monkeypatch, on_timeout, state):
+    """As on Databricks: the client asks again for a statement that takes longer than `wait_timeout`."""
+    monkeypatch.setitem(sql_warehouses._state["warehouses"], "w", {})
+    monkeypatch.setattr(sql_statements, "_DEFAULT_WAIT_SECONDS", 0.01)
+
+    async def run() -> tuple:
+        go = asyncio.Event()
+
+        async def hold(*_args, **_options):
+            await go.wait()
+            return ["one"], ["INTEGER"], [[1]], None, False
+
+        monkeypatch.setattr(sql_statements, "_execute_sql_real_typed", hold)
+        body = ExecuteStatementRequest(warehouse_id="w", statement="SELECT 1", on_wait_timeout=on_timeout)
+        request = Request({"type": "http", "headers": []})
+        started = json.loads((await sql_statements.execute_statement(body, request)).body)
+        go.set()
+        await asyncio.sleep(0.01)
+        return started, sql_statements._state["statements"].pop(started["statement_id"])
+
+    started, record = asyncio.run(run())
+    assert (started["status"]["state"], started.get("result")) == (state, None)
+    ended = ("CANCELED", 0) if on_timeout == "CANCEL" else ("SUCCEEDED", 1)
+    assert (record["status"], record["row_count"]) == ended
+
+
+@pytest.mark.error
+def test_a_long_statement_that_fails_keeps_its_error(monkeypatch):
+    monkeypatch.setitem(sql_warehouses._state["warehouses"], "w", {})
+    monkeypatch.setattr(sql_statements, "_DEFAULT_WAIT_SECONDS", 0.01)
+
+    async def fail(*_args, **_options):
+        await asyncio.sleep(0.03)
+        raise DatabricksError("INVALID_REQUEST", "Delta MERGE failed")
+
+    async def run() -> dict:
+        monkeypatch.setattr(sql_statements, "_execute_sql_real_typed", fail)
+        request = ExecuteStatementRequest(warehouse_id="w", statement="SELECT 1")
+        started = json.loads((await sql_statements.execute_statement(request, None)).body)
+        assert started["status"]["state"] == "RUNNING"
+        await asyncio.sleep(0.06)
+        return sql_statements._state["statements"].pop(started["statement_id"])
+
+    record = asyncio.run(run())
+    assert (record["status"], record["error_message"]) == ("FAILED", "Delta MERGE failed")

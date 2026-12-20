@@ -1,8 +1,11 @@
-import { apiFetch } from "./client";
+import { apiFetch, MinilakeApiError } from "./client";
 import type { StatementResponse } from "./types";
 
 /** Databricks sends every value as text. The grid and the charts need numbers. */
 const TYPED = { "X-MiniLake-Values": "typed" };
+
+/** The time between two questions about a statement that has not ended. */
+const POLL_MS = 500;
 
 export interface ExecuteOptions {
   warehouseId: string;
@@ -20,8 +23,11 @@ export interface ExecuteOptions {
  * INLINE + JSON_ARRAY is the only combination minilake serves inline, and it
  * returns all rows up to `rowLimit` in `data_array`: there is no follow-up chunk
  * fetch to do for display.
+ *
+ * The server answers RUNNING for a statement that takes long, such as a MERGE in
+ * Spark. This asks again until it ends.
  */
-export function executeStatement({
+export async function executeStatement({
   warehouseId,
   statement,
   catalog,
@@ -29,7 +35,7 @@ export function executeStatement({
   rowLimit,
   signal,
 }: ExecuteOptions): Promise<StatementResponse> {
-  return apiFetch<StatementResponse>("/api/2.0/sql/statements", {
+  let response = await apiFetch<StatementResponse>("/api/2.0/sql/statements", {
     method: "POST",
     headers: TYPED,
     signal,
@@ -43,8 +49,17 @@ export function executeStatement({
       format: "JSON_ARRAY",
     },
   });
+  while (response.status.state === "PENDING" || response.status.state === "RUNNING") {
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    response = await getStatement(response.statement_id, signal);
+  }
+  if (response.status.state !== "SUCCEEDED") {
+    const { state, error } = response.status;
+    throw new MinilakeApiError(400, error?.error_code ?? state, error?.message ?? `The statement is ${state}`);
+  }
+  return response;
 }
 
-export function getStatement(statementId: string): Promise<StatementResponse> {
-  return apiFetch<StatementResponse>(`/api/2.0/sql/statements/${statementId}`, { headers: TYPED });
+function getStatement(statementId: string, signal?: AbortSignal): Promise<StatementResponse> {
+  return apiFetch<StatementResponse>(`/api/2.0/sql/statements/${statementId}`, { headers: TYPED, signal });
 }

@@ -99,8 +99,11 @@ print(result.result.data_array)
 Statements run on real DuckDB. `cluster_size` is decorative, and start/stop are state flags:
 statements run regardless.
 
-- The call waits for the result. With `wait_timeout="0s"` it returns `PENDING` at once, and the
-  statement runs in the background. Ask for it with `get_statement`, or stop it with `cancel_execution`.
+- The call waits for the result, for 50 seconds at most. A statement that takes longer, such as a large
+  `MERGE` in Spark, returns `RUNNING` and goes on. Ask for it with `get_statement`, or stop it with
+  `cancel_execution`.
+- `wait_timeout="10s"` sets another time, from 5 to 50 seconds. With `0s` the call returns `PENDING` at once.
+  With `on_wait_timeout=ExecuteStatementRequestOnWaitTimeout.CANCEL` MiniLake stops a statement that is too slow.
 - `row_limit` and `byte_limit` cut the result, and then `manifest.truncated` is true.
 - `parameters` fills named markers: `SELECT * FROM t WHERE id = :id`.
 - Values arrive as text, as from Databricks: `[["1", "Ana"]]`. A program without the SDK can send the

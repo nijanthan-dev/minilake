@@ -1,6 +1,9 @@
 """SQL tools execute real DuckDB queries through the MCP layer."""
 
 import pytest
+from mcp.server.fastmcp.exceptions import ToolError
+
+from minilake.mcp.tools import sql
 
 pytestmark = pytest.mark.anyio
 
@@ -86,3 +89,28 @@ async def test_get_statement_returns_a_previous_result(mcp):
     executed = await mcp.call("run_sql", {"statement": "SELECT 42 AS answer"})
     fetched = await mcp.call("get_statement", {"statement_id": executed["statement_id"]})
     assert fetched["status"]["state"] == "SUCCEEDED"
+
+
+class _Slow:
+    """A client for which a statement ends after the second question."""
+
+    def __init__(self, end):
+        self.answers = [{"state": "RUNNING"}, {"state": "PENDING"}, end]
+
+    async def post(self, _path, json=None):
+        return {"statement_id": "s1", "status": self.answers.pop(0)}
+
+    async def get(self, path):
+        assert path.endswith("/s1")
+        return {"statement_id": "s1", "status": self.answers.pop(0)}
+
+
+@pytest.mark.workflow
+async def test_a_long_statement_is_followed_to_its_end(monkeypatch):
+    monkeypatch.setattr(sql, "_POLL_SECONDS", 0)
+    assert (await sql.execute(_Slow({"state": "SUCCEEDED"}), {}))["status"]["state"] == "SUCCEEDED"
+    failed = {"state": "FAILED", "error": {"error_code": "INVALID_REQUEST", "message": "Delta MERGE failed"}}
+    with pytest.raises(ToolError, match="INVALID_REQUEST: Delta MERGE failed"):
+        await sql.execute(_Slow(failed), {})
+    with pytest.raises(ToolError, match="CANCELED"):
+        await sql.execute(_Slow({"state": "CANCELED"}), {})

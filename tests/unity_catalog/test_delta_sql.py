@@ -2,6 +2,7 @@
 
 import io
 import os
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -29,6 +30,11 @@ class Sql:
         result = self.client.statement_execution.execute_statement(
             warehouse_id=self.warehouse, statement=statement, catalog=self.catalog, schema="s"
         )
+        while result.status.state.value in ("PENDING", "RUNNING"):  # a slow machine needs longer than one call waits
+            time.sleep(0.5)
+            result = self.client.statement_execution.get_statement(result.statement_id)
+            if result.status.state.value == "FAILED":
+                raise BadRequest(result.status.error.message)
         assert result.status.state.value == "SUCCEEDED", result.status.error
         return result
 

@@ -26,9 +26,14 @@ this file records what changed between releases.
 - `OPTIMIZE` and `VACUUM` on a real Delta table now do their work. Before, they only checked that the table exists, or
   failed.
 - An update of a pipeline shows the state `RUNNING`.
+- **A SQL statement that takes longer than `wait_timeout` returns `RUNNING`**, as on Databricks, and a client asks again
+  with `get_statement`. Without `wait_timeout` the call waits 50 seconds. Before, the call waited for the end, and the
+  Databricks SDK gave up after 60 seconds.
 
 ### Fixed
 
+- `VACUUM` on a Delta table no longer lists the files in 10,000 tasks, which took most of its time on one machine.
+- `on_wait_timeout=CANCEL` stops a statement that is too slow. Before, MiniLake ignored it.
 - The build of the image tries a second Maven source if the first one refuses a download.
 
 ## [1.17.0] - 2026-12-20
