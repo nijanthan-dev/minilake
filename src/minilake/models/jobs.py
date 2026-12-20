@@ -30,6 +30,7 @@ class RunResultState(str, Enum):
     UPSTREAM_FAILED = "UPSTREAM_FAILED"
     SUCCESS_WITH_FAILURES = "SUCCESS_WITH_FAILURES"
     EXCLUDED = "EXCLUDED"
+    MAXIMUM_CONCURRENT_RUNS_REACHED = "MAXIMUM_CONCURRENT_RUNS_REACHED"
 
 
 class RunIf(str, Enum):
@@ -205,6 +206,10 @@ class Task(BaseModel):
     depends_on: Optional[List[TaskDependency]] = None
     run_if: Optional[RunIf] = RunIf.ALL_SUCCESS
     timeout_seconds: Optional[int] = None
+    # -1 means that the task is tried again until it succeeds.
+    max_retries: Optional[int] = None
+    min_retry_interval_millis: Optional[int] = None
+    retry_on_timeout: Optional[bool] = None
     new_cluster: Optional[NewClusterSpec] = None
 
     class Config:

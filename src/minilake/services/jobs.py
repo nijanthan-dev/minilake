@@ -6,6 +6,7 @@ workspace file is run inside a fresh container spawned from a real Spark image
 script. A task with a serverless environment runs in an image of that environment
 instead (see `minilake.serverless`), and there python_wheel_task runs too. SQL tasks and
 alerts run in MiniLake's own SQL engine. Conditions, loops and jobs in jobs run in this module.
+`run_triggers` starts the runs of schedules, triggers and continuous jobs (see `job_triggers.py`).
 Other task types are accepted but marked SKIPPED at run time (documented limitation).
 """
 
@@ -24,7 +25,8 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 
-from minilake import dbt_runner, docker_executor, notebook_export, notebook_source, serverless
+from minilake import dbt_runner, docker_executor, notebook_export, notebook_source, serverless, table_changes
+from minilake.config import settings as minilake_settings
 from minilake.errors import DatabricksError, invalid_fields_error
 from minilake.models.jobs import (
     CancelAllRunsRequest,
@@ -58,7 +60,7 @@ from minilake.models.jobs import (
 )
 from minilake.notebook_source import UnsupportedNotebookError
 from minilake.serverless_image.dbruntime import find_notebook
-from minilake.services import identity, job_flow, workspace
+from minilake.services import identity, job_flow, job_triggers, workspace
 
 logger = logging.getLogger(__name__)
 
@@ -72,12 +74,16 @@ _state: Dict[str, Any] = {
     "task_outputs": {},  # task run_id (int) -> {logs, error}
     "submit_tokens": {},  # idempotency_token (str) -> run_id, for runs/submit
     "run_now_tokens": {},  # idempotency_token (str) -> run_id, for jobs/run-now
+    "triggers": {},  # job_id (int) -> the state of each of its triggers, see `job_triggers.Watch`
     "next_job_id": 1,
     "next_run_id": 1,
 }
 
 # Run ID -> what stops the processes and containers of that run, while the run is active.
 _stop_handles: Dict[int, docker_executor.StopHandle] = {}
+
+# Job ID -> the look at its triggers that is not complete yet, for example because its query is slow.
+_looks: Dict[int, "asyncio.Task[None]"] = {}
 
 # The run that the current asyncio task works for.
 _current_run: ContextVar[Optional[Dict[str, Any]]] = ContextVar("current_run", default=None)
@@ -260,6 +266,7 @@ async def create_job(req: CreateJobRequest) -> CreateJobResponse:
     """Create a new job."""
     settings = req.model_dump(exclude_none=True)
     _validate(settings)
+    job_triggers.check(settings)
     job_id = _next_job_id()
     now_ms = int(time.time() * 1000)
     _state["jobs"][job_id] = {
@@ -328,8 +335,7 @@ async def update_job(req: UpdateJobRequest) -> dict:
             new_settings[array] = [entry for entry in entries if entry.get(_ARRAY_KEYS[array]) != name]
         else:
             new_settings.pop(field, None)
-    _validate(new_settings)
-    job["settings"] = new_settings
+    _save_settings(job, new_settings)
     return {}
 
 
@@ -337,17 +343,37 @@ async def update_job(req: UpdateJobRequest) -> dict:
 async def reset_job(req: ResetJobRequest) -> dict:
     """Replace a job's settings entirely."""
     job = _job_or_404(req.job_id)
-    new_settings = req.new_settings.model_dump(exclude_none=True)
-    _validate(new_settings)
-    job["settings"] = new_settings
+    _save_settings(job, req.new_settings.model_dump(exclude_none=True))
     return {}
+
+
+def _save_settings(job: Dict[str, Any], settings: Dict[str, Any]) -> None:
+    _validate(settings)
+    job_triggers.check(settings)
+    job["settings"] = settings
+    if not _is_continuous(settings):
+        _stop_continuous_runs(job["job_id"])
+
+
+def _is_continuous(settings: Dict[str, Any]) -> bool:
+    """Whether the job starts again by itself each time it ends."""
+    return any(trigger.kind == "continuous" and not trigger.paused for trigger in job_triggers.triggers_of(settings))
+
+
+def _stop_continuous_runs(job_id: int) -> None:
+    """End the run of a job that is not continuous now. Nothing else would end it."""
+    for run in _active_runs(job_id):
+        if run["trigger"] == "CONTINUOUS":
+            _cancel(run["run_id"])
 
 
 @router.post("/delete")
 async def delete_job(req: DeleteJobRequest) -> dict:
     """Delete a job."""
     _job_or_404(req.job_id)
+    _stop_continuous_runs(req.job_id)
     del _state["jobs"][req.job_id]
+    _state["triggers"].pop(req.job_id, None)
     return {}
 
 
@@ -579,6 +605,8 @@ async def _execute_run_job_task(task: Task, context: _Context) -> _Outcome:
     result_state = RunResultState(state.get("result_state") or "CANCELED")
     if result_state == RunResultState.SUCCESS_WITH_FAILURES:
         result_state = RunResultState.SUCCESS
+    if result_state == RunResultState.MAXIMUM_CONCURRENT_RUNS_REACHED:
+        result_state = RunResultState.FAILED
     return _Outcome(
         logs=f"job_id={request.job_id}\nrun_id={run_id}\nresult_state={result_state.value}",
         message=state.get("state_message"),
@@ -601,7 +629,7 @@ async def _execute_for_each_task(task: Task, context: _Context) -> _Outcome:
             run_id = _next_run_id()
             if handle is not None and handle.stopped:
                 return _task_info(nested, run_id, *_stopped_result(run))
-            return await _execute_task(nested, context, run_id, {"input": value})
+            return await _execute_with_retries(nested, context, run_id, {"input": value})
 
     iterations = await asyncio.gather(*(iterate(value) for value in inputs))
     succeeded = sum(i.state.result_state == RunResultState.SUCCESS for i in iterations)
@@ -821,6 +849,63 @@ def _task_info(
         attempt_number=0,
         state=RunState(life_cycle_state=life_cycle_state, result_state=result_state, state_message=message),
     )
+
+
+# How many failed tries of a run stay visible. A task can be tried again without a limit.
+_KEPT_ATTEMPTS = 100
+
+
+async def _execute_with_retries(
+    task: Task,
+    context: _Context,
+    task_run_id: int,
+    own: Dict[str, Any],
+    show: Callable[[RunTaskInfo], None] = lambda info: None,
+    attempt: int = 0,
+    retry_again: Callable[[int], bool] = lambda attempt: False,
+) -> RunTaskInfo:
+    """Execute a task, and again after a failure if its settings say so. Each try has its own run ID.
+
+    `show` gets the state of the task between two tries. `retry_again` decides for a continuous job.
+    """
+    run = _current_run.get() or {}
+    tries = 0
+    while True:
+        own = {**own, "task.execution_count": attempt + 1, "task_retry_count": attempt}
+        info = await _execute_task(task, context, task_run_id, own)
+        info = info.model_copy(update={"attempt_number": attempt})
+        result = info.state.result_state
+        wanted = task.max_retries or 0
+        is_failure = result == RunResultState.FAILED or (
+            result == RunResultState.TIMEDOUT and bool(task.retry_on_timeout) and not run.get("_timed_out")
+        )
+        again = wanted < 0 or tries < wanted or retry_again(tries)
+        handle = _stop_handles.get(run.get("run_id"))
+        if not is_failure or not again or run.get("_cancel_requested") or (handle is not None and handle.stopped):
+            return info
+        attempts = run.setdefault("_attempts", [])
+        attempts.append(info.model_dump(exclude_none=True))
+        for old in attempts[:-_KEPT_ATTEMPTS]:
+            _forget_outputs([old])
+        del attempts[:-_KEPT_ATTEMPTS]
+        tries, attempt, task_run_id = tries + 1, attempt + 1, _next_run_id()
+        logger.info(f"Task '{task.task_key}' failed. Try {tries + 1} is run {task_run_id}")
+
+        def shown(life_cycle_state: str, message: Optional[str] = None) -> RunTaskInfo:
+            waiting = _task_info(task, task_run_id, None, message, life_cycle_state)  # noqa: B023
+            return waiting.model_copy(update={"attempt_number": attempt})  # noqa: B023
+
+        # Without a pause, a task that fails at once and has no limit would keep MiniLake busy.
+        pause = max((task.min_retry_interval_millis or 0) / 1000, 1 if wanted < 0 else 0)
+        if pause:
+            show(shown("WAITING_FOR_RETRY", info.state.state_message))
+            end = time.monotonic() + pause
+            while (left := end - time.monotonic()) > 0 and not (handle is not None and handle.stopped):
+                await asyncio.sleep(min(left, 0.2))
+            if handle is not None and handle.stopped:
+                stopped = _task_info(task, task_run_id, *_stopped_result(run))
+                return stopped.model_copy(update={"attempt_number": attempt})
+        show(shown("RUNNING"))
 
 
 async def _execute_task(task: Task, context: _Context, task_run_id: int, own: Dict[str, Any]) -> RunTaskInfo:
@@ -1130,8 +1215,6 @@ async def _execute_run_tasks(run_id: int, argv: List[str], params: RunNowRequest
         run["tasks"] = [(results.get(key) or waiting[key]).model_dump(exclude_none=True) for key in task_by_key]
 
     def finish(task_key: str, info: RunTaskInfo) -> None:
-        if task_key in earlier:
-            info = info.model_copy(update={"attempt_number": (earlier[task_key].attempt_number or 0) + 1})
         results[task_key] = info
         context.references.results[task_key] = info.state.model_dump()
         publish()
@@ -1148,6 +1231,19 @@ async def _execute_run_tasks(run_id: int, argv: List[str], params: RunNowRequest
         run["_timed_out"] = True
         handle.stop()
 
+    def first_attempt(task_key: str) -> int:
+        """A repair counts on from the last try."""
+        return (earlier[task_key].attempt_number or 0) + 1 if task_key in earlier else 0
+
+    def is_kept_alive(task_key: str, tries: int) -> bool:
+        """Whether a continuous job with ON_FAILURE tries a task again: while another task is in its first try."""
+        others = [info for key, info in waiting.items() if key != task_key and key not in results]
+        return (
+            run.get("_retry_mode") == "ON_FAILURE"
+            and tries < _CONTINUOUS_RETRIES
+            and any(info.state.life_cycle_state == "RUNNING" and not info.attempt_number for info in others)
+        )
+
     async def run_one(task_key: str) -> None:
         task, task_run_id = task_by_key[task_key], waiting[task_key].run_id
         dep_results = [results[d] for d in deps_by_key[task_key] if d in results]
@@ -1160,9 +1256,16 @@ async def _execute_run_tasks(run_id: int, argv: List[str], params: RunNowRequest
         elif not _run_if_satisfied(task.run_if or RunIf.ALL_SUCCESS, dep_results):
             finish(task_key, _task_info(task, task_run_id, None, life_cycle_state="SKIPPED"))
         else:
-            waiting[task_key] = _task_info(task, task_run_id, None, life_cycle_state="RUNNING")
-            publish()
-            finish(task_key, await _execute_task(task, context, task_run_id, {}))
+
+            def show(info: RunTaskInfo) -> None:
+                waiting[task_key] = info
+                publish()
+
+            attempt = first_attempt(task_key)
+            running = _task_info(task, task_run_id, None, life_cycle_state="RUNNING")
+            show(running.model_copy(update={"attempt_number": attempt}))
+            retry = functools.partial(is_kept_alive, task_key)
+            finish(task_key, await _execute_with_retries(task, context, task_run_id, {}, show, attempt, retry))
 
     timeout_seconds = settings.get("timeout_seconds")
     timer = asyncio.get_running_loop().call_later(timeout_seconds, time_out) if timeout_seconds else None
@@ -1249,8 +1352,48 @@ def _new_run(run_id: int, **fields: Any) -> Dict[str, Any]:
     return run
 
 
+# How often a continuous job with the task retry mode ON_FAILURE tries a task again.
+_CONTINUOUS_RETRIES = 3
+
+
+def _active_runs(job_id: int) -> List[Dict[str, Any]]:
+    return [run for run in _state["runs"].values() if run["job_id"] == job_id and _is_active(run)]
+
+
+async def _run_in_turn(run_id: int, req: RunNowRequest) -> None:
+    """Execute a run that can be in the queue of its job. The oldest run in the queue goes first."""
+    run = _state["runs"][run_id]
+    while run["state"]["life_cycle_state"] == "QUEUED":
+        job = _state["jobs"].get(run["job_id"])
+        others = [other for other in _active_runs(run["job_id"]) if other is not run]
+        waiting = [other for other in others if other["state"]["life_cycle_state"] == "QUEUED"]
+        if run["_cancel_requested"] or job is None or _state["runs"].get(run_id) is not run:
+            run["end_time"] = int(time.time() * 1000)
+            run["state"] = {
+                "life_cycle_state": "TERMINATED",
+                "result_state": RunResultState.CANCELED.value,
+                "state_message": "Run canceled while it was in the queue",
+            }
+            return
+        limit = _concurrent_limit(job["settings"])
+        if len(others) - len(waiting) < limit and all(run_id < other["run_id"] for other in waiting):
+            run["queue_duration"] = int(time.time() * 1000) - run["start_time"]
+            break
+        await asyncio.sleep(0.1)
+    await _execute_run(run_id, [], req)
+
+
+def _concurrent_limit(settings: Dict[str, Any]) -> int:
+    limit = settings.get("max_concurrent_runs")
+    return 1 if limit is None else limit
+
+
+async def _nothing() -> None:
+    """What a run does that Databricks skips."""
+
+
 def _start_job_run(req: RunNowRequest, **fields: Any) -> Tuple[int, "asyncio.Task[None]"]:
-    """Start a run of a job in the background."""
+    """Start a run of a job in the background. With too many active runs, it waits in the queue or is skipped."""
     if req.job_id not in _state["jobs"]:
         raise DatabricksError("NOT_FOUND", f"Job {req.job_id} not found")
     settings = _state["jobs"][req.job_id]["settings"]
@@ -1259,8 +1402,148 @@ def _start_job_run(req: RunNowRequest, **fields: Any) -> Tuple[int, "asyncio.Tas
         raise DatabricksError("INVALID_PARAMETER_VALUE", f"The job has no task '{sorted(unknown)[0]}'")
     run_id = _next_run_id()
     params = req.model_dump(exclude_none=True)
-    _new_run(run_id, job_id=req.job_id, run_name=settings.get("name"), _params=params, **fields)
-    return run_id, asyncio.create_task(_execute_run(run_id, [], req))
+    active, limit = len(_active_runs(req.job_id)), _concurrent_limit(settings)
+    run = _new_run(run_id, job_id=req.job_id, run_name=settings.get("name"), _params=params, **fields)
+    if active >= limit and (settings.get("queue") or {}).get("enabled") and limit:
+        run["state"]["life_cycle_state"] = "QUEUED"
+        run["state"]["state_message"] = f"The job already has {limit} active run(s), its max_concurrent_runs"
+    elif active >= limit:
+        run["end_time"] = run["start_time"]
+        run["state"] = {
+            "life_cycle_state": "SKIPPED",
+            "result_state": RunResultState.MAXIMUM_CONCURRENT_RUNS_REACHED.value,
+            "state_message": f"The job already has {active} active run(s), and its max_concurrent_runs is {limit}",
+        }
+        logger.warning(f"Skipped run {run_id}: {run['state']['state_message']}")
+        return run_id, asyncio.create_task(_nothing())
+    return run_id, asyncio.create_task(_run_in_turn(run_id, req))
+
+
+# ============================================================================
+# Runs that start by themselves
+# ============================================================================
+
+_LOOK_INTERVAL_SECONDS = 0.5
+# The pause before a continuous job starts again after a failure: 10 seconds, then twice as long each time.
+_FIRST_BACKOFF_SECONDS, _LONGEST_BACKOFF_SECONDS = 10, 3600
+# A job that runs each minute makes 1440 runs a day. Older runs that a trigger started are removed.
+_KEPT_TRIGGERED_RUNS = 200
+
+
+async def run_triggers() -> None:
+    """Start the runs of schedules, triggers and continuous jobs, for as long as MiniLake runs."""
+    while True:
+        await asyncio.sleep(_LOOK_INTERVAL_SECONDS)
+        for job_id, job in list(_state["jobs"].items()):
+            settings = job["settings"]
+            if not any(settings.get(name) is not None for name in ("schedule", "trigger", "triggers", "continuous")):
+                continue
+            if job_id not in _looks or _looks[job_id].done():
+                _looks[job_id] = asyncio.create_task(_look_at_triggers(job))
+        for job_id in [job_id for job_id, look in _looks.items() if look.done() and job_id not in _state["jobs"]]:
+            del _looks[job_id]
+
+
+async def _look_at_triggers(job: Dict[str, Any]) -> None:
+    job_id, now = job["job_id"], time.time()
+    try:
+        triggers = job_triggers.triggers_of(job["settings"])
+        watch = job_triggers.Watch(triggers, _state["triggers"].get(job_id, []))
+        _state["triggers"][job_id] = watch.states
+        if triggers and triggers[0].kind == "continuous":
+            if not triggers[0].paused:
+                _keep_running(job_id, triggers[0], watch.states[0], now)
+            return
+        start = await watch.fired(now, _results_since)
+        if start is None or _state["jobs"].get(job_id) is not job:
+            return
+        request = RunNowRequest(job_id=job_id, job_parameters=start.job_parameters or None)
+        _start_job_run(request, trigger=start.trigger, _trigger_details=start.details)
+    except DatabricksError as e:
+        # For example a job from an older version, which saved any trigger. The next look gives the same error.
+        failed = [{"key": "", "error": e.message}]
+        if _state["triggers"].get(job_id) != failed:
+            logger.warning(f"The trigger of job {job_id} could not start a run: {e.message}")
+            _state["triggers"][job_id] = failed
+    except Exception:
+        logger.exception(f"The trigger of job {job_id} failed")
+    _forget_old_runs(job_id)
+
+
+def _keep_running(job_id: int, trigger: job_triggers.Trigger, state: Dict[str, Any], now: float) -> None:
+    """Start the next run of a continuous job if it has no active run."""
+    if _active_runs(job_id):
+        return
+    last = _state["runs"].get(state.get("run_id"))
+    if last is not None and state.get("counted") != last["run_id"]:
+        state["counted"] = last["run_id"]
+        failed = last["state"].get("result_state") in _FAILED_STATES
+        state["failures"] = state.get("failures", 0) + 1 if failed else 0
+        pause = min(_FIRST_BACKOFF_SECONDS * 2 ** min(state["failures"] - 1, 20), _LONGEST_BACKOFF_SECONDS)
+        state["next"] = now + pause if failed else now
+    if now < state.get("next", 0):
+        return
+    mode = trigger.config.get("task_retry_mode")
+    state["run_id"], _ = _start_job_run(
+        RunNowRequest(job_id=job_id), trigger="CONTINUOUS", _retry_mode=mode, _trigger_details={}
+    )
+    _forget_old_runs(job_id)
+
+
+def _results_since(job_id: int, since: float) -> List[str]:
+    """The results of the runs of a job that ended after a time."""
+    runs = [run for run in _state["runs"].values() if run["job_id"] == job_id and not _is_active(run)]
+    ended = [run["state"] for run in runs if (run.get("end_time") or 0) > since * 1000]
+    # A run that was skipped did not run.
+    results = [state.get("result_state") for state in ended if state["life_cycle_state"] == "TERMINATED"]
+    return ["SUCCESS" if result == "SUCCESS_WITH_FAILURES" else result for result in results]
+
+
+def _forget_old_runs(job_id: int) -> None:
+    started = [run for run in _state["runs"].values() if run["job_id"] == job_id and "_trigger_details" in run]
+    for run in [run for run in started if not _is_active(run)][:-_KEPT_TRIGGERED_RUNS]:
+        _remove_run(run["run_id"])
+
+
+def _remove_run(run_id: int) -> None:
+    run = _state["runs"].pop(run_id)
+    _state["task_outputs"].pop(run_id, None)
+    _forget_outputs([*(run.get("tasks") or []), *run.get("_attempts", [])])
+
+
+def _forget_outputs(tasks: List[Dict[str, Any]]) -> None:
+    entries = [entry for task in tasks for entry in (task, *(task.get("iterations") or []))]
+    ids = [entry["run_id"] for entry in entries if entry.get("run_id")]
+    for entry_id in ids:
+        _state["task_outputs"].pop(entry_id, None)
+    dbt_runner.forget(ids)
+
+
+@router_files.get("/triggers")
+async def list_trigger_states() -> Dict[str, Any]:
+    """What MiniLake knows about the triggers of the jobs: the next start, and why a trigger cannot work."""
+    shown = []
+    for job_id, job in _state["jobs"].items():
+        states = {state["key"]: state for state in _state["triggers"].get(job_id, [])}
+        try:
+            triggers = job_triggers.triggers_of(job["settings"])
+        except DatabricksError as e:
+            shown.append({"job_id": job_id, "job_name": job["settings"].get("name"), "error": e.message})
+            continue
+        for trigger in triggers:
+            state = states.get(trigger.key, {})
+            times = {name: state.get(key) for name, key in (("next_time", "next"), ("last_fired_time", "last_fired"))}
+            shown.append(
+                {
+                    "job_id": job_id,
+                    "job_name": job["settings"].get("name"),
+                    "type": trigger.kind,
+                    "pause_status": "PAUSED" if trigger.paused else "UNPAUSED",
+                    **{name: int(value * 1000) for name, value in times.items() if value},
+                    **({"error": state["error"]} if state.get("error") else {}),
+                }
+            )
+    return {"is_running": minilake_settings.job_triggers, "triggers": shown}
 
 
 @router.post("/run-now", response_model=RunNowResponse)
@@ -1335,6 +1618,8 @@ def _status(state: Dict[str, Any]) -> Dict[str, Any]:
     result_state = getattr(result_state, "value", result_state)
     if life_cycle_state == "INTERNAL_ERROR":
         code, kind = "INTERNAL_ERROR", "INTERNAL_ERROR"
+    elif result_state == "MAXIMUM_CONCURRENT_RUNS_REACHED":
+        code, kind = "MAX_CONCURRENT_RUNS_EXCEEDED", "CLIENT_ERROR"
     elif result_state is None:
         code, kind = "SKIPPED", "SUCCESS"
     else:
@@ -1394,6 +1679,7 @@ def _run_view(request: Request, run: Dict[str, Any], with_tasks: bool = True) ->
         job_parameters=_job_parameters(run),
         overriding_parameters=params or None,
         repair_history=_repair_history(run),
+        queue_duration=run.get("queue_duration"),
         tasks=tasks if with_tasks else None,
         run_page_url=_run_page_url(request, run["job_id"], run_id),
         git_source=run.get("git_source"),
@@ -1403,7 +1689,7 @@ def _run_view(request: Request, run: Dict[str, Any], with_tasks: bool = True) ->
 def _find_task_run(run_id: int) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
     """The run that has a task with this run ID, and that task."""
     for run in _state["runs"].values():
-        for task in run.get("tasks") or []:
+        for task in (*(run.get("tasks") or []), *run.get("_attempts", [])):
             if task.get("run_id") == run_id:
                 return run, task
             for iteration in task.get("iterations") or []:
@@ -1482,15 +1768,14 @@ def _is_active(run: Dict[str, Any]) -> bool:
 
 @router.post("/runs/cancel-all")
 async def cancel_all_runs(req: CancelAllRunsRequest) -> dict:
-    """Cancel the active runs of a job, or of all jobs with `all_queued_runs`.
-
-    MiniLake has no queue: a run starts at once. So `all_queued_runs` alone cancels nothing."""
+    """Cancel the active runs of a job. `all_queued_runs` without a job cancels what waits in all queues."""
     if req.job_id is None and not req.all_queued_runs:
         raise DatabricksError("INVALID_PARAMETER_VALUE", "job_id or all_queued_runs is required")
     if req.job_id is not None and req.job_id not in _state["jobs"]:
         raise DatabricksError("NOT_FOUND", f"Job {req.job_id} not found")
     for run_id, run in list(_state["runs"].items()):
-        if req.job_id is not None and run["job_id"] == req.job_id and _is_active(run):
+        is_queued = run["state"]["life_cycle_state"] == "QUEUED"
+        if run["job_id"] == req.job_id and _is_active(run) if req.job_id is not None else is_queued:
             _cancel(run_id)
     return {}
 
@@ -1557,8 +1842,7 @@ async def delete_run(req: DeleteRunRequest) -> dict:
         raise DatabricksError("NOT_FOUND", f"Run {req.run_id} not found")
     if _is_active(_state["runs"][req.run_id]):
         raise DatabricksError("INVALID_STATE", f"Run {req.run_id} is still active")
-    run = _state["runs"].pop(req.run_id)
-    dbt_runner.forget([task["run_id"] for task in run.get("tasks") or [] if task.get("run_id")])
+    _remove_run(req.run_id)
     return {}
 
 
@@ -1640,7 +1924,7 @@ def restore_state(data: Dict[str, Any]) -> None:
     restored = data.copy()
     # JSON object keys are always strings. These registries are indexed by
     # numeric IDs at runtime, so restore their key types before serving API calls.
-    for registry in ("jobs", "runs", "task_outputs"):
+    for registry in ("jobs", "runs", "task_outputs", "triggers"):
         if registry in restored:
             restored[registry] = {int(key): value for key, value in restored[registry].items()}
     for job in restored.get("jobs", {}).values():
@@ -1662,6 +1946,11 @@ async def reset() -> None:
     for handle in _stop_handles.values():
         handle.stop()
     _stop_handles.clear()
+    for look in _looks.values():
+        look.cancel()
+    _looks.clear()
+    table_changes.forget_all()
     dbt_runner.forget_all()
     _state.clear()
-    _state.update(jobs={}, runs={}, task_outputs={}, submit_tokens={}, run_now_tokens={}, next_job_id=1, next_run_id=1)
+    _state.update(jobs={}, runs={}, task_outputs={}, submit_tokens={}, run_now_tokens={}, triggers={})
+    _state.update(next_job_id=1, next_run_id=1)

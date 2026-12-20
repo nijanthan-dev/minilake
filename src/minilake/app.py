@@ -219,9 +219,14 @@ async def lifespan(app: FastAPI):
         if settings.notebook_enabled:
             asyncio.create_task(notebook_server.start())
 
+        jobs_service = get_service_module("jobs")
+        triggers = asyncio.create_task(jobs_service.run_triggers()) if jobs_service and settings.job_triggers else None
+
         try:
             yield
         finally:
+            if triggers is not None:
+                triggers.cancel()
             # `finally`: the server can also cancel this, for example when its HTTPS port is busy.
             # The state comes first, because a supervisor can kill the process while the others stop.
             logger.info("minilake shutting down...")

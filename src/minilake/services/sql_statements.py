@@ -17,7 +17,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ValidationError
 
-from minilake import delta_writer, external_tables
+from minilake import delta_writer, external_tables, table_changes
 from minilake.app import get_duckdb_pool
 from minilake.config import is_in_data_dir, settings
 from minilake.errors import DatabricksError, invalid_fields_error
@@ -71,6 +71,12 @@ _INSERT_RE = re.compile(
 )
 _UPDATE_DELETE_RE = re.compile(
     rf"{_LEADING_COMMENTS}(?P<verb>UPDATE|DELETE\s+FROM)\s+{_TABLE_NAME}(?P<rest>[\s;].*)?\Z",
+    re.IGNORECASE | re.DOTALL,
+)
+# A statement that changes the data of a table, for the jobs that a table update starts.
+_WRITE_RE = re.compile(
+    rf"{_LEADING_COMMENTS}(?:INSERT\s+(?:INTO|OVERWRITE)(?:\s+TABLE)?|UPDATE|DELETE\s+FROM|MERGE\s+INTO|TRUNCATE(?:\s+TABLE)?"
+    rf"|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE(?:\s+IF\s+NOT\s+EXISTS)?|COPY\s+INTO)\s+{_TABLE_NAME}(?=[\s;(]|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
 _DROP_TABLE_RE = re.compile(
@@ -1575,6 +1581,9 @@ async def _execute_sql_real_typed(
             logger.debug(f"SQL execution returned {len(rows)} rows")
             if _CREATE_VIEW_RE.match(original_sql):
                 _register_view(original_sql, *_current_namespace(conn))
+            if written := _WRITE_RE.match(original_sql):
+                names = _name_parts(written["table"])
+                table_changes.note(".".join([*_current_namespace(conn)[: 3 - len(names)], *names]))
             return columns, column_types, formatted_rows, arrow_table, truncated
 
         except Exception as e:

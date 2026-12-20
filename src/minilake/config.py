@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     port: int = int(os.getenv("MINILAKE_PORT") or "8000")
     bind_host: str = os.getenv("MINILAKE_BIND_HOST") or _bind_host_alias() or "127.0.0.1"
 
+    # Schedules, file arrival, table updates and continuous jobs start runs. "0" turns that off.
+    job_triggers: bool = True
+
     # Optional state persistence (JSON snapshot on shutdown / restored on startup)
     persist_state: bool = os.getenv("MINILAKE_PERSIST", "").lower() in ("1", "true", "yes")
     # None unless explicitly set: resolved lazily under data_dir (see

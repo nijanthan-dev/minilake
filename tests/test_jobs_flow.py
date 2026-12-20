@@ -164,13 +164,16 @@ def test_job_in_a_job(workspace_client, run):
 
 
 @pytest.mark.error
-def test_a_job_that_runs_itself_ends(workspace_client):
-    job_id = workspace_client.jobs.create(name="self", tasks=[check("c", "1", Op.EQUAL_TO, "1")]).job_id
+@pytest.mark.parametrize("limit, runs", [(None, 2), (10, 4)])
+def test_a_job_that_runs_itself_ends(workspace_client, limit, runs):
+    """The second run is above the default limit of one run at a time. With a higher limit, the depth ends it."""
+    tasks = [check("c", "1", Op.EQUAL_TO, "1")]
+    job_id = workspace_client.jobs.create(name="self", tasks=tasks, max_concurrent_runs=limit).job_id
     call = jobs.Task(task_key="again", run_job_task=jobs.RunJobTask(job_id=job_id))
     workspace_client.jobs.update(job_id, new_settings=jobs.JobSettings(tasks=[call]), fields_to_remove=["tasks/c"])
     found = finished(workspace_client, workspace_client.jobs.run_now(job_id).run_id)
     assert found.state.result_state is State.FAILED
-    assert len(list(workspace_client.jobs.list_runs(job_id=job_id))) == 4
+    assert len(list(workspace_client.jobs.list_runs(job_id=job_id))) == runs
 
 
 @pytest.mark.workflow

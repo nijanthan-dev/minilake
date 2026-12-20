@@ -81,6 +81,12 @@ class References:
                 return self.run.get("run_name")
             case ["job", "start_time", form] if form in _TIMES:
                 return _TIMES[form](datetime.fromtimestamp(self.run["start_time"] / 1000, timezone.utc))
+            case ["job", "trigger", "type"]:
+                return self.run["trigger"].lower()
+            case ["job", "trigger", "time", form] if form in _TIMES:
+                return _TIMES[form](datetime.fromtimestamp(self.run["start_time"] / 1000, timezone.utc))
+            case ["job", "trigger", kind, name]:
+                return ((self.run.get("_trigger_details") or {}).get(kind) or {}).get(name)
             case ["input", *path] if "input" in own:
                 value = own["input"]
                 for key in path:
