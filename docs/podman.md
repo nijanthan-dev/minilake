@@ -42,6 +42,9 @@ Use `podman` in place of `docker` in every other command of these guides, for ex
 Without `--network minilake`, rootless Podman gives a container no address. Then MiniLake puts a job into its own
 network. Jobs work, but `minilake serverless create` does not, and MiniLake tells you so.
 
+[Kafka](kafka.md) works there too, and jobs find it at `127.0.0.1:9092`. For programs on your computer, start MiniLake
+with one more option: `-p 127.0.0.1:9092:19092`.
+
 ## Podman Compose
 
 `docker-compose.yml` takes the path of the socket from `DOCKER_SOCK`:
