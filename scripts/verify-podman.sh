@@ -4,7 +4,7 @@
 #
 # It starts MiniLake on a network of its own, and then on the default network, where rootless
 # Podman gives a container no address. Each time it runs a Spark job that writes a Delta table and
-# reads it again, and a notebook that calls MiniLake. With MINILAKE_SERVERLESS_IMAGE set, it also
+# reads it again, a notebook that calls MiniLake, and a Spark job that reads and writes Kafka. With MINILAKE_SERVERLESS_IMAGE set, it also
 # runs two serverless tasks at the same time, and an instance.
 #
 # Usage: ./scripts/verify-podman.sh <image>
@@ -33,6 +33,7 @@ for network in "${NAME}" default; do
         -v "${NAME}:/data" "${IMAGE}" > /dev/null
     if ! podman exec -i -e "NETWORK=${network}" -e "SERVERLESS=${MINILAKE_SERVERLESS_IMAGE:-}" "${NAME}" python - <<'PY'
 import base64
+import json
 import os
 import time
 import urllib.request
@@ -92,6 +93,34 @@ written, called = run([
 assert "rows 5" in written.logs, written.logs[-3000:]
 assert called.notebook_output and called.notebook_output.result == w.current_user.me().user_name, called
 print("    Spark job and notebook: pass")
+
+
+def kafka(method, path="", body=None):
+    request = urllib.request.Request(
+        f"http://127.0.0.1:8000/_minilake/kafka{path}", method=method, data=json.dumps(body).encode() if body else None,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=60) as answer:
+        return json.load(answer)
+
+
+broker = kafka("POST", "/start")
+while broker["state"] == "PENDING":
+    time.sleep(0.5)
+    broker = kafka("GET")
+assert broker["state"] == "RUNNING", broker
+kafka("POST", "/topics/in/messages", {"messages": [{"value": "a"}, {"value": "b"}]})
+add("kafka.py", """
+import os
+servers = os.environ["KAFKA_BOOTSTRAP_SERVERS"]
+rows = spark.read.format("kafka").option("kafka.bootstrap.servers", servers).option("subscribe", "in").load()
+rows.select("value").write.format("kafka").option("kafka.bootstrap.servers", servers).option("topic", "out").save()
+""")
+run([jobs.SubmitTask(task_key="kafka", spark_python_task=jobs.SparkPythonTask(python_file="/Shared/kafka.py"))])
+messages = kafka("GET", "/topics/out/messages")["messages"]
+assert sorted(message["value"] for message in messages) == ["a", "b"], messages
+kafka("POST", "/stop")
+print("    Spark job with Kafka: pass")
 
 if os.environ["SERVERLESS"]:
     environment = jobs.JobEnvironment(environment_key="e", spec=compute.Environment(environment_version="6"))

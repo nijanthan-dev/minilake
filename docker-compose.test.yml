@@ -56,6 +56,8 @@ services:
       PYTHONUNBUFFERED: 1
       # 4, 5 or 6 turns on the live serverless tests, which look into the containers.
       MINILAKE_TEST_SERVERLESS: ${MINILAKE_TEST_SERVERLESS:-}
+      # 1 turns on the tests with a real Kafka broker.
+      MINILAKE_TEST_KAFKA: ${MINILAKE_TEST_KAFKA:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - .:/opt/minilake

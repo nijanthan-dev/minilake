@@ -71,6 +71,7 @@ has none.
 |---|---|
 | `MINILAKE_TEST_PORT` | The port of the server that the tests start outside Compose. The default is 8123. |
 | `MINILAKE_TEST_SERVERLESS` | `4`, `5` or `6`: also run the live tests in `tests/serverless/`. They start containers. |
+| `MINILAKE_TEST_KAFKA` | `1`: also run the tests with a real Kafka broker. With `MINILAKE_TEST_SERVERLESS`, they also run Spark jobs. |
 
 ## Every feature gets an SDK test
 
