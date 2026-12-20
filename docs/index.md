@@ -36,7 +36,7 @@ It has its own section:
 | Page | What's in it |
 |---|---|
 | [MCP overview](mcp/index.md) | What it is, enabling it, registering with an agent, security |
-| [Tool reference](mcp/tools.md) | All 72 tools, grouped, with the four composites called out |
+| [Tool reference](mcp/tools.md) | All 76 tools, grouped, with the four composites called out |
 | [Resources & prompts](mcp/resources-and-prompts.md) | The context an agent should load before acting |
 | [Examples](mcp/examples.md) | Complete walkthroughs, from a seeded table to a real Spark job |
 | [Troubleshooting](mcp/troubleshooting.md) | The mistakes agents actually make here, and the errors they produce |
