@@ -331,9 +331,33 @@ async def start(pipeline_id: str, body: Record) -> _Update:
     return update
 
 
+def _is_continuous(pipeline: Record, update: Record) -> bool:
+    """A job and a validation wait for the end of the update, so they read all data once."""
+    return bool(pipeline["spec"].get("continuous")) and not update["validate_only"] and update["cause"] != "JOB_TASK"
+
+
+async def _follow(pipeline: Record, update: _Update) -> None:
+    """Show that the update runs, and which tables a continuous pipeline has already."""
+    while True:
+        await asyncio.sleep(1)
+        messages = [event["message"] for event in await asyncio.to_thread(_read_events, update.folder)]
+        if "Update is RUNNING." in messages and update.record["state"] == "INITIALIZING":
+            update.record["state"] = "RUNNING"
+        if any(message.startswith("The tables have all data.") for message in messages):
+            _take_graph(pipeline, update)
+            return
+
+
+def _take_graph(pipeline: Record, update: _Update) -> None:
+    if (update.folder / "graph.json").exists():
+        update.record["_graph"] = json.loads((update.folder / "graph.json").read_text(encoding="utf-8"))
+        _mark_tables(pipeline["pipeline_id"], update.record["_graph"]["datasets"])
+
+
 async def _run(pipeline: Record, update: _Update) -> None:
     record, run_folder = update.record, update.folder
     state, error = "FAILED", None
+    follow = asyncio.create_task(_follow(pipeline, update))
     try:
         record["state"] = "INITIALIZING"
         _log(record, "Update is INITIALIZING.")
@@ -352,15 +376,14 @@ async def _run(pipeline: Record, update: _Update) -> None:
             # The program wrote why it failed. Without its line, the container itself did not work.
             logged = any(event["level"] == "ERROR" for event in _read_events(run_folder))
             error = None if logged else result.error or (result.logs or "")[-2000:]
-        if (run_folder / "graph.json").exists():
-            record["_graph"] = json.loads((run_folder / "graph.json").read_text(encoding="utf-8"))
-            _mark_tables(pipeline["pipeline_id"], record["_graph"]["datasets"])
+        _take_graph(pipeline, update)
     except DatabricksError as e:
         error = e.message
     except Exception as e:
         logger.exception("The update of a pipeline failed")
         error = str(e)
     finally:
+        follow.cancel()
         _events(record["pipeline_id"]).extend(_shown_event(e, record) for e in _read_events(run_folder))
         if error:
             exceptions = [{"class_name": "PipelineError", "message": error}]
@@ -392,6 +415,7 @@ async def _plan(pipeline: Record, update: Record) -> Record:
         "dependencies": dependencies,
         "tables": [table["full_name"] for table in _tables(pipeline["pipeline_id"])],
         "dry": update["validate_only"],
+        "continuous": _is_continuous(pipeline, update),
         "full_refresh_all": update["full_refresh"],
         "full_refresh": update.get("full_refresh_selection") or [],
         "refresh": update.get("refresh_selection") or [],

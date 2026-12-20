@@ -5,6 +5,7 @@ They need the image of environment 6. `test_serverless_live.py` says how to buil
 
 import io
 import os
+import time
 import uuid
 
 import pytest
@@ -206,6 +207,131 @@ def test_auto_cdc(w, catalog, make, sql):
         ["2", "Old", "Nice", "0", "1"],
         ["2", "Bob", "Oslo", "1", "3"],
     ]
+
+
+SNAPSHOTS = """
+import re
+from pyspark import pipelines as dp
+
+@dp.materialized_view
+def newest_copy():
+    return spark.read.schema("id INT, name STRING").json("VOLUME/copies/newest.json")
+
+dp.create_streaming_table("current")
+dp.create_auto_cdc_from_snapshot_flow(target="current", source="newest_copy", keys=["id"])
+
+def next_copy(last):
+    version = (last or 0) + 1
+    path = f"VOLUME/copies/{version}.json"
+    return (spark.read.schema("id INT, name STRING").json(path), version) if os.path.exists(path) else None
+
+dp.create_streaming_table("states")
+dp.create_auto_cdc_from_snapshot_flow("states", next_copy, ["id"], stored_as_scd_type=2)
+
+@dp.append_flow(target="events", name="old_events", once=True)
+def old_events():
+    return spark.read.json("VOLUME/old")
+
+dp.create_streaming_table("events")
+
+@dp.append_flow(target="events")
+def new_events():
+    return spark.readStream.format("cloudFiles").option("cloudFiles.format", "json").option(
+        "cloudFiles.inferColumnTypes", "true").load("VOLUME/new")
+
+@dp.foreach_batch_sink(name="copy_sink")
+def copy_sink(df, batch_id):
+    clean(df).write.format("delta").mode("append").save("VOLUME/sink")
+
+def clean(df):
+    return df.where("id < 100")
+
+@dp.append_flow(target="copy_sink")
+def copy_events():
+    return spark.readStream.table("events")
+"""
+SNAPSHOTS_SQL = """
+CREATE OR REFRESH STREAMING TABLE sql_states
+FLOW AUTO CDC FROM SNAPSHOT (SELECT * FROM read_files('VOLUME/copies/newest.json')) KEYS (id) STORED AS SCD TYPE 1;
+CREATE STREAMING TABLE sql_events;
+CREATE FLOW sql_old AS INSERT INTO ONCE sql_events BY NAME SELECT * FROM read_files('VOLUME/old');
+"""
+
+
+@pytest.mark.workflow
+def test_snapshots_flows_that_run_once_and_batch_sinks(w, catalog, make, sql):
+    def rows(*names):
+        return "\n".join(f'{{"id": {number}, "name": "{name}"}}' for number, name in names)
+
+    volume = f"/Volumes/{catalog}/s/v"
+    put(w, catalog, "copies/1.json", rows((1, "Ada"), (2, "Bob")))
+    put(w, catalog, "copies/2.json", rows((1, "Eva"), (2, "Bob")))
+    put(w, catalog, "copies/newest.json", rows((1, "Eva"), (2, "Bob")))
+    put(w, catalog, "old/1.json", rows((10, "old")))
+    put(w, catalog, "new/1.json", rows((20, "new"), (200, "big")))
+    code = "import os\n" + SNAPSHOTS.replace("VOLUME", volume)
+    files = {"a.py": code, "b.sql": SNAPSHOTS_SQL.replace("VOLUME", volume)}
+    pipeline_id = make(files, "snapshots")
+
+    state, messages = update(w, pipeline_id, validate_only=True)
+    assert state == "COMPLETED", messages
+    state, messages = update(w, pipeline_id)
+    assert state == "COMPLETED", messages
+
+    def found(table, columns="id, name"):
+        return sql(f"SELECT {columns} FROM {catalog}.s.{table} ORDER BY ALL")
+
+    sink = f"SELECT id FROM delta_scan('{os.environ['MINILAKE_DATA_DIR']}/volumes/{catalog}/s/v/sink') ORDER BY id"
+    assert found("current") == found("sql_states") == [["1", "Eva"], ["2", "Bob"]]
+    states = [["1", "Ada", "1", "2"], ["1", "Eva", "2", None], ["2", "Bob", "1", None]]
+    assert found("states", "id, name, __START_AT, __END_AT") == states
+    assert found("events", "id") == [["10"], ["20"], ["200"]]
+    assert found("sql_events", "id") == [["10"]]
+    assert sql(sink) == [["10"], ["20"]]
+
+    # The rows that a snapshot does not have any more are gone. A flow with `once` does not run again.
+    put(w, catalog, "copies/3.json", rows((2, "Bob"), (3, "Cy")))
+    put(w, catalog, "copies/newest.json", rows((2, "Bob"), (3, "Cy")))
+    put(w, catalog, "old/2.json", rows((11, "late")))
+    put(w, catalog, "new/2.json", rows((21, "newer")))
+    state, messages = update(w, pipeline_id)
+    assert state == "COMPLETED", messages
+    assert found("current") == found("sql_states") == [["2", "Bob"], ["3", "Cy"]]
+    states = [["1", "Ada", "1", "2"], ["1", "Eva", "2", "3"], ["2", "Bob", "1", None], ["3", "Cy", "3", None]]
+    assert found("states", "id, name, __START_AT, __END_AT") == states
+    assert found("events", "id") == [["10"], ["20"], ["21"], ["200"]]
+    assert sql(sink) == [["10"], ["20"], ["21"]]
+
+    state, messages = update(w, pipeline_id, full_refresh=True)
+    assert state == "COMPLETED", messages
+    assert found("states", "id, name, __START_AT, __END_AT") == states
+    assert found("events", "id") == [["10"], ["11"], ["20"], ["21"], ["200"]]
+
+
+@pytest.mark.workflow
+def test_a_continuous_pipeline_reads_new_data_until_it_stops(w, catalog, make, sql):
+    put(w, catalog, "endless/1.json", '{"id": 1}')
+    code = f"CREATE STREAMING TABLE endless AS SELECT * FROM STREAM read_files('/Volumes/{catalog}/s/v/endless')"
+    settings = {"continuous": True, "configuration": {"pipelines.trigger.interval": "1 second"}}
+    pipeline_id = make({"a.sql": code}, "endless", **settings)
+
+    def wait_for(count):
+        end = time.monotonic() + 120
+        while time.monotonic() < end:
+            assert w.pipelines.get(pipeline_id).latest_updates[0].state.value != "FAILED"
+            tables = [t for t in w.tables.list(catalog, "s") if t.name == "endless" and t.pipeline_id == pipeline_id]
+            if tables and sql(f"SELECT count(*) FROM {catalog}.s.endless") == [[str(count)]]:
+                return
+            time.sleep(0.5)
+        raise AssertionError(f"The table did not get {count} rows")
+
+    wait_for(1)
+    assert w.pipelines.get(pipeline_id).state == p.PipelineState.RUNNING
+    for number in (2, 3):
+        put(w, catalog, f"endless/{number}.json", f'{{"id": {number}}}')
+        wait_for(number)
+    w.pipelines.stop_and_wait(pipeline_id)
+    assert w.pipelines.get(pipeline_id).latest_updates[0].state.value == "CANCELED"
 
 
 @pytest.mark.error

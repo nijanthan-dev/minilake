@@ -171,6 +171,32 @@ def test_sql_files_become_views():
     assert old["query"] == f"SELECT * FROM STREAM({old['files'][0]['view']})"
 
 
+@pytest.mark.workflow
+@pytest.mark.schema
+@pytest.mark.parametrize("words", ["INTO ONCE t", "ONCE INTO t"])
+def test_sql_flow_that_runs_once(words):
+    entry = one(f"CREATE FLOW f AS INSERT {words} BY NAME SELECT * FROM read_files('/Volumes/x')")
+    assert (entry["once"], entry["target"], entry["name"]) == (True, "t", "f")
+    assert entry["query"] == f"SELECT * FROM {entry['files'][0]['view']}"
+
+
+@pytest.mark.workflow
+@pytest.mark.schema
+@pytest.mark.parametrize(
+    "start, kind, sql",
+    [
+        ("CREATE FLOW f AS AUTO CDC INTO t", "CDC", None),
+        ("CREATE OR REFRESH STREAMING TABLE t COMMENT 'c' FLOW AUTO CDC", "STREAMING TABLE", "t COMMENT 'c'"),
+    ],
+)
+def test_sql_auto_cdc_from_snapshots(start, kind, sql):
+    entry = one(f"{start} FROM SNAPSHOT (SELECT * FROM read_files('/Volumes/x')) KEYS (a) STORED AS SCD TYPE 2")
+    cdc = entry["cdc"]
+    assert (entry["kind"], cdc["target"], cdc["keys"], cdc["stored_as_scd_type"]) == (kind, "t", ["a"], "2")
+    assert cdc["snapshot"] == f"SELECT * FROM {entry['files'][0]['view']}" and len(entry["files"]) == 1
+    assert sql is None or entry["sql"] == f"CREATE STREAMING TABLE {sql}"
+
+
 @pytest.mark.error
 @pytest.mark.parametrize(
     "sql, message",
@@ -179,7 +205,9 @@ def test_sql_files_become_views():
         ("CREATE VIEW a (b AS SELECT 1", "no end"),
         ("APPLY CHANGES INTO t FROM STREAM s KEYS (a)", "SEQUENCE BY"),
         ("APPLY CHANGES INTO t USING s", "does not have the clause 'USING'"),
-        ("CREATE FLOW f AS INSERT INTO ONCE t SELECT 1", "ONCE"),
+        ("CREATE FLOW f AS AUTO CDC ONCE INTO t FROM s KEYS (a) SEQUENCE BY b", "ONCE"),
+        ("CREATE FLOW f AS AUTO CDC INTO t FROM SNAPSHOT (SELECT 1) KEYS (a) SEQUENCE BY b", "no SEQUENCE BY"),
+        ("CREATE FLOW f AS AUTO CDC INTO t FROM SNAPSHOT (SELECT 1) WITH VERSION (SELECT 1) KEYS (a)", "WITH VERSION"),
         ("SELECT 'open", "a.sql"),
     ],
 )

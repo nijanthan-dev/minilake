@@ -4,22 +4,26 @@ Usage: pipeline.py RUN_FOLDER. The folder has `run.json`, and gets `events.jsonl
 
 Open source Spark has the tables, the views, the flows and the sinks. This file adds what
 Databricks has in addition: the module `dlt`, expectations, `@table` for a query without a
-stream, Auto CDC for Delta tables, and Auto Loader without a schema location.
+stream, Auto CDC for Delta tables, flows that run once, batch sinks, Auto Loader without a schema
+location, and updates that go on until somebody stops them.
 """
 
 import functools
+import glob
 import hashlib
 import json
 import os
 import re
 import shutil
 import sys
+import time
 import traceback
 import types
 from datetime import datetime, timezone
 from pathlib import Path
 
 import dbruntime
+from pyspark import cloudpickle
 from pyspark import pipelines as dp
 from pyspark.pipelines.add_pipeline_analysis_context import add_pipeline_analysis_context
 from pyspark.pipelines.graph_element_registry import graph_element_registration_context
@@ -27,6 +31,7 @@ from pyspark.pipelines.spark_connect_graph_element_registry import SparkConnectG
 from pyspark.pipelines.spark_connect_pipeline import create_dataflow_graph, start_run
 from pyspark.sql import SparkSession, Window
 from pyspark.sql import functions as F
+from pyspark.sql.connect import proto as pb2
 from pyspark.sql.connect.streaming.readwriter import DataStreamReader
 
 SPARK = types.SimpleNamespace(
@@ -34,6 +39,9 @@ SPARK = types.SimpleNamespace(
 )
 # What Databricks accepts, and what has no effect here.
 IGNORED_OPTIONS = {"cluster_by_auto", "path", "private", "refresh_policy", "row_filter", "temporary"}
+LOAD_STREAM = DataStreamReader.load
+FILE_ENDINGS = {"jsonl": "json", "ndjson": "json", "txt": "text"}
+SECONDS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400}
 FLOW_STATE = re.compile(r"Flow '?([\w.`-]+)'? (?:is|has) ([A-Z_]+)")
 
 
@@ -49,14 +57,43 @@ def column_names(columns):
     return [c if isinstance(c, str) else str(c._expr).strip("`'") for c in columns]
 
 
+def format_of_files(path):
+    """The format that the endings of the files say, for `read_files` without the option `format`."""
+    pattern = re.sub(r"^(dbfs|file):/*", "/", path)
+    found = [Path(name) for name in glob.glob(pattern)]
+    files = (file for start in found for file in ([start] if start.is_file() else sorted(start.rglob("*"))))
+    for file in files:
+        if file.is_file() and not file.name.startswith(("_", ".")):
+            ending = re.sub(r"\.(gz|bz2|zst|snappy|lz4|deflate)$", "", file.name.lower()).rpartition(".")[2]
+            ending = FILE_ENDINGS.get(ending, ending)
+            if ending in ("csv", "json", "parquet", "avro", "orc", "xml", "text"):
+                return ending
+    raise Unsupported(f"read_files needs the option format, because the files in {path} do not show it.")
+
+
+def seconds_between(text):
+    """The seconds in a setting such as `10 seconds` or `1 hour`."""
+    found = re.fullmatch(r"(\d+)\s*(second|minute|hour|day)s?", text.strip().lower())
+    if not found:
+        raise Unsupported(f"pipelines.trigger.interval is a time such as '10 seconds', not '{text}'.")
+    return int(found[1]) * SECONDS[found[2]]
+
+
 def expression(value):
     return value if value is None or not isinstance(value, str) else F.expr(value)
 
 
 class Pipeline:
-    def __init__(self, folder):
+    def __init__(self, folder, run, spark, previous=None):
         self.folder = Path(folder)
-        self.run = json.loads((self.folder / "run.json").read_text(encoding="utf-8"))
+        self.run = run
+        self.spark = spark
+        self.previous = previous  # a continuous pipeline: the pass before this one
+        self.quality = previous.quality if previous else {}
+        self.after = []
+        self.views = {}
+        self.batch_sinks = {}
+        self.batch_flows = []
         self.storage = Path(self.run["storage"])
         self.later = []
         self.streaming_tables = {}
@@ -138,12 +175,6 @@ class Pipeline:
 
             return decorate(function) if callable(function) else decorate
 
-        def snapshot(*_, **__):
-            raise Unsupported("MiniLake cannot run create_auto_cdc_from_snapshot_flow.")
-
-        def batch_sink(*_, **__):
-            raise Unsupported("MiniLake cannot run foreach_batch_sink.")
-
         names = {
             "table": functools.partial(decorator, functools.partial(self.define_table, None)),
             "materialized_view": functools.partial(decorator, functools.partial(self.define_table, False)),
@@ -151,9 +182,9 @@ class Pipeline:
             "append_flow": self.append_flow,
             "create_streaming_table": self.create_streaming_table,
             "create_auto_cdc_flow": self.create_auto_cdc_flow,
-            "create_auto_cdc_from_snapshot_flow": snapshot,
+            "create_auto_cdc_from_snapshot_flow": self.create_auto_cdc_from_snapshot_flow,
             "create_sink": self.create_sink,
-            "foreach_batch_sink": batch_sink,
+            "foreach_batch_sink": functools.partial(decorator, self.define_batch_sink),
             "expect": self.expectation("warn", False),
             "expect_or_drop": self.expectation("drop", False),
             "expect_or_fail": self.expectation("fail", False),
@@ -165,7 +196,7 @@ class Pipeline:
         }
         names["view"] = names["temporary_view"]
         names["apply_changes"] = names["create_auto_cdc_flow"]
-        names["apply_changes_from_snapshot"] = snapshot
+        names["apply_changes_from_snapshot"] = names["create_auto_cdc_from_snapshot_flow"]
         names["create_target_table"] = names["create_streaming_live_table"] = names["create_streaming_table"]
         return names
 
@@ -175,7 +206,6 @@ class Pipeline:
             setattr(dp, name, function)
             setattr(dlt, name, function)
         sys.modules["dlt"] = dlt
-        load = DataStreamReader.load
 
         def load_files(reader, path=None, format=None, schema=None, **options):
             """Auto Loader on Databricks keeps the schema with the pipeline. No option is necessary."""
@@ -184,9 +214,22 @@ class Pipeline:
                 if "cloudfiles.schemalocation" not in chosen:
                     place = hashlib.sha256(str(path).encode()).hexdigest()[:8]
                     reader.option("cloudFiles.schemaLocation", self.schemas(self.current) + "/" + place)
-            return load(reader, path, format, schema, **options)
+            return LOAD_STREAM(reader, path, format, schema, **options)
 
         DataStreamReader.load = load_files
+
+    def state_folder(self, kind, dataset, name):
+        """Where the pipeline keeps something for the next update. A full refresh of the dataset removes it."""
+        run, folder = self.run, self.storage / kind / name
+        if run["full_refresh_all"] or dataset in {self.full_name(other) for other in run["full_refresh"]}:
+            if not run["dry"]:
+                shutil.rmtree(folder, ignore_errors=True)
+        return folder
+
+    def use_schema(self):
+        """Short names outside of the graph are names in the schema of the pipeline, as in it."""
+        self.spark.catalog.setCurrentCatalog(self.run["catalog"])
+        self.spark.catalog.setCurrentDatabase(self.run["schema"])
 
     def schemas(self, dataset):
         return f"{self.storage}/_schemas/{dataset or 'pipeline'}"
@@ -211,7 +254,8 @@ class Pipeline:
     def define_view(self, function, options):
         name = options.pop("name", None) or function.__name__
         self.take_rules(name, function)
-        SPARK.temporary_view(name=name, **options)(self.guarded(name, function))
+        self.views[name] = self.guarded(name, function)
+        SPARK.temporary_view(name=name, **options)(self.views[name])
         self.dataset(name, "VIEW", True)
         self.flows.append({"name": name, "target": name, "type": "VIEW"})
 
@@ -224,19 +268,47 @@ class Pipeline:
         SPARK.create_sink(name=name, format=format, options=options)
 
     def append_flow(self, *, target, name=None, once=False, spark_conf=None, **_):
-        if once:
-            raise Unsupported("MiniLake cannot run a flow with once=True.")
-
         def decorate(function):
             def define():
                 flow = name or function.__name__
-                SPARK.append_flow(target=target, name=flow, spark_conf=spark_conf)(self.guarded(target, function))
                 self.flows.append({"name": flow, "target": target, "type": "APPEND"})
+                if target in self.batch_sinks:
+                    self.batch_flows.append((flow, target, function))
+                    return
+                query = self.rows_once(flow, target, function) if once else function
+                SPARK.append_flow(target=target, name=flow, spark_conf=spark_conf)(self.guarded(target, query))
 
             self.later.append(define)
             return function
 
         return decorate
+
+    def rows_once(self, flow, target, function):
+        """The query of a flow with `once=True`. Spark has only flows that read a stream, so the rows of
+        the first update stay in a table of their own, and the flow reads this table as a stream."""
+        folder = self.state_folder("_once", self.full_name(target), flow)
+        folder = self.folder / "_once" / flow if self.run["dry"] else folder
+        if not list(folder.glob("_delta_log/*.json")):
+            self.use_schema()
+            function().write.format("delta").mode("overwrite").save(folder.as_uri())
+        return lambda: self.spark.readStream.format("delta").load(folder.as_uri())
+
+    # Batch sinks. Spark pipelines have none, so these flows run after the tables are ready.
+
+    def define_batch_sink(self, function, options):
+        self.batch_sinks[options.get("name") or function.__name__] = function
+
+    def run_batch_flows(self):
+        self.use_schema()
+        for name, query in self.views.items():
+            query().createOrReplaceTempView(name)
+        for flow, sink, function in self.batch_flows:
+            self.event(f"Flow '{flow}' is RUNNING.", "flow_progress", flow_name=flow)
+            writer = function().writeStream.queryName(flow).foreachBatch(self.batch_sinks[sink])
+            folder = self.state_folder("_sinks", None, flow)
+            query = writer.option("checkpointLocation", folder.as_uri()).trigger(availableNow=True).start()
+            query.awaitTermination()
+            self.event(f"Flow '{flow}' has COMPLETED.", "flow_progress", flow_name=flow)
 
     # Auto CDC. Spark can only merge into a table whose format has row operations, and Delta Lake
     # does not give them to Spark pipelines. So a streaming table keeps each change, as on
@@ -244,8 +316,15 @@ class Pipeline:
 
     def create_auto_cdc_flow(self, target, source, keys, sequence_by, **options):
         if options.pop("once", False):
-            raise Unsupported("MiniLake cannot run a flow with once=True.")
-        flow = {**options, "source": source, "keys": column_names(keys), "sequence_by": expression(sequence_by)}
+            raise Unsupported("MiniLake cannot run an Auto CDC flow with once=True.")
+        self.add_cdc_flow(target, keys, {**options, "source": source, "sequence_by": expression(sequence_by)})
+
+    def create_auto_cdc_from_snapshot_flow(self, target, source, keys, stored_as_scd_type=1, **options):
+        options = {**options, "source": source, "stored_as_scd_type": stored_as_scd_type, "snapshots": True}
+        self.add_cdc_flow(target, keys, options)
+
+    def add_cdc_flow(self, target, keys, options):
+        flow = {**options, "keys": column_names(keys)}
         for field in ("column_list", "except_column_list"):
             flow[field] = column_names(options.get(field))
             flow[f"track_history_{field}"] = column_names(options.get(f"track_history_{field}"))
@@ -263,10 +342,19 @@ class Pipeline:
     def define_cdc(self, target, define_target):
         """Keep the changes of all flows into this target, and compute the target from them."""
         storage, flows = self.changes_table(target), self.cdc_flows[target]
-        SPARK.create_streaming_table(storage)
-        self.dataset(storage, "STREAMING_TABLE", True)
+        from_snapshots = any(flow.get("snapshots") for flow in flows)
+        if from_snapshots:
+            if len(flows) > 1:
+                raise Unsupported(f"The target {target} can have one flow from snapshots, and then no other flow.")
+            SPARK.materialized_view(name=storage)(self.snapshot_changes(target, storage, flows[0]))
+        else:
+            SPARK.create_streaming_table(storage)
+        self.dataset(storage, "MATERIALIZED_VIEW" if from_snapshots else "STREAMING_TABLE", True)
         for number, flow in enumerate(flows):
             name = flow.get("name") or (f"{target}_{number}" if number else target)
+            if from_snapshots:
+                self.flows.append({"name": name, "target": target, "type": "SNAPSHOT_CHANGE"})
+                continue
             SPARK.append_flow(target=storage, name=f"{storage.rsplit('.', 1)[-1]}_{number}")(
                 functools.partial(self.changes, flow)
             )
@@ -279,6 +367,10 @@ class Pipeline:
         source = self.spark.readStream.table(flow["source"])
         if flow.get("where"):
             source = source.where(flow["where"])
+        return self.as_changes(flow, source, flow["sequence_by"])
+
+    def as_changes(self, flow, source, sequence):
+        """Each row of a source, with its key, its place in the sequence and what it does."""
 
         def fields(names, excluded):
             if names:
@@ -298,12 +390,81 @@ class Pipeline:
         tracked = fields(names, without)
         return source.select(
             F.struct(*(F.col(key) for key in flow["keys"])).alias("key"),
-            flow["sequence_by"].alias("sequence"),
+            sequence.alias("sequence"),
             condition("apply_as_deletes").alias("deleted"),
             condition("apply_as_truncates").alias("truncated"),
             fields(flow["column_list"], flow["except_column_list"]).alias("data"),
             (tracked if has_tracked(flow) else F.lit(None).cast("string")).alias("tracked"),
         )
+
+    # Snapshots. A snapshot has all rows of its source. MiniLake compares it with the rows that it has
+    # already, and keeps the difference as changes in a folder of the pipeline.
+
+    def snapshot_changes(self, target, storage, flow):
+        """The query for all changes of the snapshots, for the table that keeps them."""
+        folder = self.state_folder("_snapshots", target, target)
+        changes, versions = folder / "changes", folder / "versions"
+
+        def kept():
+            exists = list(changes.glob("_delta_log/*.json"))
+            return self.spark.read.format("delta").load(changes.as_uri()) if exists else None
+
+        def keep(rows, place):
+            rows.write.format("delta").mode("append").option("mergeSchema", "true").save(place.as_uri())
+
+        def with_rows(old, rows):
+            return old.unionByName(rows, allowMissingColumns=True) if old is not None else rows
+
+        if not callable(flow["source"]):
+            now = datetime.now(timezone.utc)
+
+            def query():
+                self.current = target
+                old = kept()
+                return with_rows(old, self.difference(flow, self.spark.read.table(flow["source"]), old, now))
+
+            self.after.append(
+                lambda: keep(self.spark.read.table(storage).where(F.col("sequence") == F.lit(now)), changes)
+            )
+            return query
+
+        self.use_schema()
+        last = None
+        if list(versions.glob("_delta_log/*.json")):
+            last = self.spark.read.format("delta").load(versions.as_uri()).agg(F.max("version")).first()[0]
+        while (found := flow["source"](last)) is not None:
+            frame, version = found
+            if last is not None and not version > last:
+                raise Unsupported(f"The snapshot {version} of {target} is not newer than the snapshot {last}.")
+            rows = self.difference(flow, frame, kept(), version)
+            if self.run["dry"]:
+                return lambda: with_rows(kept(), rows)
+            keep(rows, changes)
+            keep(self.spark.range(1).select(F.lit(version).alias("version")), versions)
+            last = version
+        if last is None:
+            raise Unsupported(f"The function for {target} gave no first snapshot.")
+        return kept
+
+    def difference(self, flow, snapshot, old, version):
+        """The changes that make a snapshot out of the old changes."""
+        rows = self.as_changes(flow, snapshot, F.lit(version))
+        if old is None:
+            return rows
+        newest = Window.partitionBy("key").orderBy(F.col("sequence").desc())
+        before = old.withColumn("n", F.row_number().over(newest)).where("n = 1 AND NOT deleted").drop("n")
+        both = rows.alias("new").join(before.alias("old"), F.col("new.key").eqNullSafe(F.col("old.key")), "full_outer")
+        changed = F.col("old.key").isNull() | (F.to_json("new.data") != F.to_json("old.data"))
+        gone = both.where("new.key IS NULL").select(
+            F.col("old.key"),
+            F.lit(version).alias("sequence"),
+            F.lit(True).alias("deleted"),
+            F.lit(False).alias("truncated"),
+            F.col("old.data"),
+            F.col("old.tracked"),
+        )
+        present = both.where(F.col("new.key").isNotNull() & changed).select("new.*")
+        return present.unionByName(gone, allowMissingColumns=True)
 
     def current_rows(self, storage, flow):
         rows = self.spark.read.table(storage)
@@ -364,26 +525,44 @@ class Pipeline:
         module = types.ModuleType(Path(path).stem)
         module.__file__ = path
         sys.modules.setdefault(module.__name__, module)
+        # The workers of Spark do not have this module, so its functions go to them as a whole.
+        cloudpickle.register_pickle_by_value(sys.modules[module.__name__])
         runtime = dbruntime.Runtime({"path": path, "data_dir": os.environ["MINILAKE_DATA_DIR"], "spark": "connect"})
         dbruntime._runtime = runtime
         module.__dict__.update(runtime.names(), spark=self.spark)
         exec(compile(code, path, "exec"), module.__dict__)
 
     def load_sql(self, entry):
-        self.add_files(entry)
+        views = self.add_files(entry)
+        if entry.get("once"):
+
+            def rows():
+                for name, read in views.items():
+                    read().createOrReplaceTempView(name)
+                return self.spark.sql(entry["query"])
+
+            self.append_flow(target=entry["target"], name=entry["name"], once=True)(rows)
+            return
         for rule in entry["expectations"]:
             self.add_rules(entry["name"], {rule["name"]: rule["condition"]}, rule["action"])
-        if entry.get("cdc"):
-            self.create_auto_cdc_flow(**entry["cdc"])
-        else:
+        if cdc := dict(entry.get("cdc") or {}):
+            if snapshot := cdc.pop("snapshot", None):
+                cdc["source"] = f"__snapshot_{hashlib.sha256(cdc['target'].encode()).hexdigest()[:8]}"
+                SPARK.temporary_view(name=cdc["source"])(lambda: self.spark.sql(snapshot))
+                self.create_auto_cdc_from_snapshot_flow(**cdc)
+            else:
+                self.create_auto_cdc_flow(**cdc)
+        if not cdc or entry["kind"] != "CDC":
             self.later.append(lambda: self.define_sql(entry))
 
     def add_files(self, entry):
-        """Make a view for each `read_files` and `read_kafka` of a query."""
+        """Make a view for each `read_files` and `read_kafka` of a query. Returns what the views read."""
+        views = {}
         for files in entry["files"]:
             options = dict(files["options"])
             infer = options.pop("inferColumnTypes", "false")
             file_format = options.pop("format", None) or options.pop("cloudFiles.format", None)
+            file_format = file_format or format_of_files(files["path"])
 
             def read(files=files, options=options, infer=infer, file_format=file_format, dataset=entry["name"]):
                 self.current = self.full_name(dataset)
@@ -397,9 +576,10 @@ class Pipeline:
                     reader = self.spark.read.format(file_format).option("inferSchema", infer)
                 return reader.options(**options).load(files["path"])
 
-            if not file_format:
-                raise Unsupported(f"{entry['file']}: read_files needs the option format in MiniLake.")
-            SPARK.temporary_view(name=files["view"])(read)
+            views[files["view"]] = read
+            if not entry.get("once"):
+                SPARK.temporary_view(name=files["view"])(read)
+        return views
 
     def define_sql(self, entry):
         kind, name, query = entry["kind"], entry["name"], entry["query"]
@@ -445,19 +625,15 @@ class Pipeline:
 
     def update(self):
         run = self.run
-        self.spark = SparkSession.builder.getOrCreate()
-        for key, value in run["configuration"].items():
-            self.spark.conf.set(key, value)
         catalog, schema = run["catalog"], run["schema"]
         self.graph = create_dataflow_graph(
             self.spark, default_catalog=catalog, default_database=schema, sql_conf=run["configuration"]
         )
         self.registry = SparkConnectGraphElementRegistry(self.spark, self.graph)
-        sys.path[:0] = [run["root"], *(str(Path(s["path"]).parent) for s in run["sources"] if "code" in s)]
-        os.chdir(run["root"])
         self.install_api()
         # The engine does not show these tables until the datasets are defined. `MiniLakeCatalog` says why.
-        self.spark.conf.set("minilake.hiddenTables", ",".join(run["tables"]).lower())
+        made = [name for name, d in self.previous.datasets.items() if d["type"] != "VIEW"] if self.previous else []
+        self.spark.conf.set("minilake.hiddenTables", ",".join([*run["tables"], *made]).lower())
         with graph_element_registration_context(self.registry):
             for source in run["sources"]:
                 if "code" in source:
@@ -470,11 +646,13 @@ class Pipeline:
         self.spark.conf.unset("minilake.hiddenTables")
         graph = {"datasets": self.datasets, "flows": self.flows}
         (self.folder / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
-        self.event(f"Found {len(self.datasets)} datasets and {len(self.flows)} flows.", "graph_created")
+        if not self.previous:
+            self.event(f"Found {len(self.datasets)} datasets and {len(self.flows)} flows.", "graph_created")
         full, some = self.selection(run["full_refresh"]), self.selection(run["refresh"])
         for dataset in self.datasets if run["full_refresh_all"] else full:
             shutil.rmtree(self.schemas(dataset), ignore_errors=True)
-        self.event("Update is RUNNING.")
+        if not self.previous:
+            self.event("Update is RUNNING.")
         events = start_run(
             self.spark,
             self.graph,
@@ -488,13 +666,23 @@ class Pipeline:
             if "pipeline_event_result" in result:
                 self.show(result["pipeline_event_result"].event.message)
         if not run["dry"]:
+            for finish in self.after:
+                finish()
+            if self.batch_flows:
+                self.run_batch_flows()
             self.check_quality()
-        self.spark.stop()
+
+    def drop_graph(self):
+        command = pb2.Command()
+        command.pipeline_command.drop_dataflow_graph.dataflow_graph_id = self.graph
+        self.spark.client.execute_command(command)
 
     def show(self, message):
         state = FLOW_STATE.search(message)
         more = {"flow_name": state[1].replace("`", "")} if state else {}
         bad = "FAILED" in message or "Error" in message
+        if self.previous and not bad:
+            return  # the same for each pass of a continuous pipeline
         self.event(message, "flow_progress" if state else "update_progress", "ERROR" if bad else "INFO", **more)
 
     def check_quality(self):
@@ -505,6 +693,9 @@ class Pipeline:
                 continue
             counts = [f"count_if(NOT coalesce({rule['condition']}, false))" for rule in kept]
             total, *failed = self.spark.table(name).selectExpr("count(*)", *counts).first()
+            if self.quality.get(name) == (total, *failed):
+                continue
+            self.quality[name] = (total, *failed)
             for rule, bad in zip(kept, failed, strict=True):
                 quality = {"name": rule["name"], "dataset": name, "passed_records": total - bad, "failed_records": bad}
                 self.event(
@@ -532,9 +723,26 @@ def is_streaming(frame, spark):
 
 def main():
     os.umask(0)  # MiniLake and other containers use the files of this one, as other users
-    pipeline = Pipeline(sys.argv[1])
+    run = json.loads((Path(sys.argv[1]) / "run.json").read_text(encoding="utf-8"))
+    pipeline = Pipeline(sys.argv[1], run, None)
     try:
+        pause = seconds_between(run["configuration"].get("pipelines.trigger.interval", "10 seconds"))
+        pipeline.spark = spark = SparkSession.builder.getOrCreate()
+        for key, value in run["configuration"].items():
+            spark.conf.set(key, value)
+        sys.path[:0] = [run["root"], *(str(Path(s["path"]).parent) for s in run["sources"] if "code" in s)]
+        os.chdir(run["root"])
         pipeline.update()
+        if run["continuous"]:
+            pipeline.event(f"The tables have all data. MiniLake looks for new data every {pause} seconds.")
+            run.update(full_refresh_all=False, full_refresh=[])
+        while run["continuous"]:
+            time.sleep(pause)
+            pipeline.drop_graph()
+            pipeline = Pipeline(sys.argv[1], run, spark, previous=pipeline)
+            pipeline.previous.previous = None
+            pipeline.update()
+        spark.stop()
     except SystemExit:
         raise
     except BaseException as e:

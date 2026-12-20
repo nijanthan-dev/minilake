@@ -126,10 +126,11 @@ def translate(sql: str, file: str, parameters: Dict[str, str]) -> List[Dict[str,
 def _statement(source: _Text) -> Dict[str, Any]:
     entry: Dict[str, Any] = {"kind": None, "name": None, "expectations": [], "files": []}
     if source.at(0, "APPLY", "CHANGES", "INTO"):
-        return entry | {"kind": "CDC", "cdc": _cdc(source, 3, None)}
+        return entry | {"kind": "CDC", "cdc": _cdc(source, 3, None, entry)}
     if source.at(0, "CREATE"):
         _create(source, entry)
-    _references(source, entry)
+    if not entry.get("cdc"):
+        _references(source, entry)
     entry["sql"], entry["query"] = source.result()
     return entry
 
@@ -168,7 +169,13 @@ def _create(source: _Text, entry: Dict[str, Any]) -> None:
         close = source.closing(end)
         _columns(source, entry, end, close)
         end = close + 1
-    _clauses(source, end)
+    for start in range(end, len(words)):
+        if source.at(start, "FLOW", "AUTO", "CDC"):
+            entry["cdc"] = _cdc(source, start + 3, None, entry, target=entry["name"])
+            source.replace(start, len(words), "")
+            _clauses(source, end, start)
+            return
+    _clauses(source, end, len(words))
 
 
 def _columns(source: _Text, entry: Dict[str, Any], opening: int, close: int) -> None:
@@ -192,16 +199,16 @@ def _columns(source: _Text, entry: Dict[str, Any], opening: int, close: int) -> 
         source.replace(opening, close + 1, f"({', '.join(kept)})" if kept else "")
 
 
-def _clauses(source: _Text, i: int) -> None:
+def _clauses(source: _Text, i: int, last: int) -> None:
     """Remove the clauses before the query that only Databricks has. They do not change the data."""
-    while i < len(source.words) and source.words[i] != "AS":
+    while i < last and source.words[i] != "AS":
         end = i + 1
-        while end < len(source.words) and source.words[end] not in _CLAUSE_WORDS:
+        while end < last and source.words[end] not in _CLAUSE_WORDS:
             end = source.closing(end) + 1 if source.words[end] == "(" else end + 1
         if source.words[i] in ("SCHEDULE", "TRIGGER") or source.at(i, "CLUSTER BY", "AUTO"):
             source.replace(i, end, "")
         i = end
-    if i < len(source.words):
+    if i < last:
         source.query = i + 1
 
 
@@ -210,12 +217,17 @@ def _flow(source: _Text, entry: Dict[str, Any], i: int) -> None:
         source.replace(i, i + 2, "")
         i += 2
     if source.at(i, "AS", "AUTO", "CDC", "INTO"):
-        entry |= {"kind": "CDC", "cdc": _cdc(source, i + 4, entry["name"])}
-    elif source.at(i, "AS", "AUTO", "CDC", "ONCE") or source.at(i, "AS", "INSERT", "INTO", "ONCE"):
-        raise source.error("MiniLake cannot run a flow with ONCE")
-    elif source.at(i, "AS", "INSERT", "INTO"):
-        end = source.name_end(i + 3)
-        entry["target"] = unquoted(source.between(i + 3, end))
+        entry |= {"kind": "CDC", "cdc": _cdc(source, i + 4, entry["name"], entry)}
+    elif source.at(i, "AS", "AUTO", "CDC", "ONCE"):
+        raise source.error("MiniLake cannot run an AUTO CDC flow with ONCE")
+    elif source.at(i, "AS", "INSERT"):
+        # The place of ONCE is not the same in all pages of the documentation.
+        first = i + 2
+        while first < len(source.words) and source.words[first] in ("INTO", "ONCE"):
+            entry["once"] = entry.get("once") or source.words[first] == "ONCE"
+            first += 1
+        end = source.name_end(first)
+        entry["target"] = unquoted(source.between(first, end))
         source.query = end + 2 if source.at(end, "BY", "NAME") else end
 
 
@@ -229,14 +241,19 @@ _CDC_CLAUSES = {
     ("TRACK", "HISTORY", "ON"): "track_history_column_list",
     ("KEYS",): "keys",
     ("WHERE",): "where",
+    ("WITH", "VERSION"): "version",
     ("FROM",): "source",
 }
 
 
-def _cdc(source: _Text, i: int, flow: Optional[str]) -> Dict[str, Any]:
-    """The arguments of `create_auto_cdc_flow`, from the clauses of AUTO CDC INTO."""
-    end = source.name_end(i)
-    found: Dict[str, Any] = {"target": unquoted(source.between(i, end)), "name": flow}
+def _cdc(
+    source: _Text, i: int, flow: Optional[str], entry: Dict[str, Any], target: Optional[str] = None
+) -> Dict[str, Any]:
+    """The arguments of `create_auto_cdc_flow`, from the clauses of AUTO CDC INTO.
+
+    The query of `FROM SNAPSHOT (...)` is `snapshot`, and its files go to the `entry`."""
+    end = i if target else source.name_end(i)
+    found: Dict[str, Any] = {"target": target or unquoted(source.between(i, end)), "name": flow}
     while end < len(source.words):
         clause = next((c for c in _CDC_CLAUSES if source.at(end, *c)), None)
         if clause is None:
@@ -249,6 +266,12 @@ def _cdc(source: _Text, i: int, flow: Optional[str]) -> Dict[str, Any]:
         text = source.between(first, end)
         if name == "ignore_null_updates":
             found[name] = True
+        elif name == "version":
+            raise source.error("MiniLake cannot run WITH VERSION. In Python, the source of the flow can be a function")
+        elif name == "source" and source.at(first, "SNAPSHOT", "("):
+            query = _Text(source.between(first + 2, end - 1), source.file)
+            _references(query, entry)
+            found["snapshot"] = found["source"] = query.result()[0]
         elif name == "source":
             inner = source.at(first, "STREAM") and source.at(first + 1, "(")
             first += 2 if inner else int(source.at(first, "STREAM"))
@@ -263,7 +286,11 @@ def _cdc(source: _Text, i: int, flow: Optional[str]) -> Dict[str, Any]:
                 found[name.replace("column", "except_column") if excluded else name] = names
         else:
             found[name] = text
-    for required in ("source", "keys", "sequence_by"):
+    if "snapshot" in found:
+        del found["source"]
+        if "sequence_by" in found or "where" in found:
+            raise source.error("AUTO CDC FROM SNAPSHOT has no SEQUENCE BY and no WHERE")
+    for required in ("keys",) if "snapshot" in found else ("source", "keys", "sequence_by"):
         if not found.get(required):
             raise source.error(f"AUTO CDC needs the clause {required.upper().replace('_', ' ')}")
     return found
