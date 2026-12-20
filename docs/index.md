@@ -23,7 +23,10 @@ know what you need, use the map below.
 | [Podman](podman.md) | MiniLake without Docker, also with Compose and VS Code |
 | [VS Code extension](vscode.md) | The official Databricks extension for VS Code against minilake: connect, deploy, run files |
 | [Terraform](terraform.md) | The `databricks` provider, for a workspace and for an account |
-| [Git folders, pipelines and dbt](pipelines-and-dbt.md) | Clone a repository, run a declarative pipeline, run the real dbt |
+| [dbt](dbt.md) | Run your dbt project on local Spark: from a terminal, in a job, with a bundle |
+| [Kafka streaming](kafka.md) | A local Kafka broker for jobs, notebooks, pipelines and SQL |
+| [Job triggers](job-triggers.md) | Schedules, new files, table updates, continuous jobs, retries and the queue |
+| [Git folders and pipelines](pipelines-and-dbt.md) | Clone a repository, run a declarative pipeline |
 | [MLflow and AI Search](mlflow-and-search.md) | Experiments, runs, models, traces, and vector indexes |
 | [Serverless compute](serverless.md) | Local serverless environments 4, 5 and 6: instances, jobs, tables, differences |
 | [Spark & Delta Lake](spark-and-delta.md) | EXTERNAL Delta tables, the write-with-Spark/read-with-SQL loop, `spark.table()` by name, JupyterLab |
@@ -36,7 +39,7 @@ It has its own section:
 | Page | What's in it |
 |---|---|
 | [MCP overview](mcp/index.md) | What it is, enabling it, registering with an agent, security |
-| [Tool reference](mcp/tools.md) | All 76 tools, grouped, with the four composites called out |
+| [Tool reference](mcp/tools.md) | All 84 tools, grouped, with the four composites called out |
 | [Resources & prompts](mcp/resources-and-prompts.md) | The context an agent should load before acting |
 | [Examples](mcp/examples.md) | Complete walkthroughs, from a seeded table to a real Spark job |
 | [Troubleshooting](mcp/troubleshooting.md) | The mistakes agents actually make here, and the errors they produce |

@@ -45,7 +45,7 @@ To use HTTPS:
    docker run -d --name minilake -p 127.0.0.1:8000:8000 -p 127.0.0.1:8443:8443 \
      -e MINILAKE_TLS=1 \
      -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
-     ghcr.io/nijanthan-dev/minilake:1.16.0
+     ghcr.io/nijanthan-dev/minilake:1.17.0
    ```
 
 2. Use this profile. MiniLake makes its own certificate, so `skip_verify` turns off the certificate check, only for

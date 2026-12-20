@@ -81,8 +81,8 @@ The page runs the query of each dataset and shows a table, a chart and the SQL. 
 does not draw the layout and the widgets that Databricks draws. You can create,
 publish and trash a dashboard.
 
-**Alerts** (`/ui/alerts`): the alerts of both APIs. There is no scheduler, so an
-alert is evaluated when a job task runs it.
+**Alerts** (`/ui/alerts`): the alerts of both APIs. Alerts have no scheduler of their own, so an
+alert is evaluated when a job task runs it. The job can have a schedule.
 
 **Catalog objects** (`/ui/objects`): registered models, external locations,
 credentials, connections, shares, recipients and tag policies. **Access**
@@ -93,7 +93,11 @@ Search endpoints. The start button of a pipeline starts an update.
 These pages are one generic browser: a list, the JSON of each object, a delete, and a
 create dialog. The dialog starts with an example of the request body.
 
-**Jobs** (`/ui/jobs`): create, edit, run and delete jobs. The run details show the
+**Kafka** (`/ui/kafka`): start and stop the local [Kafka broker](kafka.md), make topics, and send and
+read messages.
+
+**Jobs** (`/ui/jobs`): create, edit, run and delete jobs, and see what
+[starts them by itself](job-triggers.md). The run details show the
 type, state, message and output of each task. **Repair** runs the failed tasks of a
 finished run again.
 

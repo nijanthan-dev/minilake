@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "minilake"
-version = "1.16.0"
+version = "1.17.0"
 description = "A local Databricks API emulator backed by DuckDB."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -53,6 +53,8 @@ dependencies = [
     "sqlglot>=30.0,<31",
     # Git folders, without the `git` program.
     "dulwich>=1.2,<2",
+    # Topics and messages of the local Kafka broker, without a compiled library.
+    "kafka-python>=3.0,<4",
 ]
 
 # Keep this below `dependencies`: a `[table]` header ends the parent table, so anything

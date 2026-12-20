@@ -1485,6 +1485,35 @@ def _register_view(databricks_sql: str, catalog: str, schema_name: str) -> None:
     unity_catalog.register_sql_view(name, query, catalog, schema_name, keep_existing=bool(tree.args.get("exists")))
 
 
+_READ_KAFKA_RE = re.compile(r"\bread_kafka\s*\(", re.IGNORECASE)
+_NAMED_OPTION_RE = re.compile(r"\s*`?([\w.]+)`?\s*=>\s*'((?:[^']|'')*)'\s*(?:,|\Z)")
+
+
+async def _read_kafka(sql: str) -> tuple[str, Dict[str, Any]]:
+    """Replace each `read_kafka(...)` with a table that has its messages. Returns the SQL and the tables."""
+    from minilake.services import kafka
+
+    tokens = _sql_token_spans(sql)
+    words = [sql[start:end] for _, start, end, _ in tokens]
+    changed: List[str] = []
+    position, tables = 0, {}
+    for i, word in enumerate(words):
+        if word.lower() != "read_kafka" or words[i + 1 : i + 2] != ["("] or ")" not in words[i:]:
+            continue
+        close = words.index(")", i)
+        text = sql[tokens[i + 1][2] : tokens[close][1]]
+        options = {option[1]: option[2].replace("''", "'") for option in _NAMED_OPTION_RE.finditer(text)}
+        if len(options) != text.count("=>"):
+            raise DatabricksError("INVALID_PARAMETER_VALUE", "Write each option of read_kafka as name => 'value'")
+        name = f"__kafka_{uuid.uuid4().hex[:8]}"
+        tables[name] = await kafka.read_as_table(options)
+        # `STREAM read_kafka(...)` is for a pipeline. A statement reads what is there now.
+        start = tokens[i - 1][1] if i and words[i - 1].upper() == "STREAM" else tokens[i][1]
+        changed += [sql[position:start], name]
+        position = tokens[close][2]
+    return "".join([*changed, sql[position:]]), tables
+
+
 async def _execute_sql_real_typed(
     warehouse_id: str,
     sql: str,
@@ -1501,6 +1530,9 @@ async def _execute_sql_real_typed(
     """
     from minilake.services import uc_storage, unity_catalog
 
+    kafka_tables: Dict[str, Any] = {}
+    if _READ_KAFKA_RE.search(sql):
+        sql, kafka_tables = await _read_kafka(sql)
     original_sql = sql
     databricks_sql = sql if settings.sql_dialect == "databricks" else None
     sql = _debacktick_identifiers(sql)
@@ -1548,6 +1580,8 @@ async def _execute_sql_real_typed(
         return columns, [None] * len(columns), rows[:row_limit], None, truncated
 
     async with _uc_session(catalog, schema_name) as conn:
+        for name, table in kafka_tables.items():
+            conn.register(name, table)
         try:
             statements = _translate_databricks_sql(conn, databricks_sql) if databricks_sql is not None else None
             # Execute the SQL. Only the last statement has the result.
@@ -1601,6 +1635,9 @@ async def _execute_sql_real_typed(
             raise DatabricksError(
                 "INVALID_REQUEST", unity_catalog.spark_only_view(sql) or f"SQL execution failed: {str(e)}"
             )
+        finally:
+            for name in kafka_tables:
+                conn.unregister(name)
 
 
 def _as_text(value: Any) -> Optional[str]:

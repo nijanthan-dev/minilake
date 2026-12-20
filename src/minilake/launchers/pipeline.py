@@ -379,7 +379,7 @@ class Pipeline:
             self.later.append(lambda: self.define_sql(entry))
 
     def add_files(self, entry):
-        """Make a view for each `read_files` of a query."""
+        """Make a view for each `read_files` and `read_kafka` of a query."""
         for files in entry["files"]:
             options = dict(files["options"])
             infer = options.pop("inferColumnTypes", "false")
@@ -387,6 +387,9 @@ class Pipeline:
 
             def read(files=files, options=options, infer=infer, file_format=file_format, dataset=entry["name"]):
                 self.current = self.full_name(dataset)
+                if file_format == "kafka":
+                    reader = self.spark.readStream if files["stream"] else self.spark.read
+                    return reader.format("kafka").options(**options).load()
                 if files["stream"]:
                     reader = self.spark.readStream.format("cloudFiles").option("cloudFiles.format", file_format)
                     reader = reader.option("cloudFiles.inferColumnTypes", infer)

@@ -40,7 +40,7 @@ import docker
 from docker.errors import APIError, DockerException, ImageNotFound
 
 from minilake import notebook_source
-from minilake.config import ensure_writable_dir, settings
+from minilake.config import _package_version, ensure_writable_dir, settings
 from minilake.serverless_image import minilake_serverless
 
 logger = logging.getLogger(__name__)
@@ -62,6 +62,24 @@ DEFAULT_DELTA_PACKAGE = os.environ.get("MINILAKE_DELTA_PACKAGE") or "io.delta:de
 # Marks an Ivy home as already seeded from MINILAKE_IVY_SEED, so the copy happens once per
 # data volume rather than on every job run.
 _IVY_SEED_MARKER = ".minilake-seeded"
+
+# Databricks has these formats in its runtime. Spark has them as packages, which the image brings.
+# Spark already has the libraries that they ask for, except the Kafka client and its pool.
+KAFKA_PACKAGE = "org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3"
+AVRO_PACKAGE = "org.apache.spark:spark-avro_2.12:3.5.3"
+NOT_NEEDED_PACKAGES = (
+    "org.apache.hadoop:hadoop-client-runtime",
+    "org.apache.hadoop:hadoop-client-api",
+    "org.lz4:lz4-java",
+    "org.xerial.snappy:snappy-java",
+    "org.slf4j:slf4j-api",
+    "com.google.code.findbugs:jsr305",
+    "commons-logging:commons-logging",
+)
+_FORMAT_WORDS = {
+    KAFKA_PACKAGE: re.compile(r"""["']kafka["']""", re.IGNORECASE),
+    AVRO_PACKAGE: re.compile(r"""["']avro["']|\b(?:from|to)_avro\b""", re.IGNORECASE),
+}
 
 # Where PyPI libraries requested by a task are installed, on the shared data volume. One
 # directory per distinct set of libraries, so an unchanged set is installed once.
@@ -225,6 +243,12 @@ async def stop_all(timeout_seconds: float = 8) -> None:
 
 def _get_client() -> "docker.DockerClient":
     return docker.from_env()
+
+
+def server_id() -> str:
+    """Names this server on a machine that can run several, to find the containers that it left behind."""
+    volume = sorted(_resolve_volume_mount())[0]
+    return hashlib.sha256(volume.encode()).hexdigest()[:12]
 
 
 def _resolve_volume_mount() -> dict:
@@ -461,18 +485,23 @@ def _job_api_env(in_container: bool) -> Dict[str, str]:
 
 def container_api() -> "tuple[Dict[str, str], Optional[Dict[str, str]]]":
     """Blocking: (variables with the address of MiniLake, extra hosts) for a container."""
+    from minilake import kafka_broker  # it uses this module
+
+    kafka, kafka_hosts = kafka_broker.container_settings()
     api = _job_api_env(in_container=True)
     if api:
+        api |= kafka
         if (_resolve_network() or "").startswith("container:"):
             # Podman does not let the container find its own name there, and Spark stops without it.
             api["SPARK_LOCAL_IP"] = "127.0.0.1"
-        return api, None
+        return api, kafka_hosts or None
     # MiniLake runs without a container. Docker gives its machine this name.
     api = {
         "DATABRICKS_HOST": f"http://host.docker.internal:{settings.port}",
         "DATABRICKS_TOKEN": os.environ.get("MINILAKE_JOB_TOKEN") or DEFAULT_JOB_TOKEN,
+        **kafka,
     }
-    return api, {"host.docker.internal": "host-gateway"}
+    return api, {"host.docker.internal": "host-gateway", **kafka_hosts}
 
 
 def _run_process(
@@ -582,6 +611,7 @@ async def run_python_task(
     pypi_packages: Optional[List[str]] = None,
     pypi_index_urls: Optional[List[str]] = None,
     handle: Optional[StopHandle] = None,
+    format_source: Optional[str] = None,
 ) -> ExecutionResult:
     """Run a Python script as a job task: a real Spark container by default,
     or a plain local subprocess if MINILAKE_JOB_EXECUTOR=subprocess.
@@ -601,6 +631,7 @@ async def run_python_task(
     (unless `env` sets them), so `WorkspaceClient()` reaches this minilake.
 
     `timeout_seconds=None` means no limit. `handle` lets the caller stop the task.
+    `format_source` is the file that shows which formats the code uses. Default: the script.
     """
     mode = _executor_mode()
     handle = handle or StopHandle()
@@ -633,9 +664,13 @@ async def run_python_task(
     # spark-submit (not bare python3) so scripts get a real local Spark driver
     # environment, matching how Databricks actually runs notebook/python tasks.
     submit_flags: List[str] = []
+    if spark_image == DEFAULT_SPARK_IMAGE:
+        packages = [*(packages or []), *_format_packages(format_source or script_path, packages or [])]
     if packages:
         ivy_cache = _prepare_ivy_cache()
         submit_flags = ["--packages", ",".join(packages), "--conf", f"spark.jars.ivy={ivy_cache}"]
+        if KAFKA_PACKAGE in packages or AVRO_PACKAGE in packages:
+            submit_flags += ["--exclude-packages", ",".join(NOT_NEEDED_PACKAGES)]
     command = ["/opt/spark/bin/spark-submit", *submit_flags, script_path, *(args or [])]
     if pypi_packages:
         libs_target = _pip_libs_target(pypi_packages, pypi_index_urls)
@@ -658,6 +693,20 @@ async def run_python_task(
         job_env,
         extra_hosts,
     )
+
+
+def _format_packages(source: str, packages: List[str]) -> List[str]:
+    """The packages for the formats that the code names, unless the task already has them."""
+    try:
+        text = Path(source).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    chosen = {package.rsplit(":", 1)[0].rsplit("_", 1)[0] for package in packages}
+    return [
+        package
+        for package, words in _FORMAT_WORDS.items()
+        if words.search(text) and package.rsplit(":", 1)[0].rsplit("_", 1)[0] not in chosen
+    ]
 
 
 async def run_notebook_task(
@@ -698,6 +747,7 @@ async def run_notebook_task(
             pypi_packages=pypi_packages,
             pypi_index_urls=pypi_index_urls,
             handle=handle,
+            format_source=notebook_path,
         )
         result.notebook_output = notebook_source.read_output(run.folder)
         return result
@@ -761,7 +811,7 @@ def _seed_ivy_cache(ivy_home: Path) -> None:
     though, and the Spark container is a sibling: the only filesystem the two share is the
     data volume, so the cache has to be copied there rather than mounted.
 
-    Copied once per volume, guarded by a marker file. Failure is a warning, not an error,
+    Copied once per volume and version, guarded by a marker file. Failure is a warning, not an error,
     without the seed, resolution merely falls back to the network, which is what happened
     before the cache was baked in at all.
     """
@@ -770,7 +820,8 @@ def _seed_ivy_cache(ivy_home: Path) -> None:
         return
     seed_path = Path(seed)
     marker = ivy_home / _IVY_SEED_MARKER
-    if marker.exists() or not seed_path.is_dir():
+    version = _package_version()
+    if not seed_path.is_dir() or (marker.exists() and marker.read_text() == version):
         return
     try:
         # dirs_exist_ok: anything the user already resolved into this volume wins over the
@@ -779,7 +830,7 @@ def _seed_ivy_cache(ivy_home: Path) -> None:
         # The Spark image runs as uid 185 and Ivy writes into this tree. ensure_writable_dir
         # only walks from a leaf up to data_dir, so the copied subtree needs its own pass.
         make_tree_writable(ivy_home)
-        marker.touch()
+        marker.write_text(version)
         logger.info(f"Seeded Ivy cache at {ivy_home} from {seed_path}")
     except OSError as e:
         logger.warning(f"Could not seed the Ivy cache from {seed_path} (non-critical): {e}")

@@ -1,5 +1,5 @@
 import { apiFetch } from "./client";
-import type { Job, JobRun, JobSettings, JobRunDetail } from "./types";
+import type { Job, JobRun, JobSettings, JobRunDetail, JobTrigger } from "./types";
 
 const JOBS = "/api/2.2/jobs";
 
@@ -14,6 +14,10 @@ export interface RunOutput {
 export async function listJobs(): Promise<Job[]> {
   const data = await apiFetch<{ jobs?: Job[] }>(`${JOBS}/list`);
   return data.jobs ?? [];
+}
+
+export function listTriggers(): Promise<{ is_running: boolean; triggers: JobTrigger[] }> {
+  return apiFetch("/_minilake/jobs/triggers");
 }
 
 export async function listRuns(jobId?: number): Promise<JobRun[]> {

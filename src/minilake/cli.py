@@ -35,10 +35,14 @@ def main() -> int:
         from minilake import serverless_cli
 
         return serverless_cli.main(sys.argv[2:])
+    if sys.argv[1:2] == ["dbt"]:
+        from minilake import dbt_cli
+
+        return dbt_cli.main(sys.argv[2:])
 
     parser = argparse.ArgumentParser(
         description="minilake: a local Databricks API emulator",
-        epilog="`minilake serverless --help` shows the commands for local serverless compute.",
+        epilog="See also `minilake serverless --help` for local serverless compute, and `minilake dbt --help`.",
     )
     parser.add_argument(
         "--port",

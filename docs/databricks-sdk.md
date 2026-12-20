@@ -214,7 +214,7 @@ A malformed request body returns `400 INVALID_PARAMETER_VALUE`, not FastAPI's un
 `serialized_dashboard`, also from a bundle. MiniLake draws nothing, but a refresh runs the query of each
 dataset, so a broken query makes the task fail. The [web UI](ui.md) shows the data.
 
-`w.alerts_v2`, and the older `w.alerts`, keep alerts. There is no scheduler: an alert is evaluated when an
+`w.alerts_v2`, and the older `w.alerts`, keep alerts. Alerts have no scheduler of their own: an alert is evaluated when an
 `alert_task` or a `sql_task` runs it.
 
 ## Clusters: libraries and commands

@@ -15,16 +15,20 @@ RUN cd /opt/spark && rm -rf R data examples kubernetes yarn jars/kubernetes-* ja
 # Maven Central sometimes refuses the downloads of a shared address, so the next tries also ask Google's copy of it.
 RUN mirror=''; for try in 1 2 3; do \
         /opt/spark/bin/spark-submit --conf spark.jars.ivy=/tmp/ivy $mirror \
-            --packages io.delta:delta-spark_2.13:4.5.0,io.delta:delta-connect-server_2.13:4.5.0,io.unitycatalog:unitycatalog-spark_4.3_2.13:0.8.0,com.google.protobuf:protobuf-java:4.37.1 \
+            --packages io.delta:delta-spark_2.13:4.5.0,io.delta:delta-connect-server_2.13:4.5.0,io.unitycatalog:unitycatalog-spark_4.3_2.13:0.8.0,com.google.protobuf:protobuf-java:4.37.1,org.apache.spark:spark-sql-kafka-0-10_2.13:4.3.0,org.apache.spark:spark-avro_2.13:4.3.0 \
             --class org.apache.spark.sql.catalyst.util.package \
             local:///dev/null > /tmp/resolve.log 2>&1; \
-        ls /tmp/ivy/jars/io.delta_delta-connect-server_2.13-4.5.0.jar /tmp/ivy/jars/io.unitycatalog_unitycatalog-spark_*.jar && exit 0; \
+        ls /tmp/ivy/jars/io.delta_delta-connect-server_2.13-4.5.0.jar /tmp/ivy/jars/io.unitycatalog_unitycatalog-spark_*.jar \
+           /tmp/ivy/jars/org.apache.kafka_kafka-clients-*.jar /tmp/ivy/jars/org.apache.spark_spark-avro_*.jar && exit 0; \
         mirror='--repositories https://maven-central.storage-download.googleapis.com/maven2'; \
         sleep $((try * 20)); \
     done; cat /tmp/resolve.log; exit 1
 # Only these: Spark has its own versions of the other jars that the download brings.
 RUN cp /tmp/ivy/jars/io.delta_*.jar /tmp/ivy/jars/io.unitycatalog_*.jar \
-       /tmp/ivy/jars/com.google.protobuf_protobuf-java-*.jar /opt/spark/jars/
+       /tmp/ivy/jars/com.google.protobuf_protobuf-java-*.jar /tmp/ivy/jars/org.apache.kafka_kafka-clients-*.jar \
+       /tmp/ivy/jars/org.apache.commons_commons-pool2-*.jar /tmp/ivy/jars/org.apache.spark_spark-avro_*.jar \
+       /tmp/ivy/jars/org.apache.spark_spark-sql-kafka-*.jar /tmp/ivy/jars/org.apache.spark_spark-token-provider-kafka-*.jar \
+       /opt/spark/jars/
 COPY *.java /tmp/java/
 RUN cd /tmp/java && javac -nowarn -cp '/opt/spark/jars/*' -d classes *.java && \
     jar --create --date 1980-01-01T00:00:02Z --file /opt/spark/jars/minilake-catalog.jar -C classes .

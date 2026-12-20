@@ -136,7 +136,7 @@ export const ALERTS: RecordKind[] = [
       },
       schedule: { quartz_cron_schedule: "0 0 8 * * ?", timezone_id: "UTC" },
     },
-    note: "There is no scheduler. An alert is evaluated when an alert task of a job runs.",
+    note: "MiniLake does not run this schedule. A job with an alert task evaluates the alert, and the job can have a schedule.",
   },
   {
     id: "alerts",

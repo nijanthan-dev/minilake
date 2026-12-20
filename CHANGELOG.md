@@ -8,6 +8,32 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
+## [1.17.0] - 2026-12-20
+
+### Added
+
+- **Kafka streaming**: MiniLake starts a real local Kafka broker, in the web UI, with the API or with
+  `MINILAKE_KAFKA=1`. Spark in jobs, serverless compute and pipelines reads and writes it, and `read_kafka` works in
+  pipelines and in a SQL warehouse. [The guide](docs/kafka.md) shows how.
+- **Jobs start by themselves**: schedules, intervals, new files, table updates, the end of another job, and continuous
+  jobs. Tasks run again after an error, and runs can wait in a queue. [The guide](docs/job-triggers.md) has the limits.
+- **`minilake dbt`** runs a dbt project from a terminal, on local Spark. [The dbt guide](docs/dbt.md) also shows dbt in
+  a job and in a bundle.
+- Avro (`from_avro`, `to_avro` and the format `avro`) works in jobs without a package.
+- The web UI has a page **Kafka**, and the page **Jobs** shows what starts each job.
+- Eight MCP tools for Kafka and for the triggers of jobs.
+
+### Changed
+
+- **A job with a schedule or a trigger that is not paused now starts by itself**, also a job from an earlier version.
+  Set `MINILAKE_JOB_TRIGGERS=0` to stop this.
+- A start above `max_concurrent_runs`, which is 1 by default, is now `SKIPPED`, as on Databricks. Before, the runs went
+  on at the same time.
+
+### Fixed
+
+- The image brings new Spark packages to a volume of an earlier version. Before, only a new volume got them.
+
 ## [1.16.0] - 2026-12-20
 
 MiniLake answers 875 of the 1264 endpoints of the Databricks SDK 0.178.0. Version 1.15.0 answered 750.

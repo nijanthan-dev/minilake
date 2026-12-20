@@ -57,6 +57,7 @@ _TOOL_MODULES: dict[str, str] = {
     "secrets": "minilake.mcp.tools.secrets",
     "clusters": "minilake.mcp.tools.clusters",
     "serverless": "minilake.mcp.tools.serverless",
+    "kafka": "minilake.mcp.tools.kafka",
 }
 
 _ALWAYS_ON_MODULES: tuple[str, ...] = (

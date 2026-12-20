@@ -32,7 +32,7 @@ Website of the original project: <https://dmux.github.io/minilake/>
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_ACCOUNT_HOSTS=127.0.0.1 \
   -e MINILAKE_SQL_DIALECT=databricks \
-  ghcr.io/nijanthan-dev/minilake:1.16.0
+  ghcr.io/nijanthan-dev/minilake:1.17.0
 
 curl http://localhost:8000/_minilake/health
 ```
@@ -89,7 +89,7 @@ web UI. MiniLake needs the socket of Docker (or [Podman](https://github.com/nija
 ```bash
 docker run -d --name minilake -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.16.0
+  ghcr.io/nijanthan-dev/minilake:1.17.0
 
 docker exec minilake minilake serverless create --version 6
 docker exec -it minilake-serverless-6 python
@@ -142,6 +142,15 @@ Test your logic here, and run it once on Databricks before you depend on it.
 If `localhost` does not answer, use "Dev Containers: Attach to Running Container" in VS Code, and choose
 `minilake-serverless-6`. The same steps work on Linux and macOS without WSL.
 
+## Data engineering
+
+| Area | What you get |
+|---|---|
+| [Kafka](https://github.com/nijanthan-dev/minilake/blob/main/docs/kafka.md) | A real local broker for Spark streams, pipelines and SQL |
+| [Job triggers](https://github.com/nijanthan-dev/minilake/blob/main/docs/job-triggers.md) | Schedules, new files, table updates, continuous jobs, retries |
+| [Pipelines](https://github.com/nijanthan-dev/minilake/blob/main/docs/pipelines-and-dbt.md) | Python and SQL pipelines on open source Spark |
+| [dbt](https://github.com/nijanthan-dev/minilake/blob/main/docs/dbt.md) | The real dbt, from a terminal, a job or a bundle |
+
 ## Account-level resources
 
 With `MINILAKE_ACCOUNT_HOSTS=127.0.0.1`, one server is a workspace at `http://localhost:8000`
@@ -181,7 +190,7 @@ MiniLake can still make these connections, and none of them is telemetry:
 
 - **Automatic downloads:** the Spark image at startup, if MiniLake can reach Docker
   (`MINILAKE_SPARK_PREWARM=0` stops it). Outside the image, also DuckDB's `delta` extension.
-- **Connections that you ask for:** the images and libraries of serverless compute, the libraries of a job, dbt and its packages,
+- **Connections that you ask for:** the image of the Kafka broker, the images and libraries of serverless compute, the libraries of a job, dbt and its packages,
   the repository of a Git folder, your own model server, a URL in your SQL, and anything that
   your own notebook or job code contacts.
 
@@ -202,7 +211,10 @@ cover it.
 - [Terraform](https://github.com/nijanthan-dev/minilake/blob/main/docs/terraform.md)
 - [Spark and Delta Lake](https://github.com/nijanthan-dev/minilake/blob/main/docs/spark-and-delta.md)
 - [Serverless compute](https://github.com/nijanthan-dev/minilake/blob/main/docs/serverless.md)
-- [Git folders, pipelines and dbt](https://github.com/nijanthan-dev/minilake/blob/main/docs/pipelines-and-dbt.md)
+- [dbt](https://github.com/nijanthan-dev/minilake/blob/main/docs/dbt.md): run your dbt project on local Spark
+- [Kafka streaming](https://github.com/nijanthan-dev/minilake/blob/main/docs/kafka.md)
+- [Job triggers](https://github.com/nijanthan-dev/minilake/blob/main/docs/job-triggers.md): schedules, new files, table updates, continuous jobs
+- [Git folders and pipelines](https://github.com/nijanthan-dev/minilake/blob/main/docs/pipelines-and-dbt.md)
 - [MLflow and AI Search](https://github.com/nijanthan-dev/minilake/blob/main/docs/mlflow-and-search.md)
 - [Web UI](https://github.com/nijanthan-dev/minilake/blob/main/docs/ui.md)
 - [MCP server](https://github.com/nijanthan-dev/minilake/blob/main/docs/mcp/index.md): optional, `MINILAKE_MCP=1`, for LLM agents
@@ -244,7 +256,9 @@ These are deliberate. MiniLake targets one developer running it locally.
 - **MANAGED tables that SQL creates are DuckDB tables with no files**, so Spark cannot see them. Use
   EXTERNAL Delta tables, or create the table in serverless Spark.
 - **Single process.** DuckDB is single-writer, so concurrent load serializes on a lock.
-- **Pipelines and dbt need Docker or Podman.** They run on open source Spark, without managed connectors.
+- **Pipelines, dbt and Kafka need Docker or Podman.** Pipelines run on open source Spark, without managed connectors.
+- **Job triggers work only while MiniLake runs.** A start that it missed is not made up for. Alerts and dashboards
+  have no scheduler of their own.
 - **AI Search is exact, not approximate.** It compares the query with every row.
 - **Not implemented, returns 501:** model serving, feature store, Genie, Marketplace, clean rooms, apps
   and Lakebase. Scala and R notebooks do not run.

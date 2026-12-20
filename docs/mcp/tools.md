@@ -1,6 +1,6 @@
 # Tool reference
 
-76 tools across thirteen modules. Tools for a service disabled by `MINILAKE_SERVICES` are not
+84 tools across fourteen modules. Tools for a service disabled by `MINILAKE_SERVICES` are not
 registered at all.
 
 Start with the [composites](#composites): they are the reason this beats handing an agent
@@ -66,7 +66,8 @@ Start/stop are state flags; statements execute regardless.
 
 | Tool | Purpose |
 |---|---|
-| `create_job(name, tasks, environments)` | Define a job. These tasks run: `notebook_task`, `spark_python_task`, `sql_task` (file, query, alert, dashboard), `alert_task`, `dashboard_task`, `condition_task`, `for_each_task`, `run_job_task`, `pipeline_task`, and `dbt_task` and `python_wheel_task` with a serverless environment. An unknown type reports SKIPPED rather than being faked |
+| `create_job(name, tasks, environments, triggers, more_settings)` | Define a job. These tasks run: `notebook_task`, `spark_python_task`, `sql_task` (file, query, alert, dashboard), `alert_task`, `dashboard_task`, `condition_task`, `for_each_task`, `run_job_task`, `pipeline_task`, and `dbt_task` and `python_wheel_task` with a serverless environment. An unknown type reports SKIPPED rather than being faked |
+| `list_job_triggers()` | The next start of each job, and why a trigger cannot work. [More](../job-triggers.md) |
 | `run_job(job_id, python_params, notebook_params)` | Trigger; returns `run_id` immediately |
 | `get_run` `list_runs` `cancel_run` `get_job` `list_jobs` `delete_job` | The rest of the lifecycle |
 | `get_run_output(run_id)` | Real captured stdout/stderr and the error: **untruncated**, unlike `run_python_script` |
@@ -113,6 +114,18 @@ A lifecycle state machine with no Spark behind it. For real compute, use Jobs or
 
 The tools that start work return at once. Ask the list tools for the state. A job with `environments` needs no
 instance. [More about serverless](../serverless.md).
+
+## Kafka
+
+| Tool | Purpose |
+|---|---|
+| `get_kafka()` | State, addresses and topics of the local broker |
+| `start_kafka()` `stop_kafka()` | The first start downloads about 60 MB. A start returns at once |
+| `create_kafka_topic(name, partitions, configs)` `delete_kafka_topic(name)` | Topics |
+| `send_kafka_messages(topic, messages)` | Send texts, with a key and headers if you want |
+| `read_kafka_messages(topic, limit=20)` | The newest messages first |
+
+[More about Kafka](../kafka.md).
 
 ## Admin
 

@@ -6,7 +6,6 @@ connects with Spark Connect. The engine listens only on this machine, like MiniL
 """
 
 import asyncio
-import hashlib
 import logging
 import time
 from typing import Dict, Optional
@@ -38,12 +37,6 @@ _instances: Dict[str, Instance] = {}
 _starting: Dict[str, asyncio.Task] = {}
 _setups: Dict[str, asyncio.Task] = {}
 _setup_errors: Dict[str, str] = {}
-
-
-def _owner() -> str:
-    """Names this server on a machine that can run several, to find containers it left behind."""
-    volume = sorted(docker_executor._resolve_volume_mount())[0]
-    return hashlib.sha256(volume.encode()).hexdigest()[:12]
 
 
 def _not_found(name: str) -> DatabricksError:
@@ -204,7 +197,7 @@ def _start_sync(instance: Instance) -> Optional[str]:
         container = client.containers.run(
             image,
             name=instance.container_name,
-            labels={_LABEL: _owner()},
+            labels={_LABEL: docker_executor.server_id()},
             # Only on this machine: the engine has no password and runs any code.
             ports={f"{ENGINE_PORT}/tcp": ("127.0.0.1", instance.port)},
             detach=True,
@@ -248,7 +241,7 @@ def _remove_container(name: str) -> None:
     """Blocking: remove an engine of this server. Another server can have one with the same name."""
     try:
         container = docker.from_env().containers.get(name)
-        if container.labels.get(_LABEL) == _owner():
+        if container.labels.get(_LABEL) == docker_executor.server_id():
             container.remove(force=True)
     except NotFound:
         pass
@@ -259,7 +252,9 @@ def _remove_container(name: str) -> None:
 def remove_leftovers() -> None:
     """Blocking: remove the engines of an earlier run of this server that did not stop cleanly."""
     try:
-        for container in docker.from_env().containers.list(all=True, filters={"label": f"{_LABEL}={_owner()}"}):
+        for container in docker.from_env().containers.list(
+            all=True, filters={"label": f"{_LABEL}={docker_executor.server_id()}"}
+        ):
             if container.name not in {i.container_name for i in _instances.values()}:
                 container.remove(force=True)
     except DockerException as e:

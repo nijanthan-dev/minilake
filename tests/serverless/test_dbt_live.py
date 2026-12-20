@@ -5,6 +5,7 @@ It needs the image of environment 6 and the internet, because dbt comes from PyP
 """
 
 import io
+import json
 import os
 import tarfile
 import urllib.request
@@ -14,6 +15,8 @@ import pytest
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service import compute, jobs
 from databricks.sdk.service.workspace import ImportFormat
+
+from minilake import dbt_cli
 
 pytestmark = pytest.mark.skipif(
     os.getenv("MINILAKE_TEST_SERVERLESS") != "6", reason="dbt needs MINILAKE_TEST_SERVERLESS=6"
@@ -179,3 +182,25 @@ def test_a_wrong_model_fails_the_task(w, catalog, sql):
     assert state == "FAILED"
     assert "The command 'dbt run-operation no_such_macro' failed." in output
     assert "+ dbt debug" not in output
+
+
+@pytest.mark.workflow
+def test_dbt_from_a_terminal(minilake_server, w, catalog, sql, tmp_path, capsys):
+    for path, text in FILES.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+
+    def run(*words):
+        options = ["--url", minilake_server, "--project", str(tmp_path), "--catalog", catalog, "--schema", "terminal"]
+        return dbt_cli.main([*options, *words]), capsys.readouterr()
+
+    code, output = run("build", "--exclude", "wrong")
+    assert code == 0, output.out[-5000:] + output.err
+    assert "Completed successfully" in output.out
+    assert sql(f"SELECT count(*) FROM {catalog}.terminal.big_orders") == [["2"]]
+    results = json.loads((tmp_path / "target" / "run_results.json").read_text())["results"]
+    assert {r["status"] for r in results} == {"success", "pass"}
+    assert run("docs", "generate", "--static")[0] == 0
+    assert (tmp_path / "target" / "static_index.html").stat().st_size > 1000
+    code, output = run("run-operation", "no_such_macro")
+    assert code == 1 and "The command 'dbt run-operation no_such_macro' failed." in output.err

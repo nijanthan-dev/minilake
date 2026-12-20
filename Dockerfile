@@ -32,13 +32,17 @@ USER root
 # documented for spark.table() resolution.
 ARG DELTA_PACKAGE=io.delta:delta-spark_2.12:3.2.1
 ARG UC_PACKAGE=io.unitycatalog:unitycatalog-spark_2.12:0.2.1
+# As docker_executor.KAFKA_PACKAGE, AVRO_PACKAGE and NOT_NEEDED_PACKAGES. Spark already has what the last one names.
+ARG FORMAT_PACKAGES=org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3,org.apache.spark:spark-avro_2.12:3.5.3
+ARG NOT_NEEDED=org.apache.hadoop:hadoop-client-runtime,org.apache.hadoop:hadoop-client-api,org.lz4:lz4-java,org.xerial.snappy:snappy-java,org.slf4j:slf4j-api,com.google.code.findbugs:jsr305,commons-logging:commons-logging
 
 # Maven Central sometimes refuses a download, so this tries three times, each time from an empty folder.
 RUN echo 'pass' > /tmp/warmup.py && \
     for try in 1 2 3; do \
         rm -rf /opt/ivy && mkdir -p /opt/ivy/cache /opt/ivy/jars && \
         /opt/spark/bin/spark-submit \
-            --packages "${DELTA_PACKAGE},${UC_PACKAGE}" \
+            --packages "${DELTA_PACKAGE},${UC_PACKAGE},${FORMAT_PACKAGES}" \
+            --exclude-packages "${NOT_NEEDED}" \
             --conf spark.jars.ivy=/opt/ivy \
             /tmp/warmup.py && \
         ls /opt/ivy/jars/*.jar > /dev/null && exit 0; \

@@ -1,7 +1,7 @@
 """The SQL of a Databricks pipeline, in the words that open source Spark knows.
 
 Spark has `CREATE STREAMING TABLE`, `CREATE MATERIALIZED VIEW` and `CREATE FLOW`. Databricks has
-more: `CREATE OR REFRESH`, `LIVE`, expectations, `AUTO CDC`, `read_files` and `${parameters}`.
+more: `CREATE OR REFRESH`, `LIVE`, expectations, `AUTO CDC`, `read_files`, `read_kafka` and `${parameters}`.
 This module changes the text of a statement only where Spark does not know it. What has no form in
 SQL becomes data, and `launchers/pipeline.py` does it with the Python API.
 """
@@ -18,7 +18,9 @@ from minilake.errors import DatabricksError
 _PARAMETER_RE = re.compile(r"\$\{([\w.-]+)\}")
 _SET_RE = re.compile(r"\s*SET\s+([\w.-]+)\s*=\s*(.*?)\s*", re.IGNORECASE | re.DOTALL)
 _CLAUSE_WORDS = {"AS", "COMMENT", "TBLPROPERTIES", "PARTITIONED BY", "CLUSTER BY", "SCHEDULE", "TRIGGER", "USING"}
-_FILE_FUNCTIONS = {"READ_FILES", "CLOUD_FILES"}
+_FILE_FUNCTIONS = {"READ_FILES", "CLOUD_FILES", "READ_KAFKA"}
+# The options of `read_kafka` that have another name in Spark.
+_KAFKA_OPTIONS = {"bootstrapservers": "kafka.bootstrap.servers"}
 
 
 class _Text:
@@ -268,7 +270,7 @@ def _cdc(source: _Text, i: int, flow: Optional[str]) -> Dict[str, Any]:
 
 
 def _references(source: _Text, entry: Dict[str, Any]) -> None:
-    """Replace `LIVE.name`, and the functions that read files, in the query."""
+    """Replace `LIVE.name`, and the functions that read files or Kafka, in the query."""
     for i, word in enumerate(source.words):
         if word == "LIVE" and source.at(i + 1, ".") and not source.at(i - 1, "."):
             source.replace(i, i + 2, "")
@@ -277,9 +279,12 @@ def _references(source: _Text, entry: Dict[str, Any]) -> None:
             arguments = _split(source, i + 2, close)
             # `read_files` finds the types of the columns. `cloud_files` keeps text, as Auto Loader does.
             options: Dict[str, str] = {"inferColumnTypes": "true"} if word == "READ_FILES" else {}
-            for first, end in arguments[1:]:
+            for first, end in arguments[0 if word == "READ_KAFKA" else 1 :]:
                 if source.at(first + 1, "=") or source.at(first + 1, "=>"):
-                    options[source.between(first, first + 1)] = _string(source.between(first + 2, end))
+                    option = source.between(first, first + 1).strip("`")
+                    if word == "READ_KAFKA":
+                        option = _KAFKA_OPTIONS.get(option.lower(), option)
+                    options[option] = _string(source.between(first + 2, end))
                 elif source.at(first, "MAP"):
                     pairs = [_string(source.between(*part)) for part in _split(source, first + 2, end - 1)]
                     options |= dict(zip(pairs[::2], pairs[1::2], strict=False))
@@ -287,7 +292,11 @@ def _references(source: _Text, entry: Dict[str, Any]) -> None:
                     options["format"] = _string(source.between(first, end))
             streams = source.at(i - 1, "STREAM") or source.at(i - 2, "STREAM", "(") or word == "CLOUD_FILES"
             view = f"__files_{hashlib.sha256(source.text.encode()).hexdigest()[:8]}_{i}"
-            path = _string(source.between(*arguments[0]))
+            if word == "READ_KAFKA":
+                options["format"] = "kafka"
+                path = None
+            else:
+                path = _string(source.between(*arguments[0]))
             entry["files"].append({"view": view, "path": path, "options": options, "stream": streams})
             already = source.at(i - 1, "STREAM") or source.at(i - 2, "STREAM", "(")
             source.replace(i, close + 1, f"STREAM({view})" if streams and not already else view)

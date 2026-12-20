@@ -69,34 +69,4 @@ These parts do not:
 
 ## dbt
 
-A `dbt_task` runs the real dbt. Put the project into the workspace, or use a `git_source`:
-
-```json
-{
-  "name": "shop",
-  "tasks": [{
-    "task_key": "dbt",
-    "environment_key": "dbt",
-    "dbt_task": {
-      "project_directory": "/Workspace/Shared/shop",
-      "commands": ["dbt deps", "dbt build"],
-      "warehouse_id": "<id of a warehouse>",
-      "catalog": "demo",
-      "schema": "default"
-    }
-  }],
-  "environments": [{
-    "environment_key": "dbt",
-    "spec": {"environment_version": "6", "dependencies": ["dbt-databricks>=1.10,<2"]}
-  }]
-}
-```
-
-- The SQL of dbt runs on the Spark in the container of the task, not in a SQL warehouse. The tables are Delta tables
-  in Unity Catalog.
-- dbt works on a copy of the project. `jobs.get_run_output` has the link to its `target` folder, in
-  `dbt_output.artifacts_link`.
-- With a `profiles_directory`, dbt reads your profile. The connection still goes to the Spark in the container, also
-  when the profile names a real workspace.
-- A task has at most 10 commands, and each starts with `dbt`.
-- dbt comes from PyPI, and `dbt deps` downloads the packages that your project names.
+MiniLake runs the real dbt, from a terminal, in a job and in a bundle. [The dbt guide](dbt.md) has the steps.

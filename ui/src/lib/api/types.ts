@@ -195,6 +195,16 @@ export interface JobSettings {
   tasks?: JobTask[] | null;
 }
 
+/** What starts a job by itself. The times are in milliseconds. */
+export interface JobTrigger {
+  job_id: number;
+  type?: string;
+  pause_status?: "PAUSED" | "UNPAUSED";
+  next_time?: number;
+  last_fired_time?: number;
+  error?: string;
+}
+
 export type WorkspaceObjectType = "NOTEBOOK" | "DIRECTORY" | "FILE" | "LIBRARY" | "REPO";
 
 export interface WorkspaceObject {
@@ -260,6 +270,29 @@ export interface ServerlessInstance {
   url: string;
   container_name: string;
   created_at: number;
+}
+
+export interface KafkaBroker {
+  state: "STOPPED" | "PENDING" | "RUNNING" | "FAILED" | "EXTERNAL" | "UNAVAILABLE";
+  state_message: string;
+  bootstrap_servers?: string | null;
+  local_bootstrap_servers?: string | null;
+  keeps_data: boolean;
+}
+
+export interface KafkaTopic {
+  name: string;
+  partitions: number;
+  messages: number;
+}
+
+export interface KafkaMessage {
+  partition: number;
+  offset: number;
+  timestamp?: number | null;
+  key?: string | null;
+  value?: string | null;
+  encoding: "utf-8" | "base64";
 }
 
 export interface Cluster {

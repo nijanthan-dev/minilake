@@ -31,14 +31,19 @@ _SCRATCH_DIR = "/Shared/mcp-scripts"
 def register(mcp: Any, client: MinilakeClient) -> None:
     @mcp.tool()
     async def create_job(
-        name: str, tasks: list[dict[str, Any]], environments: Optional[list[dict[str, Any]]] = None
+        name: str,
+        tasks: list[dict[str, Any]],
+        environments: Optional[list[dict[str, Any]]] = None,
+        triggers: Optional[list[dict[str, Any]]] = None,
+        more_settings: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """Create a job definition.
 
         These task types execute for real: `notebook_task`, `spark_python_task` (both via
         spark-submit in a sibling Spark container), `sql_task` (`file`, `query`, `alert` or
-        `dashboard`), `alert_task`, `dashboard_task`, `condition_task`, `for_each_task` and
-        `run_job_task`. Other types (`dbt_task`, `pipeline_task`) are reported SKIPPED, not faked.
+        `dashboard`), `alert_task`, `dashboard_task`, `condition_task`, `for_each_task`,
+        `run_job_task`, `pipeline_task` and `dbt_task` (it needs an `environment_key` whose
+        dependencies have `dbt-databricks`). Other types are reported SKIPPED, not faked.
         `depends_on` and `run_if` are honoured: independent branches run in parallel.
 
         A task with an `environment_key` runs on local serverless compute instead, and then
@@ -51,11 +56,23 @@ def register(mcp: Any, client: MinilakeClient) -> None:
                 `[{"task_key": "t1", "spark_python_task": {"python_file": "/Shared/x.py"}}]`
             environments: Serverless environments, version 4, 5 or 6, e.g.
                 `[{"environment_key": "default", "spec": {"environment_version": "6", "dependencies": []}}]`
+            triggers: What starts the job by itself while MiniLake runs, at most 5. Each has one of
+                `schedule` (`{"quartz_cron_expression": "0 0 9 * * ?", "timezone_id": "UTC"}`), `periodic`
+                (`{"interval": 1, "unit": "HOURS"}`), `file_arrival` (`{"url": "/Volumes/c/s/v/in"}`),
+                `table_update` (`{"table_names": ["c.s.t"]}`), `job_completion` or `continuous` (`{}`).
+            more_settings: Other fields of the Jobs API, such as `queue`, `max_concurrent_runs` or `parameters`.
         """
-        job = {"name": name, "tasks": tasks}
+        job = {**(more_settings or {}), "name": name, "tasks": tasks}
         if environments:
             job["environments"] = environments
+        if triggers:
+            job["triggers"] = triggers
         return await client.post(f"{_PREFIX}/create", json=job)
+
+    @mcp.tool()
+    async def list_job_triggers() -> dict[str, Any]:
+        """Show what starts jobs by itself: the next start, the last one, and why a trigger cannot work."""
+        return await client.get("/_minilake/jobs/triggers")
 
     @mcp.tool()
     async def list_jobs() -> dict[str, Any]:

@@ -69,6 +69,7 @@ Changes to that service are not saved until a reset.
 | Variable | Default | Purpose |
 |---|---|---|
 | `MINILAKE_JOB_EXECUTOR` | `docker` | `subprocess` runs task scripts locally instead of in a Spark container |
+| `MINILAKE_JOB_TRIGGERS` | `1` | `0` stops all [schedules and triggers](job-triggers.md) of jobs. `run-now` still works |
 | `MINILAKE_SPARK_IMAGE` | `apache/spark:3.5.3-scala2.12-java17-python3-ubuntu` | Image used for `notebook_task` / `spark_python_task` |
 | `MINILAKE_DELTA_PACKAGE` | `io.delta:delta-spark_2.12:3.2.1` | Maven coordinate for the Delta jars. Must match the Spark version in the image |
 | `MINILAKE_JOB_API_URL` | derived | Address job tasks use to reach this minilake. Injected into every task as `DATABRICKS_HOST`, so `WorkspaceClient()` works with no arguments. Derived from minilake's own address on the job container's network (`http://127.0.0.1:<port>` with `MINILAKE_JOB_EXECUTOR=subprocess`); on the default network of rootless Podman, tasks share the network of minilake and use `127.0.0.1`; when minilake runs outside a container, tasks use `host.docker.internal`. Set it when minilake sits behind a different address |
@@ -82,6 +83,17 @@ Changes to that service are not saved until a reset.
 | `MINILAKE_AI_MODEL` | unset | Model for every endpoint name. Unset sends the endpoint name as the model |
 | `MINILAKE_AI_EMBEDDING_MODEL` | unset | Model for the embeddings of an [AI Search index](mlflow-and-search.md#ai-search-vector-search), on the same server. Unset sends the name of the embedding endpoint as the model |
 | `MINILAKE_SPARK_PREWARM` | unset | `0` skips the best-effort `docker pull` of the Spark image at startup: worth setting on a machine with no network, where the attempt only costs a timeout. Also silences the "Docker is not reachable" warning on a machine without Docker |
+
+### Kafka
+
+[Kafka streaming](kafka.md) says how to use the broker.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `MINILAKE_KAFKA` | unset | `1` starts the local broker together with MiniLake |
+| `MINILAKE_KAFKA_PORT` | `9092` | Its port on this machine, on `127.0.0.1` only |
+| `MINILAKE_KAFKA_IMAGE` | `apache/kafka-native:4.4.0` | Its image |
+| `MINILAKE_KAFKA_BOOTSTRAP_SERVERS` | unset | Your own broker. MiniLake starts none |
 
 ### TLS
 
@@ -144,7 +156,9 @@ version that you ask for:
 | You run SQL that reads a URL or needs a DuckDB extension | That URL. In a `pip` install, also `extensions.duckdb.org` | Do not run it |
 | You run code in a notebook or a job | Whatever the code contacts | Your code decides |
 | You make or update a Git folder, or run a job with a `git_source` | The address of the repository, with the token that you saved for it | Do not use Git folders |
-| You run a `dbt_task` | PyPI for dbt, and what `dbt deps` names | Use wheels in `/Workspace`, and no `dbt deps` |
+| You run dbt | PyPI for dbt, and what `dbt deps` names | Use wheels in `/Workspace`, and no `dbt deps` |
+| You start Kafka and its image is not there | Docker Hub | Pull the image before |
+| You set `MINILAKE_KAFKA_BOOTSTRAP_SERVERS` | That broker | Leave it unset |
 | You set `MINILAKE_AI_URL`, and use `ai_query` or an index that makes its own embeddings | That model server, which must be local or in a private network | Leave `MINILAKE_AI_URL` unset |
 
 `MINILAKE_VERBOSE=1` logs the image and the task of a job, not its command, its parameters or the
@@ -162,7 +176,7 @@ something durable:
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_PERSIST=1 \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.16.0
+  ghcr.io/nijanthan-dev/minilake:1.17.0
 ```
 
 ## Running fewer services
@@ -173,7 +187,7 @@ docker run -p 127.0.0.1:8000:8000 \
 ```bash
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_SERVICES=unity_catalog,sql_statements,sql_warehouses \
-  ghcr.io/nijanthan-dev/minilake:1.16.0
+  ghcr.io/nijanthan-dev/minilake:1.17.0
 ```
 
 The MCP server honours the same filter: the tools of a disabled service are not registered. The admin tools and
@@ -188,7 +202,7 @@ Docker socket:
 ```bash
 docker run -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  ghcr.io/nijanthan-dev/minilake:1.16.0
+  ghcr.io/nijanthan-dev/minilake:1.17.0
 ```
 
 Where no socket is available (restricted CI runners, mostly) `MINILAKE_JOB_EXECUTOR=subprocess`
@@ -211,7 +225,7 @@ nginx in front:
 docker run -p 127.0.0.1:8000:8000 -p 127.0.0.1:8443:8443 \
   -e MINILAKE_TLS=1 \
   -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.16.0
+  ghcr.io/nijanthan-dev/minilake:1.17.0
 ```
 
 Two certificate modes:

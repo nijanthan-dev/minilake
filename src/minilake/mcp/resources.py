@@ -32,7 +32,10 @@ CAPABILITIES = """\
 - **Dashboards**: stored, and a refresh runs the query of each dataset. Nothing is drawn.
 - **Commands on a cluster** (`/api/1.2/commands`): a Python process without Spark, or SQL.
 - **Git folders**: a real clone, read only. Jobs can run from a `git_source`.
-- **Pipelines and dbt**: real runs in a serverless container. See `read_docs("pipelines-and-dbt")`.
+- **Pipelines and dbt**: real runs in a serverless container. See `read_docs("pipelines-and-dbt")` and `read_docs("dbt")`.
+- **Kafka**: a real local broker, off until `start_kafka`. See `read_docs("kafka")`.
+- **Job triggers**: schedules, new files, table updates and continuous jobs start by themselves. See
+  `read_docs("job-triggers")`.
 - **MLflow**: experiments, runs, files, traces and both model registries, for the real client.
 - **AI Search (Vector Search)**: real indexes and exact search. See `read_docs("mlflow-and-search")`.
 - **Serverless compute**: optional real Spark 4 engines, see `list_serverless_environments`.
@@ -232,7 +235,8 @@ run_sql registers the EXTERNAL table in one step, no separate create_table call.
 - The first run pays the Spark image pull, so allow a generous `timeout_seconds`.
 - Requires the Docker executor; under MINILAKE_JOB_EXECUTOR=subprocess there is no pyspark.
 - Use paths under `/data/...`: that is the volume both minilake and the Spark container see.
-- Need another format (Kafka, Avro, ...)? Pass its Maven coordinates via `packages=[...]`.
+- Kafka and Avro need no package. Start the broker with `start_kafka`, and see `read_docs("kafka")`.
+- Need another format? Pass its Maven coordinates via `packages=[...]`.
 """
 
 

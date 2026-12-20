@@ -563,6 +563,9 @@ developer, not a server for many users.
 - ✅ `environment_key`: the task runs in a [serverless environment](docs/serverless.md), version 4, 5 or 6, with its own engine and the `dependencies` of the environment. `python_wheel_task` runs only there
 - ✅ `pipeline_task` starts an update of a pipeline and waits for its end. `dbt_task` runs the real dbt (sections 17l and 17m)
 - ✅ `git_source`: notebooks, files, SQL and dbt projects come from a Git repository
+- ✅ **Triggers** start a job by itself while minilake runs: `schedule` (Quartz), `periodic`, `file_arrival`, `table_update`, `job_completion` and `continuous`, also up to five in `triggers`, with `sql_condition` and `pause_status`. `MINILAKE_JOB_TRIGGERS=0` turns them off. A trigger on a model returns `501` (`minilake/services/job_triggers.py`, `minilake/cron.py`, `minilake/table_changes.py`, [guide](docs/job-triggers.md), tests: `tests/test_jobs_triggers.py`, `tests/test_cron.py`)
+- ✅ `GET /_minilake/jobs/triggers`: the next start, the last one, and why a trigger cannot work
+- ✅ `max_concurrent_runs`, the `queue`, and `max_retries`, `min_retry_interval_millis` and `retry_on_timeout` of a task
 - ⚠️ A task type that minilake does not know is accepted but marked `SKIPPED` at run time, not faked
 - ✅ `POST /api/2.2/jobs/runs/submit`: one-shot runs that carry their tasks inline and belong to no job (the path `databricks bundle run` and most CI code take). Reuses the same DAG scheduler as `run-now`, and honours `idempotency_token` so a repeated submit returns the original run
 
@@ -622,7 +625,7 @@ developer, not a server for many users.
   `IS_NOT_NULL`, and `empty_result_state` for a query returning no rows
 - ✅ Backs `sql_task.alert` in Jobs; a fired alert is a *successful* task, with the
   outcome recorded in the run output
-- 🚫 No scheduler and no notifications: an alert is evaluated on demand, never on its
+- 🚫 No scheduler of its own and no notifications: an alert is evaluated on demand, never on its
   own, and nothing is ever sent anywhere
 
 **Status:** ✅ Complete and tested: `tests/test_alerts.py`, `tests/test_jobs_sql_tasks.py`
@@ -1163,6 +1166,7 @@ tokens of all users
 - ✅ An update runs in its own container, on the Declarative Pipelines of open source Spark 4.3, in Python and SQL
 - ✅ `pyspark.pipelines` and `dlt`, expectations, `AUTO CDC`, Auto Loader, `read_files`, parameters, full and partial
   refreshes, `validate_only`. The results are Delta tables in Unity Catalog
+- ✅ `read_kafka` in SQL, and Kafka as a source and as a sink in Python (section 17p)
 - ✅ `pipeline_task` in Jobs, and pipelines in bundles
 - ⚠️ An update ends when it has read all data, also in a continuous pipeline
 - 🚫 Managed connectors, gateways and some fields of an update return `501`. [The guide](docs/pipelines-and-dbt.md)
@@ -1175,7 +1179,7 @@ real containers
 
 ### 17m. **dbt Tasks** ✅
 
-**Modules:** `minilake/dbt_runner.py`, `minilake/launchers/dbt_task.py`
+**Modules:** `minilake/dbt_runner.py`, `minilake/dbt_cli.py`, `minilake/launchers/dbt_task.py`
 
 **Key Features:**
 
@@ -1183,9 +1187,11 @@ real containers
   models and documentation work
 - ✅ The SQL runs on the Spark in that container, and the tables are in Unity Catalog
 - ✅ `get-output` has a link to the files that dbt wrote
+- ✅ `minilake dbt` runs a project from a terminal and brings its `target` folder back ([guide](docs/dbt.md))
+- 🚫 No Thrift, so a plain `dbt run` with a profile for `localhost` cannot connect
 - ⚠️ A profile for a real workspace stays local: the connection always goes to the Spark in the container
 
-**Status:** ✅ Complete and tested: `tests/test_dbt_task.py`, and `tests/serverless/test_dbt_live.py` with real dbt
+**Status:** ✅ Complete and tested: `tests/test_dbt_task.py`, `tests/test_dbt_cli.py`, and `tests/serverless/test_dbt_live.py` with real dbt
 
 ---
 
@@ -1225,6 +1231,25 @@ Catalog
 
 ---
 
+### 17p. **Kafka** ✅
+
+**Modules:** `minilake/kafka_broker.py`, `minilake/services/kafka.py`, `minilake/models/kafka.py`
+**Endpoints:** `/_minilake/kafka` with `start`, `stop`, `topics` and `topics/{name}/messages`. Databricks has no API
+for a broker, so these are only for the web UI, the MCP server and tests
+
+**Key Features:**
+
+- ✅ A real Apache Kafka broker in its own container, off until a user starts it. It listens on `127.0.0.1` only
+- ✅ Spark reads and writes it in jobs, serverless compute and pipelines. Jobs find it in `KAFKA_BOOTSTRAP_SERVERS`
+- ✅ `read_kafka` in a SQL warehouse reads all messages that a topic has now
+- ✅ Avro with `from_avro` and `to_avro`, without a package
+- ✅ `MINILAKE_KAFKA_BOOTSTRAP_SERVERS` uses your own broker
+- 🚫 No Schema Registry, no password on the local broker, and no cloud login. [The guide](docs/kafka.md) has the limits
+
+**Status:** ✅ Complete and tested: `tests/test_kafka.py`, and `tests/serverless/test_kafka_live.py` with real Spark
+
+---
+
 ### 18. **MCP Server: LLM agent interface** ✅ (optional)
 
 **Modules:** `minilake/mcp/` (`server.py`, `client.py`, `resources.py`,
@@ -1253,7 +1278,7 @@ Catalog
   loopback-only allowlist when its `host` is localhost (the default), which would reject
   the Docker test stack's `minilake-test-server:8000` Host with `421` before any tool ran.
 
-**Surface:** 76 tools across any API call, serverless, SQL, warehouses, Unity Catalog, Jobs, Workspace, Files, DBFS,
+**Surface:** 84 tools across any API call, serverless, Kafka, SQL, warehouses, Unity Catalog, Jobs, Workspace, Files, DBFS,
 secrets, clusters and admin, including 4 composites (`describe_catalog_tree`, `seed_table`,
 `setup_fixture`, `run_python_script`), 9 resources and 5 prompts.
 

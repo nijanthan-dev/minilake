@@ -39,7 +39,7 @@ def main(argv: List[str]) -> int:
             if args.command == "create":
                 return _create(client, args)
             if args.command == "delete":
-                _call(client, "DELETE", f"{_INSTANCES}/{args.name}")
+                call(client, "DELETE", f"{_INSTANCES}/{args.name}")
                 print(f"Deleted {args.name}")
                 return 0
             return _list(client)
@@ -50,7 +50,8 @@ def main(argv: List[str]) -> int:
     return 1
 
 
-def _call(client: httpx.Client, method: str, path: str, **kwargs: Any) -> Any:
+def call(client: httpx.Client, method: str, path: Any, **kwargs: Any) -> Any:
+    """The answer of MiniLake. Raises RuntimeError with its message."""
     response = client.request(method, path, **kwargs)
     if response.is_error:
         try:
@@ -64,14 +65,14 @@ def _call(client: httpx.Client, method: str, path: str, **kwargs: Any) -> Any:
 def _create(client: httpx.Client, args: argparse.Namespace) -> int:
     body = {"environment_version": args.version, "dependencies": args.dependency}
     body.update({key: value for key, value in (("name", args.name), ("port", args.port)) if value})
-    instance = _call(client, "POST", _INSTANCES, json=body)
+    instance = call(client, "POST", _INSTANCES, json=body)
     shown = None
     while instance["state"] == "PENDING":
         if instance["state_message"] != shown:
             shown = instance["state_message"]
             print(f"{shown}...", flush=True)
         time.sleep(0.5)
-        instance = _call(client, "GET", f"{_INSTANCES}/{instance['name']}")
+        instance = call(client, "GET", f"{_INSTANCES}/{instance['name']}")
     if instance["state"] != "RUNNING":
         print(instance["state_message"], file=sys.stderr)
         return 1
@@ -82,7 +83,7 @@ def _create(client: httpx.Client, args: argparse.Namespace) -> int:
 
 
 def _list(client: httpx.Client) -> int:
-    instances = _call(client, "GET", _INSTANCES)["instances"]
+    instances = call(client, "GET", _INSTANCES)["instances"]
     if not instances:
         print("No serverless instances. Start one with: minilake serverless create --version 6")
     for i in instances:

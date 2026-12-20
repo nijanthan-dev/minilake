@@ -36,11 +36,13 @@ import {
   getRunOutput,
   listJobs,
   listRuns,
+  listTriggers,
   repairRun,
   replaceJobSettings,
   runJobNow,
 } from "@/lib/api/jobs";
 import type { Job, JobRun, JobSettings } from "@/lib/api/types";
+import { triggerText } from "@/lib/job-triggers";
 import { canRepair, taskType } from "@/lib/run-tasks";
 
 function runVariant(run: JobRun) {
@@ -52,7 +54,7 @@ function runVariant(run: JobRun) {
 
 function isActive(run: JobRun | undefined): boolean {
   const state = run?.state?.life_cycle_state;
-  return state === "RUNNING" || state === "PENDING";
+  return state === "RUNNING" || state === "PENDING" || state === "QUEUED";
 }
 
 export default function JobsPage() {
@@ -63,6 +65,7 @@ export default function JobsPage() {
   const [pendingDelete, setPendingDelete] = useState<Job | null>(null);
 
   const jobs = useQuery({ queryKey: ["jobs"], queryFn: listJobs });
+  const triggers = useQuery({ queryKey: ["job-triggers"], queryFn: listTriggers, refetchInterval: 5000 });
   const runs = useQuery({
     queryKey: ["job-runs"],
     queryFn: () => listRuns(),
@@ -149,6 +152,7 @@ export default function JobsPage() {
           onClick={() => {
             void jobs.refetch();
             void runs.refetch();
+            void triggers.refetch();
           }}
         >
           <RefreshCw className="size-3.5" />
@@ -176,6 +180,7 @@ export default function JobsPage() {
                     <TableHead className="w-[110px]">Job ID</TableHead>
                     <TableHead>Name</TableHead>
                     <TableHead className="w-[100px]">Tasks</TableHead>
+                    <TableHead>Starts by itself</TableHead>
                     <TableHead className="w-[170px]">Created</TableHead>
                     <TableHead className="w-[140px]" />
                   </TableRow>
@@ -183,7 +188,7 @@ export default function JobsPage() {
                 <TableBody>
                   {(jobs.data ?? []).length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
+                      <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
                         No jobs yet.
                       </TableCell>
                     </TableRow>
@@ -193,6 +198,15 @@ export default function JobsPage() {
                         <TableCell className="font-mono text-xs">{job.job_id}</TableCell>
                         <TableCell>{job.settings?.name ?? "-"}</TableCell>
                         <TableCell className="text-xs tabular-nums">{job.settings?.tasks?.length ?? 0}</TableCell>
+                        <TableCell className="text-xs whitespace-normal">
+                          {(triggers.data?.triggers ?? [])
+                            .filter((trigger) => trigger.job_id === job.job_id)
+                            .map((trigger, index) => (
+                              <div key={index} className={trigger.error ? "text-destructive" : undefined}>
+                                {triggerText(trigger, triggers.data?.is_running ?? true)}
+                              </div>
+                            ))}
+                        </TableCell>
                         <TableCell className="text-xs tabular-nums">
                           {job.created_time ? new Date(job.created_time).toLocaleString() : "-"}
                         </TableCell>

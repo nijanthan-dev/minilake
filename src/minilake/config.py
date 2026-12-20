@@ -149,6 +149,14 @@ class Settings(BaseSettings):
     # Image of a serverless environment. `{version}` becomes 4, 5 or 6.
     serverless_image: str = f"ghcr.io/nijanthan-dev/minilake:serverless-{{version}}-{_package_version()}"
 
+    # A local Kafka broker. "1" starts it with MiniLake. Otherwise a user starts it.
+    kafka: bool = False
+    kafka_image: str = "apache/kafka-native:4.4.0"
+    # The port of the broker on this machine. It listens only on localhost.
+    kafka_port: int = 9092
+    # The broker of the user, such as my-broker:9092. Then MiniLake starts none.
+    kafka_bootstrap_servers: str = ""
+
     # Embedded JupyterLab, served through minilake's own origin at `notebook_path`.
     # On by default, but only reachable through this proxy: the Jupyter process itself
     # binds 127.0.0.1, so it is exposed exactly as far as minilake is and no further.

@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from minilake import kafka_broker
 from minilake import notebook as notebook_server
 from minilake.admin import register_service_state_functions, set_duckdb_pool
 from minilake.admin import router as admin_router
@@ -102,6 +103,7 @@ _SERVICE_DISPLAY_NAMES = {
     "workspace_identity": "Workspace Identity",
     "workspace_admin": "Workspace Admin",
     "serverless": "Serverless",
+    "kafka": "Kafka",
     "ai": "ai_query",
     "accounts": "Accounts",
 }
@@ -213,6 +215,12 @@ async def lifespan(app: FastAPI):
         if serverless_service and serverless_is_available():
             asyncio.create_task(asyncio.to_thread(serverless_service.remove_leftovers))
 
+        kafka_service = get_service_module("kafka")
+        if kafka_service and settings.kafka:
+            await kafka_service.start_broker()
+        elif kafka_service and kafka_broker.docker_is_allowed():
+            asyncio.create_task(asyncio.to_thread(kafka_broker.remove_leftovers))
+
         # Same treatment for JupyterLab: it takes a few seconds to bind its port, and
         # nothing else in startup depends on it, so waiting here would only delay the
         # API. The proxy answers 503 until it is ready.
@@ -236,6 +244,8 @@ async def lifespan(app: FastAPI):
             await stop_all()
             if serverless_service:
                 await serverless_service.reset()
+            if kafka_service:
+                await kafka_service.stop()
             command_execution = get_service_module("command_execution")
             if command_execution:
                 await command_execution.reset()

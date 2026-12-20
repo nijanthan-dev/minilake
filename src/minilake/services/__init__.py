@@ -67,6 +67,7 @@ SERVICE_REGISTRY = {
     "workspace_identity": "minilake.services.workspace_identity",
     "workspace_admin": "minilake.services.workspace_admin",
     "serverless": "minilake.services.serverless",
+    "kafka": "minilake.services.kafka",
     "ai": "minilake.services.ai",
     # FastAPI compares a request with the routes in this order. The account API has more than
     # 200 routes, so it comes after the services that get most of the requests.
