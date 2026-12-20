@@ -53,17 +53,23 @@ A job runs a pipeline with a `pipeline_task`, and a bundle deploys one. The resu
 so SQL, notebooks and jobs read them.
 
 These parts work: `pyspark.pipelines` and the older `dlt` module, expectations, `AUTO CDC`, Auto Loader, `read_files`,
-parameters, a full refresh, a refresh of some tables, and `validate_only`.
+parameters, a full refresh, a refresh of some tables, and `validate_only`. These parts work too, with these rules:
+
+- **`create_auto_cdc_from_snapshot_flow`** and `AUTO CDC ... FROM SNAPSHOT`. The source is a table, a dataset of the
+  pipeline or, in Python, a function that returns each snapshot and its version. SQL has no `WITH VERSION`.
+- **Flows that run once**: `append_flow(once=True)` and `INSERT INTO ONCE`. They run before the tables, so they read
+  files and tables from outside of the pipeline. A full refresh runs them again.
+- **`foreach_batch_sink`**. Its flows run after the tables of the update are ready.
+- **A continuous pipeline** runs until you stop it. It looks for new data every 10 seconds. Set another time with
+  `pipelines.trigger.interval` in the configuration, such as `1 minute`. A job or `validate_only` reads all data once.
 
 These parts do not:
 
 - Managed connectors and gateways (`ingestion_definition`, `gateway_definition`), and an update with
   `reset_checkpoint_selection`, `rewind_spec`, `replace_where_overrides`, `test_only` or `repair_requests`. They
   return `501`.
-- `create_auto_cdc_from_snapshot_flow`, `foreach_batch_sink`, and flows that run once.
+- An Auto CDC flow with `once=True`.
 - Libraries of the type `jar`, `whl` or `maven`. Use the `environment` of the pipeline for Python packages.
-- `read_files` needs the option `format`.
-- A continuous pipeline: each update ends when it has read all data.
 - `df.groupBy().sum("x")` in a dataset fails with `ATTEMPT_ANALYSIS_IN_PIPELINE_QUERY_FUNCTION`. Write
   `df.agg(F.sum("x"))`. This limit comes from open source Spark.
 

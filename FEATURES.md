@@ -104,6 +104,26 @@ developer, not a server for many users.
 
 ---
 
+### 2a. **Delta SQL and files** ✅
+
+**Modules:** `minilake/delta_sql.py`, `minilake/delta_log.py`, `minilake/sql_files.py`, `minilake/copy_into.py`
+
+These work on a real Delta table, so on a table with a `LOCATION` or one that Spark writes:
+
+- ✅ Time travel: `VERSION AS OF`, `TIMESTAMP AS OF` and `@v1`. `DESCRIBE HISTORY` and `RESTORE`
+- ✅ `MERGE`, `UPDATE`, `DELETE`, `TRUNCATE`, `INSERT OVERWRITE`, `INSERT ... BY NAME`, `INSERT ... REPLACE WHERE`,
+  `ALTER TABLE`, `OPTIMIZE`, `VACUUM` and `DESCRIBE DETAIL`, in a Spark container. The source can be a DuckDB table
+- ✅ `read_files` for CSV, JSON, Parquet, text and binary files, and `COPY INTO` that loads each file once
+- ⚠️ A DuckDB table, from a plain `CREATE TABLE`, has no versions. A statement about versions fails with a clear message
+- ⚠️ `UPDATE` and `DELETE` take no subquery, as in open source Delta. Use `MERGE`
+- 🚫 Avro, ORC and XML files in SQL, and cloud paths such as `s3://`
+
+**Status:** ✅ Complete and tested: `tests/test_sql_delta_versions.py`, `tests/test_sql_files.py`,
+`tests/test_sql_external_tables.py`, and `tests/unity_catalog/test_delta_sql.py` with real Spark.
+[The guide](docs/delta-sql.md) has examples.
+
+---
+
 ### 3. **SQL Warehouses** ✅
 
 **Module:** `minilake/services/sql_warehouses.py`
@@ -390,7 +410,7 @@ developer, not a server for many users.
 
 **Limitations:**
 
-- ⚠️ **DuckDB's `delta` extension cannot write**: `INSERT`/`UPDATE`/`DELETE` on an EXTERNAL Delta table run as a Spark job. With the extra `minilake[delta-writer]`, delta-rs does the `INSERT` of a plain table without Spark (`minilake/delta_writer.py`, tests: `tests/test_delta_writer.py`)
+- ⚠️ **DuckDB's `delta` extension cannot write**: the statements that change an EXTERNAL Delta table run as a Spark job. With the extra `minilake[delta-writer]`, delta-rs does the `INSERT` of a plain table without Spark (`minilake/delta_writer.py`, tests: `tests/test_delta_writer.py`)
 - ✅ **Unity Catalog REST-based Spark catalog resolution**: `spark.table("cat.sch.tbl")` resolves against minilake. Spark's `io.unitycatalog.spark.UCSingleCatalog` connector calls minilake's `/api/2.1/unity-catalog/*` endpoints to resolve the three-part name to a `storage_location`, then reads the Delta files directly. Verified end-to-end in `tests/mcp_server/test_job_tools.py::test_spark_resolves_a_table_by_three_part_name` (a real Spark container doing `INSERT` and `spark.table()` by name), with the wire contract pinned in `tests/unity_catalog/test_spark_catalog_protocol.py`.
 
   What it took, in case it ever breaks:
@@ -1168,7 +1188,8 @@ tokens of all users
   refreshes, `validate_only`. The results are Delta tables in Unity Catalog
 - ✅ `read_kafka` in SQL, and Kafka as a source and as a sink in Python (section 17p)
 - ✅ `pipeline_task` in Jobs, and pipelines in bundles
-- ⚠️ An update ends when it has read all data, also in a continuous pipeline
+- ✅ Auto CDC from snapshots, flows that run once, `foreach_batch_sink`, and continuous pipelines that run until you stop
+  them
 - 🚫 Managed connectors, gateways and some fields of an update return `501`. [The guide](docs/pipelines-and-dbt.md)
   has the full list
 
@@ -1491,7 +1512,7 @@ Running job containers and open SQL statement cursors are not resumable across a
 - ✅ **Real per-catalog isolation**: each catalog is its own `ATTACH`ed DuckDB database file, native `catalog.schema.table` addressing, no cross-catalog transactions (DuckDB `ATTACH` databases don't share transactions), but this now matches Databricks' own catalog-isolation semantics rather than being a shared-namespace workaround
 - ⚠️ **Limited SQL semantics**: MiniLake translates Spark SQL to DuckDB. The README names the functions that differ
 - ⚠️ **Records only**: lineage that you add, monitors, tags and policies are stored. MiniLake computes no lineage and no quality metrics
-- ✅ **EXTERNAL Delta tables support real writes**: `INSERT`/`UPDATE`/`DELETE` via minilake's SQL API execute for real through a generated Spark job
+- ✅ **EXTERNAL Delta tables support real writes**: all statements of section 2a run for real, through a generated Spark job
 - ✅ **Spark finds tables by name** through the Unity Catalog protocol, see section 7
 
 #### Clusters

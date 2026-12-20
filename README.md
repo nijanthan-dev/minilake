@@ -32,7 +32,7 @@ Website of the original project: <https://dmux.github.io/minilake/>
 docker run -p 127.0.0.1:8000:8000 \
   -e MINILAKE_ACCOUNT_HOSTS=127.0.0.1 \
   -e MINILAKE_SQL_DIALECT=databricks \
-  ghcr.io/nijanthan-dev/minilake:1.17.0
+  ghcr.io/nijanthan-dev/minilake:1.18.0
 
 curl http://localhost:8000/_minilake/health
 ```
@@ -89,7 +89,7 @@ web UI. MiniLake needs the socket of Docker (or [Podman](https://github.com/nija
 ```bash
 docker run -d --name minilake -p 127.0.0.1:8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock -v minilake_data:/data \
-  ghcr.io/nijanthan-dev/minilake:1.17.0
+  ghcr.io/nijanthan-dev/minilake:1.18.0
 
 docker exec minilake minilake serverless create --version 6
 docker exec -it minilake-serverless-6 python

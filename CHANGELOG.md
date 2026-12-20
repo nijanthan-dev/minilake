@@ -8,6 +8,29 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Per-feature design rationale and known limitations live in [FEATURES.md](FEATURES.md);
 this file records what changed between releases.
 
+## [1.18.0] - 2026-12-20
+
+### Added
+
+- **Delta SQL on real Delta tables**: time travel, `DESCRIBE HISTORY`, `RESTORE`, `MERGE`, `INSERT OVERWRITE`,
+  `INSERT ... BY NAME`, `INSERT ... REPLACE WHERE`, `TRUNCATE`, `ALTER TABLE`, `OPTIMIZE`, `VACUUM` and
+  `DESCRIBE DETAIL`. [The guide](docs/delta-sql.md) shows them.
+- **`read_files` and `COPY INTO`** in SQL, for CSV, JSON, Parquet, text and binary files in volumes and local folders.
+- Pipelines: Auto CDC from snapshots, flows that run once, `foreach_batch_sink`, and `read_files` without `format`.
+- `CREATE TABLE ... USING DELTA LOCATION` takes a name with one or two parts, and needs no list of columns.
+
+### Changed
+
+- **A continuous pipeline now runs until you stop it**, as on Databricks. Before, each update ended after all data. An
+  update that a job starts still ends.
+- `OPTIMIZE` and `VACUUM` on a real Delta table now do their work. Before, they only checked that the table exists, or
+  failed.
+- An update of a pipeline shows the state `RUNNING`.
+
+### Fixed
+
+- The build of the image tries a second Maven source if the first one refuses a download.
+
 ## [1.17.0] - 2026-12-20
 
 ### Added
